@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.surubim.player'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "app.surubim.player"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    signingConfigs {
+        surubim {
+            storeFile file('surubim.keystore')
+            storePassword 'surubim123'
+            keyAlias 'surubim'
+            keyPassword 'surubim123'
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.surubim
+            minifyEnabled false
+        }
+        debug {
+            signingConfig signingConfigs.surubim
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
