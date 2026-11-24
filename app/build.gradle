@@ -2,6 +2,9 @@ plugins {
     id 'com.android.application'
 }
 
+// número do build no GitHub (sobe sozinho); fora do GitHub vale 1
+def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+
 android {
     namespace 'app.surubim.player'
     compileSdk 34
@@ -10,8 +13,8 @@ android {
         applicationId "app.surubim.player"
         minSdk 24
         targetSdk 34
-        // sobe sozinho a cada build do GitHub, para o Android aceitar como atualização
-        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger() + 100
+        // sobe sozinho a cada build, para o Android aceitar como atualização
+        versionCode = runNumber + 100
         versionName "1.2"
     }
 
