@@ -2,6 +2,7 @@ package app.surubim.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
@@ -22,6 +23,7 @@ import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -157,6 +159,56 @@ public class MainActivity extends Activity {
 
     /** Chamada pelo botão "Sair da conta" do player. */
     private class Bridge {
+        /**
+         * "Assistir em app externo": abre o link do vídeo no Web Video Caster, no VLC
+         * ou no navegador. kind = "wvc" | "vlc" | "web".
+         */
+        @JavascriptInterface
+        public void openExternal(final String kind, final String url, final String title) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (url == null) return;
+                        Uri u = Uri.parse(url.trim());
+                        String sc = u.getScheme();
+                        if (!"http".equalsIgnoreCase(sc) && !"https".equalsIgnoreCase(sc)) {
+                            Toast.makeText(MainActivity.this, "Endereço de vídeo inválido.", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        String pkg = null;
+                        if ("vlc".equals(kind)) pkg = "org.videolan.vlc";
+                        else if ("wvc".equals(kind)) pkg = "com.instantbits.cast.webvideo";
+
+                        if (pkg == null) { // navegador
+                            Intent web = new Intent(Intent.ACTION_VIEW, u);
+                            web.addCategory(Intent.CATEGORY_BROWSABLE);
+                            startActivity(web);
+                            return;
+                        }
+                        Intent i = new Intent(Intent.ACTION_VIEW);
+                        i.setDataAndType(u, "video/*");
+                        i.setPackage(pkg);
+                        if (title != null && !title.isEmpty()) i.putExtra("title", title);
+                        try {
+                            startActivity(i);
+                        } catch (ActivityNotFoundException nf) {
+                            Toast.makeText(MainActivity.this,
+                                    ("vlc".equals(kind) ? "VLC" : "Web Video Caster") + " não está instalado.",
+                                    Toast.LENGTH_LONG).show();
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg)));
+                            } catch (Exception e2) {
+                                startActivity(new Intent(Intent.ACTION_VIEW,
+                                        Uri.parse("https://play.google.com/store/apps/details?id=" + pkg)));
+                            }
+                        }
+                    } catch (Exception ex) {
+                        Toast.makeText(MainActivity.this, "Não foi possível abrir o app.", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        }
+
         @JavascriptInterface
         public void logout() {
             runOnUiThread(new Runnable() {
@@ -226,6 +278,22 @@ public class MainActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
             String sc = r.getUrl().getScheme();
+            if ("intent".equals(sc)) { // rede de segurança: links intent:// do site (VLC / Web Video Caster)
+                String raw = r.getUrl().toString();
+                try {
+                    Intent it = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME);
+                    it.addCategory(Intent.CATEGORY_BROWSABLE);
+                    it.setComponent(null);
+                    it.setSelector(null);
+                    startActivity(it);
+                } catch (ActivityNotFoundException nf) {
+                    try {
+                        String fb = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url");
+                        if (fb != null) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fb)));
+                    } catch (Exception ignored) { }
+                } catch (Exception ignored) { }
+                return true;
+            }
             if ("http".equals(sc) || "https".equals(sc) || "blob".equals(sc)
                     || "about".equals(sc) || "data".equals(sc)) return false;
             try {
