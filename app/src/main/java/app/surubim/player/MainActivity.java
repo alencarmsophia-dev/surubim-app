@@ -1,6 +1,7 @@
 package app.surubim.player;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
@@ -12,6 +13,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -180,6 +182,31 @@ public class MainActivity extends Activity {
     private class Chrome extends WebChromeClient {
         @Override public void onShowCustomView(View v, CustomViewCallback cb) { showCustom(v, cb); }
         @Override public void onHideCustomView() { hideCustom(); }
+
+        // O WebView ignora alert()/confirm() se o app não os implementa (confirm() devolvia
+        // "não" na hora, e botões como "Sair" pareciam mortos). Aqui viram diálogos nativos.
+        @Override
+        public boolean onJsAlert(WebView v, String url, String message, final JsResult result) {
+            if (isFinishing()) { result.cancel(); return true; }
+            new AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setMessage(message)
+                    .setPositiveButton("OK", (d, w) -> result.confirm())
+                    .setOnCancelListener(d -> result.cancel())
+                    .show();
+            return true;
+        }
+
+        @Override
+        public boolean onJsConfirm(WebView v, String url, String message, final JsResult result) {
+            if (isFinishing()) { result.cancel(); return true; }
+            new AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setMessage(message)
+                    .setPositiveButton("OK", (d, w) -> result.confirm())
+                    .setNegativeButton("Cancelar", (d, w) -> result.cancel())
+                    .setOnCancelListener(d -> result.cancel())
+                    .show();
+            return true;
+        }
     }
 
     private class Client extends WebViewClient {
