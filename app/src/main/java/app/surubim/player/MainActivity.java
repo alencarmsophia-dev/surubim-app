@@ -2,16 +2,21 @@ package app.surubim.player;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -29,6 +34,18 @@ public class MainActivity extends Activity {
     // >>> Endereço do seu site. Troque aqui se mudar de domínio.
     static final String SITE = "https://surubim-online.vercel.app/";
 
+    // Garante que o player (dentro de um iframe) possa entrar em tela cheia.
+    static final String FS_FIX =
+        "(function(){if(window.__suFs)return;window.__suFs=1;"
+        + "function fix(f){try{f.setAttribute('allowfullscreen','');"
+        + "var a=f.getAttribute('allow')||'';"
+        + "if(a.indexOf('fullscreen')<0)f.setAttribute('allow',(a?a+'; ':'')+'fullscreen; autoplay; picture-in-picture');}catch(e){}}"
+        + "function scan(n){if(!n||n.nodeType!==1)return;if(n.tagName==='IFRAME')fix(n);"
+        + "var l=n.querySelectorAll?n.querySelectorAll('iframe'):[];for(var i=0;i<l.length;i++)fix(l[i]);}"
+        + "new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(scan);});})"
+        + ".observe(document,{childList:true,subtree:true});"
+        + "var all=document.querySelectorAll('iframe');for(var i=0;i<all.length;i++)fix(all[i]);})();";
+
     private FrameLayout root;
     private WebView web;
     private View customView;
@@ -38,6 +55,12 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
 
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
@@ -54,6 +77,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
+        web.addJavascriptInterface(new Bridge(), "SurubimApp");
         web.setBackgroundColor(0xFF000000);
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
@@ -97,6 +121,7 @@ public class MainActivity extends Activity {
         customView = v;
         customCb = cb;
         web.setVisibility(View.GONE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         root.addView(v, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         immersive(true);
@@ -109,6 +134,7 @@ public class MainActivity extends Activity {
         if (customCb != null) customCb.onCustomViewHidden();
         customCb = null;
         web.setVisibility(View.VISIBLE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         immersive(false);
     }
 
@@ -127,12 +153,48 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Chamada pelo botão "Sair da conta" do player. */
+    private class Bridge {
+        @JavascriptInterface
+        public void logout() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    hideCustom();
+                    web.loadUrl("about:blank");
+                    web.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            WebStorage.getInstance().deleteAllData();
+                            CookieManager cm = CookieManager.getInstance();
+                            cm.removeAllCookies(null);
+                            cm.flush();
+                            web.clearCache(true);
+                            web.clearHistory();
+                            web.loadUrl(SITE);
+                        }
+                    }, 500);
+                }
+            });
+        }
+    }
+
     private class Chrome extends WebChromeClient {
         @Override public void onShowCustomView(View v, CustomViewCallback cb) { showCustom(v, cb); }
         @Override public void onHideCustomView() { hideCustom(); }
     }
 
     private class Client extends WebViewClient {
+
+        @Override
+        public void onPageStarted(WebView v, String url, Bitmap icon) {
+            super.onPageStarted(v, url, icon);
+            v.evaluateJavascript(FS_FIX, null);
+        }
+
+        @Override
+        public void onPageFinished(WebView v, String url) {
+            super.onPageFinished(v, url);
+            v.evaluateJavascript(FS_FIX, null);
+        }
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
