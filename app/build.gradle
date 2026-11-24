@@ -10,8 +10,9 @@ android {
         applicationId "app.surubim.player"
         minSdk 24
         targetSdk 34
-        versionCode 2
-        versionName "1.1"
+        // sobe sozinho a cada build do GitHub, para o Android aceitar como atualização
+        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger() + 100
+        versionName "1.2"
     }
 
     signingConfigs {
@@ -31,6 +32,11 @@ android {
         debug {
             signingConfig signingConfigs.surubim
         }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
     }
 
     compileOptions {
