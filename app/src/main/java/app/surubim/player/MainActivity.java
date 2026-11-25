@@ -2,15 +2,19 @@ package app.surubim.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.ActivityInfo;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,14 +32,21 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.Locale;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +71,7 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private WebView web;
     private boolean checkingUpdate = false;
+    private String userAgent = "";
     private View customView;
     private WebChromeClient.CustomViewCallback customCb;
 
@@ -85,6 +97,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        userAgent = s.getUserAgentString();
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setAllowFileAccess(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
@@ -202,6 +215,177 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
+    // ---------- downloads (aba Downloads) ----------
+    // O app baixa direto do servidor do provedor (DownloadManager do Android: segundo plano,
+    // notificação e retomada) e guarda em Android/data/<app>/files/Movies/Surubim.
+    // O site toca o arquivo pelo endereço interno /__dl/<arquivo> (ver serveDownload).
+    private static final String[] VIDEO_EXT = {"mp4", "mkv", "avi", "ts", "webm", "mov", "m4v", "mpg", "mpeg", "flv", "wmv"};
+
+    private File dlDir() {
+        File base = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+        if (base == null) return null;
+        File d = new File(base, "Surubim");
+        if (!d.isDirectory() && !d.mkdirs()) return null;
+        return d;
+    }
+
+    private JSONArray dlLoad() {
+        try {
+            return new JSONArray(getSharedPreferences("dl", MODE_PRIVATE).getString("items", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private void dlSave(JSONArray a) {
+        getSharedPreferences("dl", MODE_PRIVATE).edit().putString("items", a.toString()).apply();
+    }
+
+    private static String dlExt(String url) {
+        try {
+            String p = Uri.parse(url).getPath();
+            if (p == null) return "mp4";
+            int i = p.lastIndexOf('.');
+            if (i < 0 || i < p.lastIndexOf('/')) return "mp4";
+            return p.substring(i + 1).toLowerCase(Locale.ROOT);
+        } catch (Exception e) {
+            return "mp4";
+        }
+    }
+
+    private static String dlSafe(String title) {
+        String t = title == null ? "" : title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", " ").trim().replaceAll("\\s+", "_");
+        if (t.length() > 80) t = t.substring(0, 80);
+        return t.isEmpty() ? "video" : t;
+    }
+
+    private static String dlJson(boolean ok, String msg) {
+        try {
+            return new JSONObject().put("ok", ok).put("msg", msg).toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private JSONObject dlInfo(DownloadManager dm, JSONObject it, File dir) throws Exception {
+        String state = "erro", reason = "";
+        long done = 0, total = 0;
+        Cursor c = dm.query(new DownloadManager.Query().setFilterById(it.optLong("dm", -1)));
+        try {
+            if (c != null && c.moveToFirst()) {
+                int st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                if (st == DownloadManager.STATUS_SUCCESSFUL) state = "pronto";
+                else if (st == DownloadManager.STATUS_FAILED) reason = "código " + c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+                else if (st == DownloadManager.STATUS_PAUSED) state = "pausado";
+                else state = "baixando";
+            } else {
+                reason = "removido da lista do sistema";
+            }
+        } finally {
+            if (c != null) c.close();
+        }
+        if (state.equals("pronto")) {
+            File f = dir == null ? null : new File(dir, it.optString("file"));
+            if (f == null || !f.isFile()) {
+                state = "erro";
+                reason = "arquivo não encontrado";
+            } else {
+                done = f.length();
+                total = done;
+            }
+        }
+        return new JSONObject().put("id", it.optString("id")).put("title", it.optString("title"))
+                .put("file", it.optString("file")).put("state", state).put("done", done)
+                .put("total", total).put("reason", reason);
+    }
+
+    private static String dlMime(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        if (n.endsWith(".mkv")) return "video/x-matroska";
+        if (n.endsWith(".webm")) return "video/webm";
+        if (n.endsWith(".ts")) return "video/mp2t";
+        if (n.endsWith(".avi")) return "video/x-msvideo";
+        if (n.endsWith(".mov")) return "video/quicktime";
+        return "video/mp4";
+    }
+
+    /** Entrega o arquivo baixado ao player, com suporte a Range (avançar e voltar no vídeo). */
+    private WebResourceResponse serveDownload(Uri u, WebResourceRequest r) {
+        Map<String, String> h = new HashMap<>();
+        h.put("Access-Control-Allow-Origin", "*");
+        try {
+            File dir = dlDir();
+            String seg = u.getLastPathSegment();
+            String name = seg == null ? "" : new File(seg).getName();
+            File f = (dir == null || name.isEmpty()) ? null : new File(dir, name);
+            if (f == null || !f.isFile()) {
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
+            }
+            long len = f.length(), start = 0, end = len - 1;
+            boolean partial = false;
+            String rg = r.getRequestHeaders().get("Range");
+            if (rg != null && rg.startsWith("bytes=")) {
+                try {
+                    String[] p = rg.substring(6).trim().split("-", 2);
+                    if (p[0].isEmpty() && p.length > 1) {
+                        start = Math.max(0, len - Long.parseLong(p[1].trim()));
+                    } else {
+                        start = Long.parseLong(p[0].trim());
+                        if (p.length > 1 && !p[1].trim().isEmpty()) end = Math.min(end, Long.parseLong(p[1].trim()));
+                    }
+                    partial = start >= 0 && start <= end;
+                } catch (Exception e) {
+                    partial = false;
+                }
+                if (!partial) {
+                    start = 0;
+                    end = len - 1;
+                }
+            }
+            FileInputStream in = new FileInputStream(f);
+            long skip = start;
+            while (skip > 0) {
+                long k = in.skip(skip);
+                if (k <= 0) break;
+                skip -= k;
+            }
+            long count = end - start + 1;
+            h.put("Accept-Ranges", "bytes");
+            h.put("Content-Length", String.valueOf(count));
+            if (partial) h.put("Content-Range", "bytes " + start + "-" + end + "/" + len);
+            return new WebResourceResponse(dlMime(name), null, partial ? 206 : 200, partial ? "Partial Content" : "OK", h, new LimitedStream(in, count));
+        } catch (Exception e) {
+            return new WebResourceResponse("text/plain", "utf-8", 500, "Error", h, new ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    private static class LimitedStream extends FilterInputStream {
+        private long left;
+
+        LimitedStream(InputStream in, long n) {
+            super(in);
+            left = n;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (left <= 0) return -1;
+            int b = super.read();
+            if (b >= 0) left--;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (left <= 0) return -1;
+            int n = super.read(b, off, (int) Math.min(len, left));
+            if (n > 0) left -= n;
+            return n;
+        }
+    }
+
     // ---------- tela cheia do vídeo ----------
     private void showCustom(View v, WebChromeClient.CustomViewCallback cb) {
         if (customView != null) { cb.onCustomViewHidden(); return; }
@@ -290,6 +474,87 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        // ---- downloads ----
+        @JavascriptInterface
+        public String startDownload(String url, String title) {
+            try {
+                if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return dlJson(false, "Endereço de download inválido.");
+                String ext = dlExt(url);
+                if (ext.equals("m3u8")) return dlJson(false, "Esse item é uma transmissão (m3u8) e ainda não dá para baixar no app.");
+                if (!Arrays.asList(VIDEO_EXT).contains(ext)) ext = "mp4";
+                File dir = dlDir();
+                if (dir == null) return dlJson(false, "Sem acesso ao armazenamento do aparelho.");
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+
+                JSONArray items = dlLoad(), keep = new JSONArray();
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject it = items.getJSONObject(i);
+                    if (url.equals(it.optString("url"))) {
+                        if (!"erro".equals(dlInfo(dm, it, dir).optString("state"))) return dlJson(false, "Esse item já está em Downloads.");
+                        dm.remove(it.optLong("dm", -1)); // tentativa anterior falhou: recomeça do zero
+                        new File(dir, it.optString("file")).delete();
+                        continue;
+                    }
+                    keep.put(it);
+                }
+
+                String id = Long.toString(System.currentTimeMillis(), 36);
+                String file = dlSafe(title) + "_" + id + "." + ext;
+                DownloadManager.Request rq = new DownloadManager.Request(Uri.parse(url));
+                rq.setTitle(title == null || title.trim().isEmpty() ? "Surubim" : title);
+                rq.setDescription("Surubim");
+                rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                rq.setAllowedOverMetered(true);
+                rq.setAllowedOverRoaming(true);
+                if (!userAgent.isEmpty()) rq.addRequestHeader("User-Agent", userAgent);
+                rq.setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_MOVIES, "Surubim/" + file);
+                long dmId = dm.enqueue(rq);
+
+                keep.put(new JSONObject().put("id", id).put("dm", dmId).put("title", title == null ? "" : title)
+                        .put("file", file).put("url", url).put("t", System.currentTimeMillis()));
+                dlSave(keep);
+                return dlJson(true, "Download iniciado. Veja em Downloads, no menu ⋮.");
+            } catch (Exception e) {
+                return dlJson(false, "Não foi possível iniciar o download.");
+            }
+        }
+
+        @JavascriptInterface
+        public String listDownloads() {
+            JSONArray out = new JSONArray();
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                File dir = dlDir();
+                JSONArray items = dlLoad();
+                for (int i = items.length() - 1; i >= 0; i--) out.put(dlInfo(dm, items.getJSONObject(i), dir));
+            } catch (Exception ignored) { }
+            return out.toString();
+        }
+
+        @JavascriptInterface
+        public boolean deleteDownload(String id) {
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                File dir = dlDir();
+                JSONArray items = dlLoad(), keep = new JSONArray();
+                boolean found = false;
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject it = items.getJSONObject(i);
+                    if (!found && it.optString("id").equals(id)) {
+                        found = true;
+                        dm.remove(it.optLong("dm", -1));
+                        if (dir != null) new File(dir, it.optString("file")).delete();
+                    } else {
+                        keep.put(it);
+                    }
+                }
+                dlSave(keep);
+                return found;
+            } catch (Exception e) {
+                return false;
+            }
         }
 
         /** Identificador estável deste aparelho (o Painel usa para contar aparelhos por usuário). */
@@ -408,6 +673,10 @@ public class MainActivity extends Activity {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
             Uri u = r.getUrl();
+            if ("https".equals(u.getScheme()) && u.getHost() != null && u.getHost().equals(Uri.parse(SITE).getHost())
+                    && u.getPath() != null && u.getPath().startsWith("/__dl/")) {
+                return serveDownload(u, r);
+            }
             if (!"http".equals(u.getScheme())) return null;
             if (!"GET".equalsIgnoreCase(r.getMethod())) return null;
             try {
