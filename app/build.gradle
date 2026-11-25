@@ -4,6 +4,10 @@ plugins {
 
 // número do build no GitHub (sobe sozinho); fora do GitHub vale 1
 def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+// somado ao número do build: o app usa o mesmo valor para comparar com a última Release
+def codeOffset = 100
+// "dono/repositório" no GitHub (o próprio Actions informa); fora dele fica "-" e o aviso de versão não roda
+def repoSlug = System.getenv('GITHUB_REPOSITORY') ?: '-'
 
 android {
     namespace 'app.surubim.player'
@@ -14,8 +18,10 @@ android {
         minSdk 24
         targetSdk 34
         // sobe sozinho a cada build, para o Android aceitar como atualização
-        versionCode = runNumber + 100
-        versionName "1.2"
+        versionCode = runNumber + codeOffset
+        versionName "1.3"
+        resValue "string", "update_repo", repoSlug
+        resValue "integer", "code_offset", "${codeOffset}"
     }
 
     signingConfigs {

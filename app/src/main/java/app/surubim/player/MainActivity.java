@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -25,10 +28,15 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +60,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout root;
     private WebView web;
+    private boolean checkingUpdate = false;
     private View customView;
     private WebChromeClient.CustomViewCallback customCb;
 
@@ -111,12 +120,101 @@ public class MainActivity extends Activity {
     protected void onPause() { super.onPause(); web.onPause(); }
 
     @Override
-    protected void onResume() { super.onResume(); web.onResume(); }
+    protected void onResume() { super.onResume(); web.onResume(); maybeCheckUpdate(); }
 
     @Override
     protected void onDestroy() {
         if (web != null) { root.removeView(web); web.destroy(); }
         super.onDestroy();
+    }
+
+    // ---------- aviso de nova versão do app ----------
+    // Compara este app com a última Release do GitHub (a tag é v<número do build>, e o
+    // versionCode é esse número + code_offset). Só avisa; quem instala é a pessoa.
+    // Repositório privado, sem internet ou qualquer erro: não avisa e não atrapalha.
+    private static final long CHECK_EVERY_MS = 6L * 3600 * 1000;  // confere no máximo a cada 6 h
+    private static final long SNOOZE_MS = 24L * 3600 * 1000;      // "Depois" esconde o aviso por 24 h
+
+    private long installedCode() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) {
+            return Long.MAX_VALUE; // sem saber a versão instalada, nunca avisa
+        }
+    }
+
+    private void maybeCheckUpdate() {
+        final String repo = getString(R.string.update_repo).trim();
+        if (checkingUpdate || repo.indexOf('/') < 0) return;
+        final SharedPreferences sp = getSharedPreferences("upd", MODE_PRIVATE);
+        final long now = System.currentTimeMillis();
+        if (now - sp.getLong("last", 0) < CHECK_EVERY_MS) return;
+        checkingUpdate = true;
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(
+                        "https://api.github.com/repos/" + repo + "/releases/latest").openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                c.setRequestProperty("User-Agent", "surubim-app");
+                if (c.getResponseCode() != 200) return;
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[8192];
+                    int k;
+                    while ((k = in.read(buf)) > 0) bo.write(buf, 0, k);
+                }
+                JSONObject j = new JSONObject(bo.toString("UTF-8"));
+                String tag = j.optString("tag_name", "");
+                String digits = tag.replaceAll("[^0-9]", "");
+                if (digits.isEmpty() || digits.length() > 9) return;
+                final long remote = Long.parseLong(digits) + getResources().getInteger(R.integer.code_offset);
+                String url = j.optString("html_url", "");
+                JSONArray assets = j.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.getJSONObject(i);
+                        if (a.optString("name", "").toLowerCase().endsWith(".apk")) {
+                            url = a.optString("browser_download_url", url);
+                            break;
+                        }
+                    }
+                }
+                sp.edit().putLong("last", now).apply();
+                boolean snoozed = sp.getLong("skip_code", 0) == remote && now < sp.getLong("skip_until", 0);
+                if (remote > installedCode() && !snoozed && url.startsWith("https://")) {
+                    final String dl = url, label = tag;
+                    runOnUiThread(() -> showUpdate(remote, dl, label));
+                }
+            } catch (Exception ignored) {
+            } finally {
+                checkingUpdate = false;
+            }
+        }).start();
+    }
+
+    private void showUpdate(final long code, final String url, String tag) {
+        if (isFinishing() || isDestroyed() || customView != null) return;
+        final Runnable later = () -> getSharedPreferences("upd", MODE_PRIVATE).edit()
+                .putLong("skip_code", code).putLong("skip_until", System.currentTimeMillis() + SNOOZE_MS).apply();
+        try {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Nova versão disponível")
+                    .setMessage("Há uma versão mais nova do app (" + tag + "). Toque em Baixar e, quando o arquivo terminar de baixar, abra-o para atualizar.")
+                    .setPositiveButton("Baixar", (d, w) -> {
+                        later.run();
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                        } catch (Exception e) {
+                            Toast.makeText(MainActivity.this, "Não foi possível abrir o link de download.", Toast.LENGTH_LONG).show();
+                        }
+                    })
+                    .setNegativeButton("Depois", (d, w) -> later.run())
+                    .setOnCancelListener(d -> later.run())
+                    .show();
+        } catch (Exception ignored) { }
     }
 
     // ---------- tela cheia do vídeo ----------
@@ -207,6 +305,20 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        /** Identificador estável deste aparelho (o Painel usa para contar aparelhos por usuário). */
+        @JavascriptInterface
+        public String deviceId() {
+            try {
+                String a = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+                byte[] h = MessageDigest.getInstance("SHA-256").digest(("surubim|" + a).getBytes("UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < 12; i++) sb.append(String.format("%02x", h[i]));
+                return sb.toString();
+            } catch (Exception e) {
+                return "";
+            }
         }
 
         @JavascriptInterface
