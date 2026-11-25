@@ -1,7 +1,6 @@
 package app.surubim.player;
 
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -1038,25 +1037,6 @@ public class MainActivity extends Activity {
                     return found;
                 }
             } catch (Exception e) {
-                return false;
-            }
-        }
-
-        /**
-         * Aparelho fraco (pouca RAM)? O site usa isso para ligar o Modo leve já na primeira
-         * abertura, sem esperar a medição de fluidez.
-         */
-        @JavascriptInterface
-        public boolean lowEnd() {
-            try {
-                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-                if (am == null) return false;
-                if (am.isLowRamDevice()) return true;
-                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-                am.getMemoryInfo(mi);
-                // o Android informa um pouco menos que o valor da caixa: 3 GB aparece como ~2,8 GB
-                return mi.totalMem > 0 && mi.totalMem <= 3L * 1024 * 1024 * 1024;
-            } catch (Throwable t) {
                 return false;
             }
         }
