@@ -1,6 +1,7 @@
 package app.surubim.player;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -69,6 +70,8 @@ public class MainActivity extends Activity {
 
     // >>> Endereço do seu site. Troque aqui se mudar de domínio.
     static final String SITE = "https://surubim-online.vercel.app/";
+    // calculado uma vez (antes era refeito a cada pedido do WebView)
+    static final String SITE_HOST = Uri.parse(SITE).getHost();
 
     // Garante que o player (dentro de um iframe) possa entrar em tela cheia.
     static final String FS_FIX =
@@ -344,12 +347,15 @@ public class MainActivity extends Activity {
                 .put("total", total).put("reason", reason);
     }
 
+    private volatile boolean dlChannelOk = false;
+
     private void dlNotify(String id, String title, DlState st) {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            if (Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 26 && !dlChannelOk) {
                 nm.createNotificationChannel(new NotificationChannel("dl", "Downloads", NotificationManager.IMPORTANCE_LOW));
+                dlChannelOk = true;
             }
             Notification.Builder nb = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(this, "dl") : new Notification.Builder(this);
@@ -742,9 +748,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Fecha a conexão com o provedor quando o WebView termina ou cancela o pedido (ex.: ao avançar). */
+    /**
+     * Fecha a conexão com o provedor quando o WebView cancela o pedido (ex.: ao avançar).
+     * Se o corpo foi lido até o fim, a conexão volta para o "pool" e é reaproveitada pelo próximo
+     * pedido (antes era sempre derrubada: cada trecho HLS abria uma conexão nova, com DNS e TCP).
+     */
     private static class ConnStream extends FilterInputStream {
         private final HttpURLConnection conn;
+        private boolean eof = false;
 
         ConnStream(InputStream in, HttpURLConnection c) {
             super(in);
@@ -752,9 +763,25 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b < 0) eof = true;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n < 0) eof = true;
+            return n;
+        }
+
+        @Override
         public void close() throws IOException {
             try { super.close(); } catch (IOException ignored) { }
-            try { conn.disconnect(); } catch (Exception ignored) { }
+            if (!eof) {
+                try { conn.disconnect(); } catch (Exception ignored) { }
+            }
         }
     }
 
@@ -1015,6 +1042,25 @@ public class MainActivity extends Activity {
             }
         }
 
+        /**
+         * Aparelho fraco (pouca RAM)? O site usa isso para ligar o Modo leve já na primeira
+         * abertura, sem esperar a medição de fluidez.
+         */
+        @JavascriptInterface
+        public boolean lowEnd() {
+            try {
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                if (am == null) return false;
+                if (am.isLowRamDevice()) return true;
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                // o Android informa um pouco menos que o valor da caixa: 3 GB aparece como ~2,8 GB
+                return mi.totalMem > 0 && mi.totalMem <= 3L * 1024 * 1024 * 1024;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
         /** Identificador estável deste aparelho (o Painel usa para contar aparelhos por usuário). */
         @JavascriptInterface
         public String deviceId() {
@@ -1131,7 +1177,7 @@ public class MainActivity extends Activity {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
             Uri u = r.getUrl();
-            if ("https".equals(u.getScheme()) && u.getHost() != null && u.getHost().equals(Uri.parse(SITE).getHost())
+            if ("https".equals(u.getScheme()) && u.getHost() != null && u.getHost().equals(SITE_HOST)
                     && u.getPath() != null && u.getPath().startsWith("/__dl/")) {
                 return serveDownload(u, r);
             }
