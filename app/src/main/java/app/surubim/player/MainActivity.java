@@ -1138,6 +1138,16 @@ public class MainActivity extends Activity {
             if (!"http".equals(u.getScheme())) return null;
             if ("127.0.0.1".equals(u.getHost())) return null; // servidor local dos downloads: o WebView pede direto
             if (!"GET".equalsIgnoreCase(r.getMethod())) return null;
+            // v19: o <video>/<img> do player NÃO manda o cabeçalho Origin (só fetch/XHR do
+            // hls.js e do mpegts.js mandam). Esses pedidos vão direto pelo WebView, que faz o
+            // Range (avançar/voltar) sozinho. Passando por aqui, o avanço recebia o arquivo
+            // inteiro (200) em vez de um trecho (206) e o player ficava carregando para sempre.
+            // Conteúdo misto continua liberado, e <video> sem "crossorigin" não precisa de CORS.
+            boolean viaScript = false;
+            for (String k : r.getRequestHeaders().keySet()) {
+                if (k != null && k.equalsIgnoreCase("Origin")) { viaScript = true; break; }
+            }
+            if (!viaScript) return null;
             try {
                 String target = u.toString();
                 HttpURLConnection c = null;
