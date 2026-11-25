@@ -362,15 +362,28 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) { }
     }
 
-    private HttpURLConnection dlOpen(String target, long have) throws IOException {
+    /** Mostra só servidor e nome do arquivo (sem usuário e senha) para diagnosticar erros. */
+    private static String dlMask(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String seg = u.getLastPathSegment();
+            return u.getHost() + "/…/" + (seg == null ? "" : seg);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** mode 0: como o player (Range desde o início); 1: sem Range; 2: sem Range e como o VLC. */
+    private HttpURLConnection dlOpen(String target, long have, int mode) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(target).openConnection();
         c.setConnectTimeout(20000);
         c.setReadTimeout(60000);
         c.setInstanceFollowRedirects(false);
         c.setRequestProperty("Accept", "*/*");
         c.setRequestProperty("Accept-Encoding", "identity");
-        if (!userAgent.isEmpty()) c.setRequestProperty("User-Agent", userAgent);
-        if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
+        if (mode == 2) c.setRequestProperty("User-Agent", "VLC/3.0.20 LibVLC/3.0.20");
+        else if (!userAgent.isEmpty()) c.setRequestProperty("User-Agent", userAgent);
+        if (have > 0 || mode == 0) c.setRequestProperty("Range", "bytes=" + have + "-");
         return c;
     }
 
@@ -378,7 +391,7 @@ public class MainActivity extends Activity {
     private void dlWork(JSONObject it, File dir, DlState st) {
         final String id = it.optString("id"), url = it.optString("url"), title = it.optString("title");
         final File f = new File(dir, it.optString("file"));
-        int fails = 0;
+        int fails = 0, mode = 0;
         dlNotify(id, title, st);
         while (!st.cancel) {
             HttpURLConnection c = null;
@@ -389,7 +402,7 @@ public class MainActivity extends Activity {
                 int rc;
                 for (int i = 0; ; i++) {
                     if (i > 8) throw new IOException("redirecionamentos demais");
-                    c = dlOpen(target, have);
+                    c = dlOpen(target, have, mode);
                     rc = c.getResponseCode();
                     if (rc >= 300 && rc < 400 && rc != 304) {
                         String loc = c.getHeaderField("Location");
@@ -448,9 +461,13 @@ public class MainActivity extends Activity {
                 st.total = size; st.done = size;
                 break;
             } catch (DlHttp e) {
+                if ((e.code == 400 || e.code == 403 || e.code == 404 || e.code == 405 || e.code == 406) && mode < 2 && st.done == before) {
+                    mode++; // o provedor pode responder diferente conforme o pedido: tenta o próximo jeito
+                    continue;
+                }
                 boolean retry = e.code >= 500 || e.code == 408 || e.code == 429;
                 if (!retry || ++fails > 3) {
-                    st.state = "erro"; st.reason = "HTTP " + e.code;
+                    st.state = "erro"; st.reason = "HTTP " + e.code + "|" + dlMask(url);
                     dlNotify(id, title, st);
                     return;
                 }
