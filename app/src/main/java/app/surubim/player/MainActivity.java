@@ -28,7 +28,6 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
@@ -129,9 +128,9 @@ public class MainActivity extends Activity {
     }
 
     // ---------- aviso de nova versão do app ----------
-    // Compara este app com a última Release do GitHub (a tag é v<número do build>, e o
-    // versionCode é esse número + code_offset). Só avisa; quem instala é a pessoa.
-    // Repositório privado, sem internet ou qualquer erro: não avisa e não atrapalha.
+    // Lê SITE + "app-version.json" ({"versionCode":109,"name":"1.4","url":"https://.../Surubim.apk"})
+    // e compara com o versionCode instalado. Só avisa; quem instala é a pessoa.
+    // Arquivo ausente, sem internet ou qualquer erro: não avisa e não atrapalha.
     private static final long CHECK_EVERY_MS = 6L * 3600 * 1000;  // confere no máximo a cada 6 h
     private static final long SNOOZE_MS = 24L * 3600 * 1000;      // "Depois" esconde o aviso por 24 h
 
@@ -145,48 +144,33 @@ public class MainActivity extends Activity {
     }
 
     private void maybeCheckUpdate() {
-        final String repo = getString(R.string.update_repo).trim();
-        if (checkingUpdate || repo.indexOf('/') < 0) return;
+        if (checkingUpdate) return;
         final SharedPreferences sp = getSharedPreferences("upd", MODE_PRIVATE);
         final long now = System.currentTimeMillis();
         if (now - sp.getLong("last", 0) < CHECK_EVERY_MS) return;
         checkingUpdate = true;
         new Thread(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(
-                        "https://api.github.com/repos/" + repo + "/releases/latest").openConnection();
+                HttpURLConnection c = (HttpURLConnection) new URL(SITE + "app-version.json").openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("Accept", "application/vnd.github+json");
-                c.setRequestProperty("User-Agent", "surubim-app");
+                c.setRequestProperty("Cache-Control", "no-cache");
                 if (c.getResponseCode() != 200) return;
                 ByteArrayOutputStream bo = new ByteArrayOutputStream();
                 try (InputStream in = c.getInputStream()) {
-                    byte[] buf = new byte[8192];
+                    byte[] buf = new byte[4096];
                     int k;
                     while ((k = in.read(buf)) > 0) bo.write(buf, 0, k);
                 }
                 JSONObject j = new JSONObject(bo.toString("UTF-8"));
-                String tag = j.optString("tag_name", "");
-                String digits = tag.replaceAll("[^0-9]", "");
-                if (digits.isEmpty() || digits.length() > 9) return;
-                final long remote = Long.parseLong(digits) + getResources().getInteger(R.integer.code_offset);
-                String url = j.optString("html_url", "");
-                JSONArray assets = j.optJSONArray("assets");
-                if (assets != null) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject a = assets.getJSONObject(i);
-                        if (a.optString("name", "").toLowerCase().endsWith(".apk")) {
-                            url = a.optString("browser_download_url", url);
-                            break;
-                        }
-                    }
-                }
+                final long remote = j.optLong("versionCode", 0);
+                final String name = j.optString("name", "");
+                final String url = j.optString("url", SITE + "Surubim.apk");
+                if (remote <= 0 || !url.startsWith("https://")) return;
                 sp.edit().putLong("last", now).apply();
                 boolean snoozed = sp.getLong("skip_code", 0) == remote && now < sp.getLong("skip_until", 0);
-                if (remote > installedCode() && !snoozed && url.startsWith("https://")) {
-                    final String dl = url, label = tag;
-                    runOnUiThread(() -> showUpdate(remote, dl, label));
+                if (remote > installedCode() && !snoozed) {
+                    runOnUiThread(() -> showUpdate(remote, url, name));
                 }
             } catch (Exception ignored) {
             } finally {
@@ -195,14 +179,15 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void showUpdate(final long code, final String url, String tag) {
+    private void showUpdate(final long code, final String url, String name) {
         if (isFinishing() || isDestroyed() || customView != null) return;
         final Runnable later = () -> getSharedPreferences("upd", MODE_PRIVATE).edit()
                 .putLong("skip_code", code).putLong("skip_until", System.currentTimeMillis() + SNOOZE_MS).apply();
         try {
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("Nova versão disponível")
-                    .setMessage("Há uma versão mais nova do app (" + tag + "). Toque em Baixar e, quando o arquivo terminar de baixar, abra-o para atualizar.")
+                    .setMessage("Há uma versão mais nova do app" + (name.isEmpty() ? "" : " (" + name + ")")
+                            + ". Toque em Baixar e, quando o arquivo terminar de baixar, abra-o para atualizar.")
                     .setPositiveButton("Baixar", (d, w) -> {
                         later.run();
                         try {
