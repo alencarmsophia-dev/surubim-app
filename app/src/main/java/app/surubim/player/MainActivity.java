@@ -106,6 +106,8 @@ public class MainActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        // O app fica sempre em pé. Só gira para o lado no vídeo em tela cheia (ver showCustom).
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -762,7 +764,7 @@ public class MainActivity extends Activity {
         customView = v;
         customCb = cb;
         web.setVisibility(View.GONE);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR); // gira para o lado só quando o celular for girado
         root.addView(v, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         immersive(true);
@@ -775,7 +777,7 @@ public class MainActivity extends Activity {
         if (customCb != null) customCb.onCustomViewHidden();
         customCb = null;
         web.setVisibility(View.VISIBLE);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         immersive(false);
     }
 
