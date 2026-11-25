@@ -2,14 +2,15 @@ package app.surubim.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.DownloadManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.ActivityInfo;
-import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
@@ -38,6 +39,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -50,6 +52,9 @@ import java.util.Locale;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
@@ -216,8 +221,9 @@ public class MainActivity extends Activity {
     }
 
     // ---------- downloads (aba Downloads) ----------
-    // O app baixa direto do servidor do provedor (DownloadManager do Android: segundo plano,
-    // notificação e retomada) e guarda em Android/data/<app>/files/Movies/Surubim.
+    // O app baixa direto do servidor do provedor, pelo mesmo caminho que o player usa
+    // (HttpURLConnection, seguindo redirecionamentos, com retomada), e guarda em
+    // Android/data/<app>/files/Movies/Surubim. Não precisa de permissão de arquivos.
     // O site toca o arquivo pelo endereço interno /__dl/<arquivo> (ver serveDownload).
     private static final String[] VIDEO_EXT = {"mp4", "mkv", "avi", "ts", "webm", "mov", "m4v", "mpg", "mpeg", "flv", "wmv"};
 
@@ -267,38 +273,221 @@ public class MainActivity extends Activity {
         }
     }
 
-    private JSONObject dlInfo(DownloadManager dm, JSONObject it, File dir) throws Exception {
-        String state = "erro", reason = "";
-        long done = 0, total = 0;
-        Cursor c = dm.query(new DownloadManager.Query().setFilterById(it.optLong("dm", -1)));
-        try {
-            if (c != null && c.moveToFirst()) {
-                int st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-                done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
-                total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
-                if (st == DownloadManager.STATUS_SUCCESSFUL) state = "pronto";
-                else if (st == DownloadManager.STATUS_FAILED) reason = "código " + c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
-                else if (st == DownloadManager.STATUS_PAUSED) state = "pausado";
-                else state = "baixando";
-            } else {
-                reason = "removido da lista do sistema";
-            }
-        } finally {
-            if (c != null) c.close();
+    /** Estado de um download em andamento (vive só enquanto o app está aberto). */
+    private static final class DlState {
+        volatile long done = 0, total = 0;
+        volatile String state = "baixando", reason = "";
+        volatile boolean cancel = false;
+    }
+
+    private static final class DlHttp extends IOException {
+        final int code;
+        DlHttp(int code) { super("HTTP " + code); this.code = code; }
+    }
+
+    private final Map<String, DlState> dlLive = new ConcurrentHashMap<>();
+    private final ExecutorService dlPool = Executors.newFixedThreadPool(2);
+    private final Object dlLock = new Object();
+
+    /** Marca no registro que o arquivo terminou (ok) e guarda o tamanho final. */
+    private void dlMark(String id, boolean ok, long total) {
+        synchronized (dlLock) {
+            try {
+                JSONArray items = dlLoad();
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject it = items.getJSONObject(i);
+                    if (it.optString("id").equals(id)) {
+                        it.put("ok", ok);
+                        it.put("total", total);
+                        break;
+                    }
+                }
+                dlSave(items);
+            } catch (Exception ignored) { }
         }
-        if (state.equals("pronto")) {
-            File f = dir == null ? null : new File(dir, it.optString("file"));
-            if (f == null || !f.isFile()) {
-                state = "erro";
-                reason = "arquivo não encontrado";
+    }
+
+    private JSONObject dlInfo(JSONObject it, File dir) throws Exception {
+        String id = it.optString("id");
+        String state, reason = "";
+        long done, total;
+        File f = dir == null ? null : new File(dir, it.optString("file"));
+        DlState st = dlLive.get(id);
+        if (st != null) {
+            state = st.state; reason = st.reason; done = st.done; total = st.total;
+        } else if (it.optBoolean("ok")) {
+            if (f != null && f.isFile()) {
+                state = "pronto"; done = f.length(); total = done;
             } else {
-                done = f.length();
-                total = done;
+                state = "erro"; reason = "arquivo não encontrado"; done = 0; total = 0;
             }
+        } else {
+            // o app foi fechado no meio do download: dá para retomar de onde parou
+            state = "pausado";
+            done = (f != null && f.isFile()) ? f.length() : 0;
+            total = it.optLong("total", 0);
         }
-        return new JSONObject().put("id", it.optString("id")).put("title", it.optString("title"))
+        return new JSONObject().put("id", id).put("title", it.optString("title"))
                 .put("file", it.optString("file")).put("state", state).put("done", done)
                 .put("total", total).put("reason", reason);
+    }
+
+    private void dlNotify(String id, String title, DlState st) {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(new NotificationChannel("dl", "Downloads", NotificationManager.IMPORTANCE_LOW));
+            }
+            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, "dl") : new Notification.Builder(this);
+            nb.setContentTitle(title == null || title.trim().isEmpty() ? "Surubim" : title);
+            nb.setOnlyAlertOnce(true);
+            if ("baixando".equals(st.state)) {
+                nb.setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(true);
+                if (st.total > 0) {
+                    int pct = (int) Math.min(100, st.done * 100 / st.total);
+                    nb.setProgress(100, pct, false).setContentText("Baixando " + pct + "%");
+                } else {
+                    nb.setProgress(0, 0, true).setContentText("Baixando…");
+                }
+            } else if ("pronto".equals(st.state)) {
+                nb.setSmallIcon(android.R.drawable.stat_sys_download_done).setOngoing(false).setAutoCancel(true)
+                        .setContentText("Download concluído");
+            } else {
+                nb.setSmallIcon(android.R.drawable.stat_sys_warning).setOngoing(false).setAutoCancel(true)
+                        .setContentText("Download falhou");
+            }
+            nm.notify(id.hashCode(), nb.build());
+        } catch (Throwable ignored) { }
+    }
+
+    private HttpURLConnection dlOpen(String target, long have) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(target).openConnection();
+        c.setConnectTimeout(20000);
+        c.setReadTimeout(60000);
+        c.setInstanceFollowRedirects(false);
+        c.setRequestProperty("Accept", "*/*");
+        c.setRequestProperty("Accept-Encoding", "identity");
+        if (!userAgent.isEmpty()) c.setRequestProperty("User-Agent", userAgent);
+        if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
+        return c;
+    }
+
+    /** Roda numa thread: baixa (e retoma, se a rede cair) até terminar ou dar erro definitivo. */
+    private void dlWork(JSONObject it, File dir, DlState st) {
+        final String id = it.optString("id"), url = it.optString("url"), title = it.optString("title");
+        final File f = new File(dir, it.optString("file"));
+        int fails = 0;
+        dlNotify(id, title, st);
+        while (!st.cancel) {
+            HttpURLConnection c = null;
+            long before = st.done;
+            try {
+                long have = f.isFile() ? f.length() : 0;
+                String target = url;
+                int rc;
+                for (int i = 0; ; i++) {
+                    if (i > 8) throw new IOException("redirecionamentos demais");
+                    c = dlOpen(target, have);
+                    rc = c.getResponseCode();
+                    if (rc >= 300 && rc < 400 && rc != 304) {
+                        String loc = c.getHeaderField("Location");
+                        c.disconnect();
+                        c = null;
+                        if (loc == null) throw new IOException("redirecionamento sem destino");
+                        target = new URL(new URL(target), loc).toString();
+                        continue;
+                    }
+                    break;
+                }
+                if (rc == 416 && have > 0) { // o arquivo já estava completo
+                    st.total = have; st.done = have;
+                    break;
+                }
+                if (rc != 200 && rc != 206) throw new DlHttp(rc);
+                String ct = c.getContentType() == null ? "" : c.getContentType().toLowerCase(Locale.ROOT);
+                if (ct.startsWith("text/") || ct.contains("mpegurl") || ct.contains("json")) {
+                    throw new IOException("o provedor devolveu uma página em vez do vídeo");
+                }
+                long len = c.getContentLengthLong();
+                boolean append = false;
+                if (rc == 206 && have > 0) {
+                    append = true;
+                    long tot = -1;
+                    String cr = c.getHeaderField("Content-Range");
+                    if (cr != null && cr.contains("/")) {
+                        try { tot = Long.parseLong(cr.substring(cr.lastIndexOf('/') + 1).trim()); } catch (Exception ignored) { }
+                    }
+                    st.total = tot > 0 ? tot : (len > 0 ? have + len : 0);
+                    st.done = have;
+                } else {
+                    st.total = len > 0 ? len : 0; // sem tamanho: mostra só os MB baixados
+                    st.done = 0;
+                }
+                InputStream in = c.getInputStream();
+                FileOutputStream out = new FileOutputStream(f, append);
+                try {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    long lastN = 0;
+                    while (!st.cancel && (n = in.read(buf)) >= 0) {
+                        out.write(buf, 0, n);
+                        st.done += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastN > 1500) { lastN = now; dlNotify(id, title, st); }
+                    }
+                } finally {
+                    try { out.close(); } catch (Exception ignored) { }
+                    try { in.close(); } catch (Exception ignored) { }
+                }
+                if (st.cancel) break;
+                long size = f.length();
+                if (st.total > 0 && size < st.total) throw new IOException("a conexão caiu");
+                if (size <= 0) throw new IOException("o provedor não enviou dados");
+                st.total = size; st.done = size;
+                break;
+            } catch (DlHttp e) {
+                boolean retry = e.code >= 500 || e.code == 408 || e.code == 429;
+                if (!retry || ++fails > 3) {
+                    st.state = "erro"; st.reason = "HTTP " + e.code;
+                    dlNotify(id, title, st);
+                    return;
+                }
+            } catch (Exception e) {
+                if (st.done > before) fails = 0;
+                if (++fails > 6) {
+                    String m = e.getMessage();
+                    st.state = "erro";
+                    st.reason = (m == null || m.isEmpty()) ? "falha de rede" : m;
+                    dlNotify(id, title, st);
+                    return;
+                }
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            if (st.cancel) break;
+            if (st.done > before) fails = 0;
+            try { Thread.sleep(3000L * Math.max(1, fails)); } catch (InterruptedException ie) { break; }
+        }
+        if (st.cancel) return;
+        st.state = "pronto";
+        dlMark(id, true, f.length());
+        dlLive.remove(id);
+        dlNotify(id, title, st);
+    }
+
+    private void dlStart(JSONObject it, File dir) {
+        DlState st = new DlState();
+        File f = new File(dir, it.optString("file"));
+        st.done = f.isFile() ? f.length() : 0;
+        st.total = it.optLong("total", 0);
+        dlLive.put(it.optString("id"), st);
+        final JSONObject item = it;
+        final File d = dir;
+        dlPool.execute(new Runnable() {
+            @Override public void run() { dlWork(item, d, st); }
+        });
     }
 
     private static String dlMime(String name) {
@@ -425,6 +614,20 @@ public class MainActivity extends Activity {
     }
 
     /** Chamada pelo botão "Sair da conta" do player. */
+    /** Android 13+: pede a permissão de notificação (só aparece se o manifesto a declarar). */
+    private void askNotifyPermission() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 77);
+                    }
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
     private class Bridge {
         /**
          * "Assistir em app externo": abre o link do vídeo no Web Video Caster, no VLC
@@ -486,49 +689,71 @@ public class MainActivity extends Activity {
                 if (!Arrays.asList(VIDEO_EXT).contains(ext)) ext = "mp4";
                 File dir = dlDir();
                 if (dir == null) return dlJson(false, "Sem acesso ao armazenamento do aparelho.");
-                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
 
-                JSONArray items = dlLoad(), keep = new JSONArray();
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject it = items.getJSONObject(i);
-                    if (url.equals(it.optString("url"))) {
-                        if (!"erro".equals(dlInfo(dm, it, dir).optString("state"))) return dlJson(false, "Esse item já está em Downloads.");
-                        dm.remove(it.optLong("dm", -1)); // tentativa anterior falhou: recomeça do zero
-                        new File(dir, it.optString("file")).delete();
-                        continue;
+                synchronized (dlLock) {
+                    JSONArray items = dlLoad();
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject it = items.getJSONObject(i);
+                        if (!url.equals(it.optString("url"))) continue;
+                        String state = dlInfo(it, dir).optString("state");
+                        if ("pronto".equals(state)) return dlJson(false, "Esse item já está em Downloads.");
+                        if ("baixando".equals(state)) return dlJson(false, "Esse item já está sendo baixado.");
+                        dlLive.remove(it.optString("id"));
+                        dlStart(it, dir); // parado ou com erro: continua de onde parou
+                        return dlJson(true, "Retomando o download. Veja no botão de download, no topo.");
                     }
-                    keep.put(it);
+                    String id = Long.toString(System.currentTimeMillis(), 36);
+                    String file = dlSafe(title) + "_" + id + "." + ext;
+                    JSONObject it = new JSONObject().put("id", id).put("title", title == null ? "" : title)
+                            .put("file", file).put("url", url).put("t", System.currentTimeMillis()).put("ok", false).put("total", 0);
+                    items.put(it);
+                    dlSave(items);
+                    dlStart(it, dir);
                 }
-
-                String id = Long.toString(System.currentTimeMillis(), 36);
-                String file = dlSafe(title) + "_" + id + "." + ext;
-                DownloadManager.Request rq = new DownloadManager.Request(Uri.parse(url));
-                rq.setTitle(title == null || title.trim().isEmpty() ? "Surubim" : title);
-                rq.setDescription("Surubim");
-                rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                rq.setAllowedOverMetered(true);
-                rq.setAllowedOverRoaming(true);
-                if (!userAgent.isEmpty()) rq.addRequestHeader("User-Agent", userAgent);
-                rq.setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_MOVIES, "Surubim/" + file);
-                long dmId = dm.enqueue(rq);
-
-                keep.put(new JSONObject().put("id", id).put("dm", dmId).put("title", title == null ? "" : title)
-                        .put("file", file).put("url", url).put("t", System.currentTimeMillis()));
-                dlSave(keep);
-                return dlJson(true, "Download iniciado. Veja em Downloads, no menu ⋮.");
+                askNotifyPermission();
+                return dlJson(true, "Download iniciado. Veja no botão de download, no topo.");
             } catch (Exception e) {
                 return dlJson(false, "Não foi possível iniciar o download.");
             }
         }
 
         @JavascriptInterface
+        public String resumeDownload(String id) {
+            try {
+                File dir = dlDir();
+                if (dir == null) return dlJson(false, "Sem acesso ao armazenamento do aparelho.");
+                synchronized (dlLock) {
+                    JSONArray items = dlLoad();
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject it = items.getJSONObject(i);
+                        if (!it.optString("id").equals(id)) continue;
+                        String state = dlInfo(it, dir).optString("state");
+                        if ("baixando".equals(state) || "pronto".equals(state)) return dlJson(true, "");
+                        dlLive.remove(id);
+                        dlStart(it, dir);
+                        return dlJson(true, "Retomando o download.");
+                    }
+                }
+                return dlJson(false, "Item não encontrado.");
+            } catch (Exception e) {
+                return dlJson(false, "Não foi possível retomar.");
+            }
+        }
+
+        @JavascriptInterface
+        public int activeDownloads() {
+            int n = 0;
+            for (DlState st : dlLive.values()) if ("baixando".equals(st.state)) n++;
+            return n;
+        }
+
+        @JavascriptInterface
         public String listDownloads() {
             JSONArray out = new JSONArray();
             try {
-                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
                 File dir = dlDir();
                 JSONArray items = dlLoad();
-                for (int i = items.length() - 1; i >= 0; i--) out.put(dlInfo(dm, items.getJSONObject(i), dir));
+                for (int i = items.length() - 1; i >= 0; i--) out.put(dlInfo(items.getJSONObject(i), dir));
             } catch (Exception ignored) { }
             return out.toString();
         }
@@ -536,22 +761,28 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean deleteDownload(String id) {
             try {
-                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
                 File dir = dlDir();
-                JSONArray items = dlLoad(), keep = new JSONArray();
-                boolean found = false;
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject it = items.getJSONObject(i);
-                    if (!found && it.optString("id").equals(id)) {
-                        found = true;
-                        dm.remove(it.optLong("dm", -1));
-                        if (dir != null) new File(dir, it.optString("file")).delete();
-                    } else {
-                        keep.put(it);
+                DlState st = dlLive.remove(id);
+                if (st != null) st.cancel = true;
+                try {
+                    NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (nm != null) nm.cancel(id.hashCode());
+                } catch (Throwable ignored) { }
+                synchronized (dlLock) {
+                    JSONArray items = dlLoad(), keep = new JSONArray();
+                    boolean found = false;
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject it = items.getJSONObject(i);
+                        if (!found && it.optString("id").equals(id)) {
+                            found = true;
+                            if (dir != null) new File(dir, it.optString("file")).delete();
+                        } else {
+                            keep.put(it);
+                        }
                     }
+                    dlSave(keep);
+                    return found;
                 }
-                dlSave(keep);
-                return found;
             } catch (Exception e) {
                 return false;
             }
