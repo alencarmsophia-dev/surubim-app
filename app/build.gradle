@@ -15,7 +15,7 @@ android {
         targetSdk 34
         // sobe sozinho a cada build, para o Android aceitar como atualização
         versionCode = runNumber + 100
-        versionName "1.8"
+        versionName "1.9"
     }
 
     signingConfigs {

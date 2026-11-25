@@ -37,9 +37,17 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.io.FileOutputStream;
 import java.io.FileInputStream;
 import java.io.FilterInputStream;
@@ -142,6 +150,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try { if (dlSrv != null) dlSrv.close(); } catch (Exception ignored) { }
         if (web != null) { root.removeView(web); web.destroy(); }
         super.onDestroy();
     }
@@ -593,6 +602,160 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- mini servidor local para tocar os downloads ----------
+    // O <video> do WebView não recebe o cabeçalho Range de forma confiável pelo
+    // shouldInterceptRequest: ao avançar/voltar ele pedia um trecho, recebia o arquivo
+    // inteiro (200) e ficava carregando para sempre. Por isso o app serve os arquivos
+    // por um servidor HTTP próprio, só neste aparelho (127.0.0.1) e com um segredo na
+    // rota, e o Chromium faz o Range sozinho, como num servidor de verdade.
+    private ServerSocket dlSrv;
+    private final String dlToken = UUID.randomUUID().toString().replace("-", "");
+    private final ExecutorService dlHttpPool = Executors.newCachedThreadPool();
+
+    private synchronized int dlServerPort() {
+        try {
+            if (dlSrv == null || dlSrv.isClosed()) {
+                final ServerSocket ss = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+                dlSrv = ss;
+                Thread t = new Thread(new Runnable() {
+                    @Override public void run() {
+                        while (!ss.isClosed()) {
+                            try {
+                                final Socket s = ss.accept();
+                                dlHttpPool.execute(new Runnable() {
+                                    @Override public void run() { dlHandle(s); }
+                                });
+                            } catch (IOException e) {
+                                break;
+                            }
+                        }
+                    }
+                }, "dl-http");
+                t.setDaemon(true);
+                t.start();
+            }
+            return dlSrv.getLocalPort();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String dlReadLine(InputStream in) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        int c;
+        while ((c = in.read()) >= 0) {
+            if (c == '\n') break;
+            if (c != '\r') sb.append((char) c);
+            if (sb.length() > 8192) throw new IOException("linha grande");
+        }
+        return (c < 0 && sb.length() == 0) ? null : sb.toString();
+    }
+
+    private static void dlHead(OutputStream out, String status, String extra) throws IOException {
+        String h = "HTTP/1.1 " + status + "\r\n" + extra
+                + "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        out.write(h.getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    private void dlHandle(Socket s) {
+        try {
+            s.setSoTimeout(20000);
+            InputStream in = new BufferedInputStream(s.getInputStream());
+            OutputStream out = s.getOutputStream();
+            String req = dlReadLine(in);
+            if (req == null) return;
+            String range = null, line;
+            int guard = 0;
+            while ((line = dlReadLine(in)) != null && !line.isEmpty() && ++guard < 64) {
+                if (line.regionMatches(true, 0, "range:", 0, 6)) range = line.substring(6).trim();
+            }
+            String[] rp = req.split(" ");
+            boolean head = rp.length > 1 && "HEAD".equals(rp[0]);
+            if (rp.length < 2 || (!head && !"GET".equals(rp[0]))) {
+                dlHead(out, "405 Method Not Allowed", "Content-Length: 0\r\n");
+                return;
+            }
+            String path = rp[1];
+            int q = path.indexOf('?');
+            if (q >= 0) path = path.substring(0, q);
+            String pre = "/" + dlToken + "/";
+            File dir = dlDir();
+            File f = null;
+            if (dir != null && path.startsWith(pre)) {
+                String name = new File(Uri.decode(path.substring(pre.length()))).getName();
+                if (!name.isEmpty()) f = new File(dir, name);
+            }
+            if (f == null || !f.isFile()) {
+                dlHead(out, "404 Not Found", "Content-Length: 0\r\n");
+                return;
+            }
+            long len = f.length(), start = 0, end = len - 1;
+            boolean partial = false;
+            if (range != null && range.startsWith("bytes=") && len > 0) {
+                try {
+                    String spec = range.substring(6).split(",")[0].trim();
+                    String[] p = spec.split("-", 2);
+                    if (p[0].isEmpty()) {
+                        long n = Long.parseLong(p[1].trim());
+                        start = Math.max(0, len - n);
+                    } else {
+                        start = Long.parseLong(p[0].trim());
+                        if (p.length > 1 && !p[1].trim().isEmpty()) end = Math.min(end, Long.parseLong(p[1].trim()));
+                    }
+                    if (start >= len) {
+                        dlHead(out, "416 Range Not Satisfiable", "Content-Range: bytes */" + len + "\r\nContent-Length: 0\r\n");
+                        return;
+                    }
+                    partial = start <= end;
+                } catch (Exception e) {
+                    partial = false;
+                }
+                if (!partial) { start = 0; end = len - 1; }
+            }
+            long count = len == 0 ? 0 : end - start + 1;
+            String hd = "Content-Type: " + dlMime(f.getName()) + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + count + "\r\n"
+                    + (partial ? "Content-Range: bytes " + start + "-" + end + "/" + len + "\r\n" : "");
+            dlHead(out, partial ? "206 Partial Content" : "200 OK", hd);
+            if (head || count == 0) { out.flush(); return; }
+            s.setSoTimeout(0);
+            RandomAccessFile raf = new RandomAccessFile(f, "r");
+            try {
+                raf.seek(start);
+                byte[] buf = new byte[64 * 1024];
+                long left = count;
+                while (left > 0) {
+                    int n = raf.read(buf, 0, (int) Math.min(buf.length, left));
+                    if (n <= 0) break;
+                    out.write(buf, 0, n);
+                    left -= n;
+                }
+                out.flush();
+            } finally {
+                try { raf.close(); } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) {
+            // o player cancela o pedido ao avançar/voltar: é normal
+        } finally {
+            try { s.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    /** Fecha a conexão com o provedor quando o WebView termina ou cancela o pedido (ex.: ao avançar). */
+    private static class ConnStream extends FilterInputStream {
+        private final HttpURLConnection conn;
+
+        ConnStream(InputStream in, HttpURLConnection c) {
+            super(in);
+            conn = c;
+        }
+
+        @Override
+        public void close() throws IOException {
+            try { super.close(); } catch (IOException ignored) { }
+            try { conn.disconnect(); } catch (Exception ignored) { }
+        }
+    }
+
     // ---------- tela cheia do vídeo ----------
     private void showCustom(View v, WebChromeClient.CustomViewCallback cb) {
         if (customView != null) { cb.onCustomViewHidden(); return; }
@@ -647,6 +810,19 @@ public class MainActivity extends Activity {
     }
 
     private class Bridge {
+        /** Endereço local (127.0.0.1) para tocar um download no <video>, com avançar/voltar. */
+        @JavascriptInterface
+        public String dlUrl(String file) {
+            try {
+                if (file == null || file.isEmpty()) return "";
+                int p = dlServerPort();
+                if (p == 0) return "";
+                return "http://127.0.0.1:" + p + "/" + dlToken + "/" + Uri.encode(file);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
         /**
          * "Assistir em app externo": abre o link do vídeo no Web Video Caster, no VLC
          * ou no navegador. kind = "wvc" | "vlc" | "web".
@@ -958,6 +1134,7 @@ public class MainActivity extends Activity {
                 return serveDownload(u, r);
             }
             if (!"http".equals(u.getScheme())) return null;
+            if ("127.0.0.1".equals(u.getHost())) return null; // servidor local dos downloads: o WebView pede direto
             if (!"GET".equalsIgnoreCase(r.getMethod())) return null;
             try {
                 String target = u.toString();
@@ -1015,6 +1192,7 @@ public class MainActivity extends Activity {
                 }
                 InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
                 if (in == null) in = new ByteArrayInputStream(new byte[0]);
+                else in = new ConnStream(in, c);
                 String reason = c.getResponseMessage();
                 if (reason == null || reason.isEmpty()) reason = "OK";
                 return new WebResourceResponse(mime, enc, code, reason, h, in);
