@@ -6,6 +6,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -762,6 +763,37 @@ public class MainActivity extends Activity {
             int n = 0;
             for (DlState st : dlLive.values()) if ("baixando".equals(st.state)) n++;
             return n;
+        }
+
+        /**
+         * "Assistir pela galeria": abre o arquivo baixado em qualquer app de vídeo do
+         * celular (galeria, VLC, MX Player...). O arquivo é entregue pelo DlProvider.
+         */
+        @JavascriptInterface
+        public void openDownload(final String file) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        File dir = dlDir();
+                        String name = file == null ? "" : new File(file).getName();
+                        File f = (dir == null || name.isEmpty()) ? null : new File(dir, name);
+                        if (f == null || !f.isFile()) {
+                            Toast.makeText(MainActivity.this, "Arquivo não encontrado.", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        Uri uri = new Uri.Builder().scheme("content").authority(DlProvider.AUTH).appendPath(name).build();
+                        Intent i = new Intent(Intent.ACTION_VIEW);
+                        i.setDataAndType(uri, dlMime(name));
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        i.setClipData(ClipData.newRawUri(name, uri));
+                        startActivity(Intent.createChooser(i, "Abrir vídeo com"));
+                    } catch (ActivityNotFoundException nf) {
+                        Toast.makeText(MainActivity.this, "Nenhum app de vídeo encontrado.", Toast.LENGTH_LONG).show();
+                    } catch (Exception ex) {
+                        Toast.makeText(MainActivity.this, "Não foi possível abrir o vídeo.", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
         }
 
         @JavascriptInterface

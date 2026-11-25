@@ -23,5 +23,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name=".DlProvider" android:authorities="app.surubim.player.dl" android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>
