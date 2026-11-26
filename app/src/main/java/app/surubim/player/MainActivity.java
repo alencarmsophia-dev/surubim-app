@@ -183,7 +183,7 @@ public class MainActivity extends Activity {
         checkingUpdate = true;
         new Thread(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(SITE + "app-version.json").openConnection();
+                HttpURLConnection c = (HttpURLConnection) new URL(SITE + "app-version.json?t=" + now).openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
                 c.setRequestProperty("Cache-Control", "no-cache");
@@ -218,15 +218,11 @@ public class MainActivity extends Activity {
         try {
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("Nova versão disponível")
-                    .setMessage("Há uma versão mais nova do app" + (name.isEmpty() ? "" : " (" + name + ")")
-                            + ". Toque em Baixar e, quando o arquivo terminar de baixar, abra-o para atualizar.")
-                    .setPositiveButton("Baixar", (d, w) -> {
+                    .setMessage("Há uma versão mais nova do Surubim" + (name.isEmpty() ? "" : " (" + name + ")")
+                            + " pronta para instalar direto pelo app.")
+                    .setPositiveButton("Baixar e instalar", (d, w) -> {
                         later.run();
-                        try {
-                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                        } catch (Exception e) {
-                            Toast.makeText(MainActivity.this, "Não foi possível abrir o link de download.", Toast.LENGTH_LONG).show();
-                        }
+                        AppUpdater.downloadAndInstall(MainActivity.this, url, name);
                     })
                     .setNegativeButton("Depois", (d, w) -> later.run())
                     .setOnCancelListener(d -> later.run())
