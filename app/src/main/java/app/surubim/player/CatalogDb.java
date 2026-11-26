@@ -24,7 +24,7 @@ import java.util.zip.GZIPInputStream;
 
 public class CatalogDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "surubim_mobile.db";
-    private static final int DB_VER = 5;
+    private static final int DB_VER = 6;
     private static CatalogDb instance;
 
     public static synchronized CatalogDb get(Context ctx) {
@@ -93,6 +93,20 @@ public class CatalogDb extends SQLiteOpenHelper {
                 "rating TEXT," +
                 "cast_text TEXT," +
                 "runtime TEXT," +
+                "updated_at INTEGER)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS downloads (" +
+                "url TEXT PRIMARY KEY," +
+                "type INTEGER NOT NULL," +
+                "title TEXT NOT NULL," +
+                "series_name TEXT," +
+                "season INTEGER DEFAULT 0," +
+                "episode INTEGER DEFAULT 0," +
+                "poster TEXT," +
+                "grp TEXT," +
+                "local_path TEXT," +
+                "status INTEGER DEFAULT 0," +
+                "bytes_done INTEGER DEFAULT 0," +
+                "bytes_total INTEGER DEFAULT 0," +
                 "updated_at INTEGER)");
     }
 
@@ -747,4 +761,129 @@ public class CatalogDb extends SQLiteOpenHelper {
         return out;
     }
 
+
+    public static class CategoryCount {
+        public String name;
+        public int count;
+        public CategoryCount(String name, int count) { this.name = name; this.count = count; }
+    }
+
+    public static class DownloadRecord {
+        public static final int STATUS_QUEUED = 0;
+        public static final int STATUS_DOWNLOADING = 1;
+        public static final int STATUS_COMPLETED = 2;
+        public static final int STATUS_FAILED = 3;
+
+        public String url, title, seriesName, poster, grp, localPath;
+        public int type, season, episode, status;
+        public long bytesDone, bytesTotal, updatedAt;
+
+        public int getPercent() {
+            if (status == STATUS_COMPLETED) return 100;
+            if (bytesTotal <= 0) return 0;
+            return (int) Math.min(99, (bytesDone * 100L) / bytesTotal);
+        }
+    }
+
+    public List<CategoryCount> getLiveCategoryCounts() {
+        List<CategoryCount> out = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT grp, COUNT(*) AS cnt FROM items WHERE type=0 AND grp IS NOT NULL AND grp<>'' GROUP BY grp ORDER BY grp COLLATE NOCASE ASC",
+                null)) {
+            while (c.moveToNext()) {
+                out.add(new CategoryCount(c.getString(0), c.getInt(1)));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public List<Item> getRelatedItems(int type, String grp, String excludeKey, int limit) {
+        List<Item> out = new ArrayList<>();
+        if (grp == null || grp.trim().isEmpty()) return out;
+        String ex = excludeKey == null ? "" : excludeKey;
+        String sql = (type == 2)
+                ? "SELECT 0, 2, series_name, sample_url, logo, grp, series_name, 0, 0 FROM series_index WHERE grp=? AND series_name<>? ORDER BY series_name COLLATE NOCASE LIMIT ?"
+                : "SELECT id, type, name, url, logo, grp, series_name, season, episode FROM items WHERE type=? AND grp=? AND url<>? ORDER BY id DESC LIMIT ?";
+        String[] args = (type == 2)
+                ? new String[]{grp, ex, String.valueOf(limit)}
+                : new String[]{String.valueOf(type), grp, ex, String.valueOf(limit)};
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) out.add(fromCursor(c));
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public void upsertDownload(DownloadRecord r) {
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            createSeriesIndexTable(db);
+            ContentValues cv = new ContentValues();
+            cv.put("url", r.url);
+            cv.put("type", r.type);
+            cv.put("title", r.title != null ? r.title : "");
+            cv.put("series_name", r.seriesName != null ? r.seriesName : "");
+            cv.put("season", r.season);
+            cv.put("episode", r.episode);
+            cv.put("poster", r.poster != null ? r.poster : "");
+            cv.put("grp", r.grp != null ? r.grp : "");
+            cv.put("local_path", r.localPath != null ? r.localPath : "");
+            cv.put("status", r.status);
+            cv.put("bytes_done", r.bytesDone);
+            cv.put("bytes_total", r.bytesTotal);
+            cv.put("updated_at", System.currentTimeMillis());
+            db.insertWithOnConflict("downloads", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {}
+    }
+
+    public DownloadRecord getDownload(String url) {
+        if (url == null || url.isEmpty()) return null;
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            try (Cursor c = db.rawQuery(
+                    "SELECT url,type,title,series_name,season,episode,poster,grp,local_path,status,bytes_done,bytes_total,updated_at FROM downloads WHERE url=? LIMIT 1",
+                    new String[]{url})) {
+                if (c.moveToFirst()) return downloadFromCursor(c);
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    public List<DownloadRecord> getAllDownloads() {
+        List<DownloadRecord> out = new ArrayList<>();
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            createSeriesIndexTable(db);
+            try (Cursor c = db.rawQuery(
+                    "SELECT url,type,title,series_name,season,episode,poster,grp,local_path,status,bytes_done,bytes_total,updated_at FROM downloads ORDER BY status ASC, updated_at DESC",
+                    null)) {
+                while (c.moveToNext()) out.add(downloadFromCursor(c));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public void deleteDownloadRecord(String url) {
+        if (url == null || url.isEmpty()) return;
+        try {
+            getWritableDatabase().delete("downloads", "url=?", new String[]{url});
+        } catch (Exception ignored) {}
+    }
+
+    private DownloadRecord downloadFromCursor(Cursor c) {
+        DownloadRecord r = new DownloadRecord();
+        r.url = c.getString(0);
+        r.type = c.getInt(1);
+        r.title = c.getString(2);
+        r.seriesName = c.getString(3);
+        r.season = c.getInt(4);
+        r.episode = c.getInt(5);
+        r.poster = c.getString(6);
+        r.grp = c.getString(7);
+        r.localPath = c.getString(8);
+        r.status = c.getInt(9);
+        r.bytesDone = c.getLong(10);
+        r.bytesTotal = c.getLong(11);
+        r.updatedAt = c.getLong(12);
+        return r;
+    }
 }

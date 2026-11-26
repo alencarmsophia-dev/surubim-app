@@ -27,6 +27,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -436,7 +437,7 @@ public class PlayerActivity extends AppCompatActivity {
                 .setConnectTimeoutMs(10000).setReadTimeoutMs(15000)
                 .setUserAgent("Mozilla/5.0 (Linux; Android) Surubim/2.0");
         player = new ExoPlayer.Builder(this).setLoadControl(lc)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build();
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, hf))).build();
         playerView.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override

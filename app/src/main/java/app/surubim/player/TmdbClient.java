@@ -31,8 +31,8 @@ import java.util.regex.Pattern;
  * - Cancela requisições de cards reciclados durante rolagem rápida.
  */
 public class TmdbClient {
-    private static final String IMG_POSTER = "https://image.tmdb.org/t/p/w342";
-    private static final String IMG_BACKDROP = "https://image.tmdb.org/t/p/w780";
+    private static final String IMG_POSTER = "https://image.tmdb.org/t/p/w500";
+    private static final String IMG_BACKDROP = "https://image.tmdb.org/t/p/w1280";
     private static final long MIN_INTERVAL_MS = 110L; // max ~9 req/s (limite TMDb = 50 req/s)
 
     private static final Pattern YEAR_RE = Pattern.compile("\\b(19\\d{2}|20\\d{2})\\b");
@@ -103,7 +103,15 @@ public class TmdbClient {
         final String cacheKey = kind + ":" + clean.toLowerCase(Locale.ROOT) + (year.isEmpty() ? "" : (":" + year));
 
         CatalogDb.TmdbEntry cached = CatalogDb.get(ctx).getTmdbCache(cacheKey);
-        if (cached != null) return cached;
+        if (cached != null) {
+            if (cached.backdrop != null && cached.backdrop.contains("/w780/")) {
+                cached.backdrop = cached.backdrop.replace("/w780/", "/w1280/");
+            }
+            if (cached.poster != null && cached.poster.contains("/w342/")) {
+                cached.poster = cached.poster.replace("/w342/", "/w500/");
+            }
+            return cached;
+        }
 
         List<String> keys = getKeys(ctx);
         if (keys.isEmpty()) return null;

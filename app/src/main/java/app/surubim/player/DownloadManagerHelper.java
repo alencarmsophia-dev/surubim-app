@@ -1,0 +1,259 @@
+package app.surubim.player;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Gerenciador nativo de downloads offline (100% armazenamento privado do app):
+ * - Zero permissões extras (sem WRITE_EXTERNAL_STORAGE, 100% limpo no Play Protect)
+ * - Fila dedicada em background com progresso ao vivo, cancelamento e remoção
+ * - Reprodução offline nativa via Uri.fromFile() no ExoPlayer
+ */
+public class DownloadManagerHelper {
+    public interface Listener {
+        void onDownloadUpdated(CatalogDb.DownloadRecord record);
+    }
+
+    private static DownloadManagerHelper instance;
+    private final Context appCtx;
+    private final File dlDir;
+    private final ExecutorService queue = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+    private final Set<String> cancelledUrls = Collections.synchronizedSet(new HashSet<>());
+    private final Set<String> activeUrls = Collections.synchronizedSet(new HashSet<>());
+
+    public static synchronized DownloadManagerHelper get(Context ctx) {
+        if (instance == null) instance = new DownloadManagerHelper(ctx.getApplicationContext());
+        return instance;
+    }
+
+    private DownloadManagerHelper(Context ctx) {
+        this.appCtx = ctx;
+        File ext = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+        this.dlDir = new File(ext != null ? ext : ctx.getFilesDir(), "surubim_offline");
+        if (!dlDir.exists()) dlDir.mkdirs();
+    }
+
+    public void addListener(Listener l) {
+        if (l != null && !listeners.contains(l)) listeners.add(l);
+    }
+
+    public void removeListener(Listener l) {
+        listeners.remove(l);
+    }
+
+    public boolean isHlsStream(String url) {
+        if (url == null) return false;
+        String low = url.toLowerCase(Locale.ROOT);
+        return low.contains(".m3u8");
+    }
+
+    public String getCompletedPlayableUri(String url) {
+        CatalogDb.DownloadRecord r = CatalogDb.get(appCtx).getDownload(url);
+        if (r != null && r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED && r.localPath != null) {
+            File f = new File(r.localPath);
+            if (f.exists() && f.length() > 1024) {
+                return Uri.fromFile(f).toString();
+            }
+        }
+        return null;
+    }
+
+    public void enqueue(int type, String title, String url, String poster, String grp,
+                        String seriesName, int season, int episode) {
+        if (url == null || url.isEmpty()) return;
+        if (activeUrls.contains(url)) return;
+        cancelledUrls.remove(url);
+        activeUrls.add(url);
+
+        String ext = guessExtension(url);
+        File target = new File(dlDir, md5(url) + ext);
+
+        CatalogDb.DownloadRecord rec = new CatalogDb.DownloadRecord();
+        rec.url = url;
+        rec.type = type;
+        rec.title = title != null ? title : "Vídeo";
+        rec.seriesName = seriesName != null ? seriesName : "";
+        rec.season = season;
+        rec.episode = episode;
+        rec.poster = poster != null ? poster : "";
+        rec.grp = grp != null ? grp : "";
+        rec.localPath = target.getAbsolutePath();
+        rec.status = CatalogDb.DownloadRecord.STATUS_QUEUED;
+        rec.bytesDone = 0;
+        rec.bytesTotal = 0;
+        CatalogDb.get(appCtx).upsertDownload(rec);
+        notifyListeners(rec);
+
+        queue.execute(() -> runDownload(rec, target));
+    }
+
+    private void runDownload(CatalogDb.DownloadRecord rec, File target) {
+        HttpURLConnection conn = null;
+        try {
+            if (cancelledUrls.remove(rec.url)) {
+                cleanupCancelled(rec, target);
+                return;
+            }
+            rec.status = CatalogDb.DownloadRecord.STATUS_DOWNLOADING;
+            CatalogDb.get(appCtx).upsertDownload(rec);
+            notifyListeners(rec);
+
+            conn = openWithRedirects(rec.url, 5);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code);
+            }
+            long total = conn.getContentLengthLong();
+            if (total > 0) rec.bytesTotal = total;
+
+            long lastNotify = 0L;
+            try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buf = new byte[65536];
+                int n;
+                long done = 0;
+                while ((n = in.read(buf)) > 0) {
+                    if (cancelledUrls.remove(rec.url)) {
+                        cleanupCancelled(rec, target);
+                        return;
+                    }
+                    out.write(buf, 0, n);
+                    done += n;
+                    rec.bytesDone = done;
+                    long now = System.currentTimeMillis();
+                    if (now - lastNotify >= 450) {
+                        lastNotify = now;
+                        CatalogDb.get(appCtx).upsertDownload(rec);
+                        notifyListeners(rec);
+                    }
+                }
+            }
+            if (rec.bytesTotal <= 0) rec.bytesTotal = target.length();
+            rec.bytesDone = target.length();
+            rec.status = CatalogDb.DownloadRecord.STATUS_COMPLETED;
+            CatalogDb.get(appCtx).upsertDownload(rec);
+            notifyListeners(rec);
+        } catch (Exception e) {
+            if (target.exists()) target.delete();
+            if (cancelledUrls.remove(rec.url)) {
+                CatalogDb.get(appCtx).deleteDownloadRecord(rec.url);
+            } else {
+                rec.status = CatalogDb.DownloadRecord.STATUS_FAILED;
+                CatalogDb.get(appCtx).upsertDownload(rec);
+                notifyListeners(rec);
+            }
+        } finally {
+            activeUrls.remove(rec.url);
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void cleanupCancelled(CatalogDb.DownloadRecord rec, File target) {
+        if (target.exists()) target.delete();
+        CatalogDb.get(appCtx).deleteDownloadRecord(rec.url);
+        rec.status = -1;
+        notifyListeners(rec);
+    }
+
+    public void cancelOrDelete(String url) {
+        if (url == null || url.isEmpty()) return;
+        if (activeUrls.contains(url)) {
+            cancelledUrls.add(url);
+        }
+        CatalogDb.DownloadRecord rec = CatalogDb.get(appCtx).getDownload(url);
+        if (rec != null && rec.localPath != null && !rec.localPath.isEmpty()) {
+            File f = new File(rec.localPath);
+            if (f.exists()) f.delete();
+        }
+        CatalogDb.get(appCtx).deleteDownloadRecord(url);
+        CatalogDb.DownloadRecord removed = new CatalogDb.DownloadRecord();
+        removed.url = url;
+        removed.status = -1;
+        notifyListeners(removed);
+    }
+
+    public long getTotalStorageBytes() {
+        long total = 0L;
+        List<CatalogDb.DownloadRecord> all = CatalogDb.get(appCtx).getAllDownloads();
+        for (CatalogDb.DownloadRecord r : all) {
+            if (r.localPath != null && !r.localPath.isEmpty()) {
+                File f = new File(r.localPath);
+                if (f.exists()) total += f.length();
+            }
+        }
+        return total;
+    }
+
+    public static String formatBytes(long b) {
+        if (b <= 0) return "0 MB";
+        if (b < 1024L * 1024L) return String.format(Locale.US, "%.0f KB", b / 1024.0);
+        if (b < 1024L * 1024L * 1024L) return String.format(Locale.US, "%.1f MB", b / (1024.0 * 1024.0));
+        return String.format(Locale.US, "%.2f GB", b / (1024.0 * 1024.0 * 1024.0));
+    }
+
+    private HttpURLConnection openWithRedirects(String urlStr, int maxRedirects) throws Exception {
+        String current = urlStr;
+        for (int i = 0; i <= maxRedirects; i++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(25000);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Surubim/2.2");
+            int code = c.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = c.getHeaderField("Location");
+                c.disconnect();
+                if (loc == null || loc.isEmpty()) throw new Exception("Redirect inválido");
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            return c;
+        }
+        throw new Exception("Muitos redirecionamentos");
+    }
+
+    private void notifyListeners(CatalogDb.DownloadRecord rec) {
+        main.post(() -> {
+            for (Listener l : listeners) {
+                try { l.onDownloadUpdated(rec); } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    private static String guessExtension(String url) {
+        String low = url.toLowerCase(Locale.ROOT);
+        if (low.contains(".mkv")) return ".mkv";
+        if (low.contains(".ts")) return ".ts";
+        return ".mp4";
+    }
+
+    private static String md5(String s) {
+        try {
+            byte[] d = MessageDigest.getInstance("MD5").digest(s.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : d) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return String.valueOf(s.hashCode());
+        }
+    }
+}
