@@ -33,3 +33,21 @@ jobs:
           tag_name: v${{ github.run_number }}
           name: Surubim v${{ github.run_number }}
           files: Surubim.apk
+      - name: Publicar Surubim.apk e app-version.json automaticamente no surubim-online
+        env:
+          ONLINE_PUSH_TOKEN: ${{ secrets.ONLINE_PUSH_TOKEN }}
+        run: |
+          if [ -n "$ONLINE_PUSH_TOKEN" ]; then
+            VER_NAME=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle || echo "1.10")
+            VER_CODE=$((GITHUB_RUN_NUMBER + 100))
+            git clone --depth 1 "https://x-access-token:${ONLINE_PUSH_TOKEN}@github.com/alencarmsophia-dev/surubim-online.git" _online
+            cp Surubim.apk _online/public/Surubim.apk
+            printf '{"versionCode":%d,"name":"%s","url":"https://surubim-online.vercel.app/Surubim.apk"}\n' "$VER_CODE" "$VER_NAME" > _online/public/app-version.json
+            cd _online
+            git config user.name "$(git -C .. log -1 --format=%an)"
+            git config user.email "$(git -C .. log -1 --format=%ae)"
+            git add public/Surubim.apk public/app-version.json
+            git diff --cached --quiet || (git commit -m "Auto: Surubim.apk v${VER_NAME} (build ${VER_CODE})" && git push)
+          else
+            echo "ONLINE_PUSH_TOKEN nao configurado; pulando publicacao automatica no site."
+          fi
