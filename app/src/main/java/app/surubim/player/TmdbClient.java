@@ -277,4 +277,44 @@ public class TmdbClient {
             MAIN.post(() -> cb.onResult(fin));
         });
     }
+
+    public interface TrendingCallback {
+        void onTitles(List<String> titles);
+    }
+
+    public static void fetchTrendingTitles(final Context ctx, final int type, final TrendingCallback cb) {
+        if (cb == null) return;
+        EXEC.execute(() -> {
+            List<String> out = new ArrayList<>();
+            List<String> keys = getKeys(ctx);
+            if (!keys.isEmpty()) {
+                HttpURLConnection conn = null;
+                try {
+                    String kind = (type == 2) ? "tv" : "movie";
+                    String u = "https://api.themoviedb.org/3/trending/" + kind + "/week?api_key=" + keys.get(0) + "&language=pt-BR";
+                    conn = (HttpURLConnection) new URL(u).openConnection();
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(7000);
+                    if (conn.getResponseCode() == 200) {
+                        StringBuilder sb = new StringBuilder();
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                            String line; while ((line = br.readLine()) != null) sb.append(line);
+                        }
+                        JSONArray arr = new JSONObject(sb.toString()).optJSONArray("results");
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject o = arr.optJSONObject(i);
+                                if (o == null) continue;
+                                String t = type == 2 ? o.optString("name", "") : o.optString("title", "");
+                                if (!t.isEmpty()) out.add(t);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally { if (conn != null) conn.disconnect(); }
+            }
+            MAIN.post(() -> cb.onTitles(out));
+        });
+    }
+
 }

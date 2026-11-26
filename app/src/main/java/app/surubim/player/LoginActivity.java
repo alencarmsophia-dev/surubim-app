@@ -34,7 +34,8 @@ public class LoginActivity extends AppCompatActivity {
 
         SharedPreferences sp = ApiClient.prefs(this);
         if (!sp.getString("token", "").isEmpty() && !getIntent().getBooleanExtra("force_login", false)) {
-            startActivity(new Intent(this, MainActivity.class));
+            boolean ready = ApiClient.prefs(this).getBoolean("catalog_ready", false);
+            startActivity(new Intent(this, ready ? MainActivity.class : SetupActivity.class));
             finish();
             return;
         }
@@ -192,10 +193,12 @@ public class LoginActivity extends AppCompatActivity {
                         .putBoolean("loaded_0", false)
                         .putBoolean("loaded_1", false)
                         .putBoolean("loaded_2", false)
+                        .putBoolean("catalog_ready", false)
                         .apply();
 
                 runOnUiThread(() -> {
-                    startActivity(new Intent(this, MainActivity.class));
+                    boolean ready = ApiClient.prefs(this).getBoolean("catalog_ready", false);
+            startActivity(new Intent(this, ready ? MainActivity.class : SetupActivity.class));
                     finish();
                 });
             } catch (Exception e) {

@@ -620,4 +620,131 @@ public class CatalogDb extends SQLiteOpenHelper {
         return map;
     }
 
+
+    /**
+     * Importação universal em 1 única passada: baixa catalog.ndjson.gz 1 vez e grava
+     * Ao Vivo, Filmes e Séries juntos em transação otimizada + reconstrói series_index.
+     */
+    public int importAllAtOnce(String catalogUrl, long expectedBytes, ImportProgress cb) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        try { db.execSQL("PRAGMA synchronous = OFF"); } catch (Exception ignored) {}
+        try { db.execSQL("PRAGMA temp_store = MEMORY"); } catch (Exception ignored) {}
+        db.execSQL("DELETE FROM items");
+        createSeriesIndexTable(db);
+        db.execSQL("DELETE FROM series_index");
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(catalogUrl).openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(60000);
+        if (conn.getResponseCode() != 200) {
+            conn.disconnect();
+            throw new Exception("Erro ao baixar catálogo (HTTP " + conn.getResponseCode() + ")");
+        }
+
+        int count = 0;
+        long totalLen = expectedBytes > 0 ? expectedBytes : conn.getContentLengthLong();
+        final long[] bytesRead = {0};
+        long lastProgressMs = 0;
+
+        InputStream raw = new BufferedInputStream(conn.getInputStream(), 65536) {
+            @Override
+            public int read(byte[] b, int off, int len) throws java.io.IOException {
+                int r = super.read(b, off, len);
+                if (r > 0) bytesRead[0] += r;
+                return r;
+            }
+        };
+
+        SQLiteStatement stmt = db.compileStatement(
+                "INSERT INTO items(type,name,url,logo,grp,series_name,season,episode) VALUES(?,?,?,?,?,?,?,?)");
+
+        db.beginTransactionNonExclusive();
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(new GZIPInputStream(raw, 65536), StandardCharsets.UTF_8), 65536)) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.length() < 6 || line.charAt(0) != '[') continue;
+                try {
+                    JSONArray a = new JSONArray(line);
+                    int type = a.optInt(0, 1);
+                    String name = a.optString(1, "");
+                    String url = a.optString(2, "");
+                    if (name.isEmpty() || url.isEmpty()) continue;
+                    String logo = a.optString(3, "");
+                    String grp = a.optString(4, "Geral");
+                    if (grp.isEmpty()) grp = "Geral";
+                    String sName = a.optString(5, "");
+                    if (type == 2 && sName.isEmpty()) sName = name;
+                    int season = a.optInt(6, 0);
+                    int episode = a.optInt(7, 0);
+
+                    stmt.clearBindings();
+                    stmt.bindLong(1, type);
+                    stmt.bindString(2, name);
+                    stmt.bindString(3, url);
+                    stmt.bindString(4, logo);
+                    stmt.bindString(5, grp);
+                    stmt.bindString(6, sName);
+                    stmt.bindLong(7, season);
+                    stmt.bindLong(8, episode);
+                    stmt.executeInsert();
+                    count++;
+
+                    if ((count & 4095) == 0 && cb != null) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastProgressMs >= 150) {
+                            lastProgressMs = now;
+                            int pct = totalLen > 0 ? (int) Math.min(92, (bytesRead[0] * 100L) / totalLen) : 50;
+                            cb.onProgress(count, Math.max(8, pct));
+                        }
+                    }
+                    if (count % 25000 == 0) {
+                        db.setTransactionSuccessful();
+                        db.endTransaction();
+                        db.beginTransactionNonExclusive();
+                    }
+                } catch (Exception ignored) {}
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+            stmt.close();
+            conn.disconnect();
+            try { db.execSQL("PRAGMA synchronous = NORMAL"); } catch (Exception ignored) {}
+        }
+        if (cb != null) cb.onProgress(count, 95);
+        rebuildSeriesIndex(db);
+        if (cb != null) cb.onProgress(count, 100);
+        return count;
+    }
+
+    public List<Item> searchAll(String query, int limit) {
+        List<Item> out = new ArrayList<>();
+        if (query == null || query.trim().isEmpty()) return out;
+        out.addAll(searchByType(1, query, Math.max(10, limit / 2)));
+        out.addAll(searchByType(2, query, Math.max(10, limit / 3)));
+        out.addAll(searchByType(0, query, Math.max(8, limit / 4)));
+        return out;
+    }
+
+    public Item findFirstByTitle(int type, String title) {
+        if (title == null || title.trim().length() < 2) return null;
+        String q = "%" + title.trim() + "%";
+        String sql = (type == 2)
+                ? "SELECT 0, 2, series_name, sample_url, logo, grp, series_name, 0, 0 FROM series_index WHERE series_name LIKE ? LIMIT 1"
+                : "SELECT id, type, name, url, logo, grp, series_name, season, episode FROM items WHERE type=? AND name LIKE ? LIMIT 1";
+        String[] args = (type == 2) ? new String[]{q} : new String[]{String.valueOf(type), q};
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            if (c.moveToFirst()) return fromCursor(c);
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    public List<Item> getContinueAll(int limit) {
+        List<Item> out = new ArrayList<>();
+        out.addAll(getContinueByType(1, limit / 2));
+        out.addAll(getContinueByType(2, limit / 2));
+        return out;
+    }
+
 }
