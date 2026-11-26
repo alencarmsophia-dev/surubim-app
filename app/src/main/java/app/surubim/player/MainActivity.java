@@ -501,9 +501,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             List<CatalogDb.Item> cont = db.getContinueAll(12);
             List<CatalogDb.Item> favs = db.getFavoritesByType(1);
             favs.addAll(db.getFavoritesByType(2));
-            List<CatalogDb.Item> movies = db.getItemsByTypeAndGroup(1, "Todos", 0, 18);
-            List<CatalogDb.Item> series = db.getItemsByTypeAndGroup(2, "Todos", 0, 18);
-            List<CatalogDb.Item> live = db.getItemsByTypeAndGroup(0, "Todos", 0, 16);
+            List<CatalogDb.Item> movies = db.queryPage(1, "Todos", 18, 0);
+            List<CatalogDb.Item> series = db.queryPage(2, "Todos", 18, 0);
+            List<CatalogDb.Item> live = db.queryPage(0, "Todos", 16, 0);
 
             List<String> topMovieNames = TmdbClient.fetchTrendingTitlesSync(this, 1);
             List<String> topSeriesNames = TmdbClient.fetchTrendingTitlesSync(this, 2);
@@ -824,7 +824,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 filtered.add(cc);
             }
             List<CatalogDb.Item> favs = db.getFavoritesByType(0);
-            List<CatalogDb.Item> recs = db.getLiveRecents(20);
+            List<CatalogDb.Item> recs = db.getLiveRecent(20);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 liveCategories.clear();
@@ -1072,7 +1072,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         expGroup = "Todos";
         tvExpTitle.setText(type == 1 ? "Filmes" : "Séries");
         new Thread(() -> {
-            List<String> raw = CatalogDb.get(this).getGroupsByType(type);
+            List<String> raw = CatalogDb.get(this).getGroups(type);
             boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
             List<String> g = new ArrayList<>();
             g.add("Todos");
@@ -1109,7 +1109,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 more = false;
             } else {
                 int lim = "Todos".equals(g) ? Math.min(PAGE_SIZE, Math.max(0, ALL_CAP - off)) : PAGE_SIZE;
-                page = lim > 0 ? db.getItemsByTypeAndGroup(t, g, off, lim) : new ArrayList<>();
+                page = lim > 0 ? db.queryPage(t, g, lim, off) : new ArrayList<>();
                 more = page.size() == lim && (!"Todos".equals(g) || (off + page.size()) < ALL_CAP);
             }
             runOnUiThread(() -> {
@@ -1429,7 +1429,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             try {
                 SharedPreferences sp = ApiClient.prefs(this);
                 int cur = sp.getInt("version", 0);
-                ApiClient.ApiResult r = ApiClient.checkVersion(this);
+                ApiClient.ApiResult r = ApiClient.checkVersion(this, sp.getString("token", ""));
                 if (r.code == 200 && r.json != null) {
                     int latest = r.json.optInt("version", cur);
                     if (latest > cur && cur > 0) {
@@ -1452,7 +1452,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         new Thread(() -> {
             HttpURLConnection c = null;
             try {
-                c = (HttpURLConnection) new URL(ApiClient.BASE_URL + "/app-version.json?t=" + System.currentTimeMillis()).openConnection();
+                c = (HttpURLConnection) new URL(ApiClient.SITE + "/app-version.json?t=" + System.currentTimeMillis()).openConnection();
                 c.setConnectTimeout(6000); c.setReadTimeout(6000);
                 if (c.getResponseCode() != 200) return;
                 StringBuilder sb = new StringBuilder();
@@ -1462,7 +1462,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 JSONObject j = new JSONObject(sb.toString());
                 int remoteCode = j.optInt("versionCode", 0);
                 String remoteName = j.optString("versionName", "");
-                String apkUrl = j.optString("apkUrl", ApiClient.BASE_URL + "/Surubim.apk");
+                String apkUrl = j.optString("apkUrl", ApiClient.SITE + "/Surubim.apk");
                 PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                 long localCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
                 if (remoteCode > localCode && !apkUrl.isEmpty()) {
