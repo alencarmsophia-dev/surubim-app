@@ -23,13 +23,20 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import android.net.Uri;
+import org.json.JSONObject;
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 
 public class SettingsActivity extends AppCompatActivity {
     private static final String[] ASPECT_LABELS = {"Ajustar", "Preencher", "Zoom"};
     private static final String[] BUFFER_LABELS = {"Rápido", "Equilibrado", "Alto"};
 
-    private TextView tvAccInfo, valAspect, valBuffer, valAutoNext, valHideAdult, valPin;
+    private TextView tvAccInfo, valAspect, valBuffer, valAutoNext, valHideAdult, valPin, valUpdate;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,6 +96,10 @@ public class SettingsActivity extends AppCompatActivity {
         accCard.addView(tvAccInfo);
         col.addView(accCard);
 
+        col.addView(makeSec("ATUALIZAÇÃO DO APLICATIVO"));
+        valUpdate = addRow(col, "Atualizar aplicativo", "Verifica se há uma nova versão do Surubim", v -> checkAppUpdateNow());
+        valUpdate.setText("Verificar");
+
         col.addView(makeSec("REPRODUTOR DE VÍDEO"));
         valAspect = addRow(col, "Proporção padrão da tela", "Formato inicial do vídeo", v -> {
             SharedPreferences sp = ApiClient.prefs(this);
@@ -121,10 +132,12 @@ public class SettingsActivity extends AppCompatActivity {
 
         addRow(col, "Limpar cache de capas", "Libera espaço em disco no celular", v -> {
             new Thread(() -> {
-                File dir = new File(getCacheDir(), "img_cache");
-                if (dir.exists() && dir.isDirectory()) {
-                    File[] fs = dir.listFiles();
-                    if (fs != null) for (File f : fs) f.delete();
+                for (String sub : new String[]{"posters_hd", "posters", "img_cache"}) {
+                    File dir = new File(getCacheDir(), sub);
+                    if (dir.exists() && dir.isDirectory()) {
+                        File[] fs = dir.listFiles();
+                        if (fs != null) for (File f : fs) f.delete();
+                    }
                 }
             }).start();
             Toast.makeText(this, "Cache de capas limpo.", Toast.LENGTH_SHORT).show();
@@ -274,4 +287,49 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private void checkAppUpdateNow() {
+        valUpdate.setText("Verificando...");
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(ApiClient.SITE + "/app-version.json?t=" + System.currentTimeMillis()).openConnection();
+                c.setConnectTimeout(7000);
+                c.setReadTimeout(7000);
+                if (c.getResponseCode() != 200) throw new Exception("Servidor indisponível");
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line; while ((line = br.readLine()) != null) sb.append(line);
+                }
+                JSONObject j = new JSONObject(sb.toString());
+                int remoteCode = j.optInt("versionCode", 0);
+                String remoteName = j.optString("versionName", "");
+                String apkUrl = j.optString("apkUrl", ApiClient.SITE + "/Surubim.apk");
+                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                long localCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+                String localName = pi.versionName;
+                runOnUiThread(() -> {
+                    valUpdate.setText("Verificar");
+                    if (remoteCode > localCode && !apkUrl.isEmpty()) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Nova versão disponível")
+                                .setMessage("A versão v" + remoteName + " (build " + remoteCode + ") está disponível.\n\nVocê está na v" + localName + ". Deseja baixar a atualização agora?")
+                                .setPositiveButton("Baixar atualização", (d, w) ->
+                                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))))
+                                .setNegativeButton("Agora não", null)
+                                .show();
+                    } else {
+                        Toast.makeText(this, "Você já está na versão mais recente (v" + localName + ")", Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    valUpdate.setText("Verificar");
+                    Toast.makeText(this, "Não foi possível verificar atualizações agora.", Toast.LENGTH_SHORT).show();
+                });
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
+    }
 }

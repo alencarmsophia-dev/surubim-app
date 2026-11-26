@@ -5,6 +5,7 @@ import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -52,6 +53,7 @@ public class SetupActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setFormat(PixelFormat.RGBA_8888);
         buildUi();
         startUniversalSync();
     }
@@ -64,10 +66,13 @@ public class SetupActivity extends AppCompatActivity {
     }
 
     private void buildUi() {
+        FrameLayout outer = new FrameLayout(this);
+        outer.addView(new CinemaBackdropView(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundResource(R.drawable.bg_setup_glow);
         root.setPadding(dp(28), dp(36), dp(28), dp(36));
 
         // Emblema circular centralizado com halo suave
@@ -219,7 +224,8 @@ public class SetupActivity extends AppCompatActivity {
         root.addView(btnRetry, rlp);
 
         updateStepVisuals(0);
-        setContentView(root);
+        outer.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(outer);
     }
 
     private void updateStepVisuals(int activeIdx) {

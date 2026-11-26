@@ -2,17 +2,19 @@ package app.surubim.player;
 
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -41,16 +43,26 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
+/**
+ * Player Cinema Minimalista (v2.3):
+ * - Início mais rápido (buffer inicial otimizado para 800ms no modo Rápido)
+ * - Controles 100% vetoriais originais (zero botões genéricos de texto)
+ * - Duplo toque nas laterais para avançar/voltar 10s
+ * - Suporte nativo a streaming online (HTTP/HLS) e arquivos offline locais (file://)
+ */
 public class PlayerActivity extends AppCompatActivity {
     private static final Pattern LEAD_DOTS = Pattern.compile("^[\\s•·∙●○▪▫◆◇★☆.\\-|►▸»]+");
+    private static final String[] ASPECT_NAMES = {"Ajustar", "Preencher", "Zoom"};
 
     private ExoPlayer player;
     private PlayerView playerView;
-    private LinearLayout topBar, bottomHud, seekRow, channelDrawer;
-    private TextView tvTitle, tvTime, tvDrawerTitle;
+    private View hudDim;
+    private LinearLayout topBar, centerControls, bottomHud, channelDrawer, nextEpPill;
+    private FrameLayout btnUnlockWrap;
+    private ImageButton btnPlayPause, btnPrevCh, btnChannels, btnAspect, btnLock;
+    private TextView tvTitle, tvSub, tvPos, tvDur, tvSeekHint, tvDrawerTitle;
     private ProgressBar pbBuffering;
     private SeekBar seekBar;
-    private Button btnPlayPause, btnRew, btnFwd, btnChannels, btnPrevCh, btnAspect, btnNextEp, btnLock, btnUnlock;
     private RecyclerView rvDrawer;
     private DrawerAdapter drawerAdapter;
 
@@ -71,10 +83,11 @@ public class PlayerActivity extends AppCompatActivity {
                 if (dur > 0) {
                     seekBar.setMax((int) Math.min(Integer.MAX_VALUE, dur / 1000L));
                     seekBar.setProgress((int) Math.min(Integer.MAX_VALUE, pos / 1000L));
-                    tvTime.setText(fmtTime(pos) + " / " + fmtTime(dur));
+                    tvPos.setText(fmtTime(pos));
+                    tvDur.setText(fmtTime(dur));
                 }
             }
-            if (hudVisible) handler.postDelayed(this, 1000);
+            if (hudVisible) handler.postDelayed(this, 800);
         }
     };
 
@@ -112,172 +125,279 @@ public class PlayerActivity extends AppCompatActivity {
         root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Área de toque para abrir/fechar controles
+        // Camada de gestos: toque simples alterna HUD, duplo toque esquerdo/direito avança/volta 10s
         View tapLayer = new View(this);
-        tapLayer.setOnClickListener(v -> {
-            if (screenLocked) {
-                btnUnlock.setVisibility(View.VISIBLE);
-                handler.removeCallbacks(hideHudTask);
-                handler.postDelayed(() -> btnUnlock.setVisibility(View.GONE), 2500);
-                return;
+        GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
+                if (screenLocked) {
+                    btnUnlockWrap.setVisibility(View.VISIBLE);
+                    handler.removeCallbacks(hideHudTask);
+                    handler.postDelayed(() -> btnUnlockWrap.setVisibility(View.GONE), 2500);
+                    return true;
+                }
+                if (channelDrawer != null && channelDrawer.getVisibility() == View.VISIBLE) {
+                    channelDrawer.setVisibility(View.GONE);
+                    hideSystemBars();
+                    return true;
+                }
+                if (hudVisible) hideHud(); else showHud();
+                return true;
             }
-            if (channelDrawer != null && channelDrawer.getVisibility() == View.VISIBLE) {
-                channelDrawer.setVisibility(View.GONE);
-                return;
+
+            @Override
+            public boolean onDoubleTap(@NonNull MotionEvent e) {
+                if (screenLocked || currentType == 0) return false;
+                boolean right = e.getX() >= (tapLayer.getWidth() * 0.5f);
+                seekRel(right ? 10000L : -10000L);
+                showSeekFeedback(right ? "+10s" : "-10s");
+                return true;
             }
-            if (hudVisible) hideHud(); else showHud();
+        });
+        tapLayer.setOnTouchListener((v, ev) -> {
+            gd.onTouchEvent(ev);
+            return true;
         });
         root.addView(tapLayer, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        pbBuffering = new ProgressBar(this);
-        root.addView(pbBuffering, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        // Véu sutil quando controles estão visíveis
+        hudDim = new View(this);
+        hudDim.setBackgroundColor(Color.parseColor("#5A000000"));
+        hudDim.setVisibility(View.GONE);
+        root.addView(hudDim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Barra superior discreta (Voltar + Título + Cadeado)
+        // Spinner minimalista dourado
+        pbBuffering = new ProgressBar(this);
+        pbBuffering.getIndeterminateDrawable().setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+        root.addView(pbBuffering, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
+
+        // Feedback fugaz de duplo toque (-10s / +10s)
+        tvSeekHint = new TextView(this);
+        tvSeekHint.setTextColor(Color.WHITE);
+        tvSeekHint.setTextSize(15);
+        tvSeekHint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvSeekHint.setBackgroundResource(R.drawable.bg_glass_btn);
+        tvSeekHint.setPadding(dp(18), dp(8), dp(18), dp(8));
+        tvSeekHint.setVisibility(View.GONE);
+        root.addView(tvSeekHint, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // Botão minimalista de desbloquear tela (quando bloqueada)
+        btnUnlockWrap = new FrameLayout(this);
+        btnUnlockWrap.setBackgroundResource(R.drawable.bg_player_center_btn);
+        ImageView icUn = new ImageView(this);
+        icUn.setImageResource(R.drawable.ic_unlock);
+        icUn.setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+        btnUnlockWrap.addView(icUn, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        btnUnlockWrap.setVisibility(View.GONE);
+        btnUnlockWrap.setOnClickListener(v -> {
+            screenLocked = false;
+            btnUnlockWrap.setVisibility(View.GONE);
+            showHud();
+        });
+        FrameLayout.LayoutParams ulp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+        ulp.setMargins(0, dp(20), dp(22), 0);
+        root.addView(btnUnlockWrap, ulp);
+
+        // Barra superior minimalista (Voltar + Título + Ícones de ação)
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(18), dp(14), dp(18), dp(10));
-        topBar.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.parseColor("#CC080A0F"), Color.TRANSPARENT}));
+        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#CC07090E"), Color.TRANSPARENT}));
+        topBar.setPadding(dp(18), dp(16), dp(18), dp(24));
         topBar.setVisibility(View.GONE);
 
-        ImageButton btnBack = new ImageButton(this);
-        btnBack.setImageResource(R.drawable.ic_back);
-        btnBack.setBackgroundResource(R.drawable.bg_pill);
-        btnBack.setScaleType(ImageView.ScaleType.CENTER);
-        btnBack.setOnClickListener(v -> finish());
+        ImageButton btnBack = makeIconBtn(R.drawable.ic_back, v -> finish());
         topBar.addView(btnBack, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        tvTitle = new TextView(this);
-        tvTitle.setTextColor(Color.WHITE);
-        tvTitle.setTextSize(15);
-        tvTitle.setSingleLine(true);
-        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-        tvTitle.setPadding(dp(12), 0, dp(12), 0);
-        topBar.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setPadding(dp(14), 0, dp(12), 0);
 
-        btnLock = makeHudBtn("Bloquear tela", false);
-        btnLock.setOnClickListener(v -> {
+        tvTitle = new TextView(this);
+        tvTitle.setText(currentTitle != null ? currentTitle : "");
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextSize(16);
+        tvTitle.setMaxLines(1);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+        tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleCol.addView(tvTitle);
+
+        tvSub = new TextView(this);
+        tvSub.setTextColor(Color.parseColor("#D9A441"));
+        tvSub.setTextSize(11);
+        tvSub.setLetterSpacing(0.1f);
+        tvSub.setTypeface(Typeface.DEFAULT_BOLD);
+        String grpClean = cleanGroup(currentGroup);
+        if (currentType == 0) {
+            tvSub.setText(grpClean.isEmpty() ? "AO VIVO" : ("AO VIVO  ·  " + grpClean.toUpperCase(Locale.ROOT)));
+        } else if (seriesName != null && !seriesName.isEmpty()) {
+            tvSub.setText(seriesName);
+        } else {
+            tvSub.setVisibility(View.GONE);
+        }
+        titleCol.addView(tvSub);
+        topBar.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (currentType == 0) {
+            btnPrevCh = makeIconBtn(R.drawable.ic_prev_channel, v -> { switchPrev(); resetHudTimer(); });
+            btnPrevCh.setVisibility(View.GONE);
+            addTopIcon(topBar, btnPrevCh);
+
+            btnChannels = makeIconBtn(R.drawable.ic_channels, v -> openChannelDrawer());
+            addTopIcon(topBar, btnChannels);
+        }
+
+        resizeModeIndex = ApiClient.prefs(this).getInt("pref_aspect", 0);
+        applyAspect();
+        btnAspect = makeIconBtn(R.drawable.ic_aspect, v -> {
+            resizeModeIndex = (resizeModeIndex + 1) % 3;
+            applyAspect();
+            Toast.makeText(this, "Tela: " + ASPECT_NAMES[resizeModeIndex], Toast.LENGTH_SHORT).show();
+            resetHudTimer();
+        });
+        addTopIcon(topBar, btnAspect);
+
+        btnLock = makeIconBtn(R.drawable.ic_lock, v -> {
             screenLocked = true;
             hideHud();
-            Toast.makeText(this, "Tela bloqueada contra toques", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Tela bloqueada", Toast.LENGTH_SHORT).show();
         });
-        topBar.addView(btnLock, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        addTopIcon(topBar, btnLock);
+
         root.addView(topBar, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
-        // Botão flutuante para desbloquear tela
-        btnUnlock = makeHudBtn("Desbloquear tela", true);
-        btnUnlock.setVisibility(View.GONE);
-        btnUnlock.setOnClickListener(v -> {
-            screenLocked = false;
-            btnUnlock.setVisibility(View.GONE);
-            showHud();
-        });
-        FrameLayout.LayoutParams ulp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        ulp.bottomMargin = dp(24);
-        root.addView(btnUnlock, ulp);
+        // Controles centrais minimalistas (-10s | Play/Pause | +10s)
+        centerControls = new LinearLayout(this);
+        centerControls.setOrientation(LinearLayout.HORIZONTAL);
+        centerControls.setGravity(Gravity.CENTER);
+        centerControls.setVisibility(View.GONE);
 
-        // Barra inferior limpa (ZERO botões no meio do vídeo!)
-        bottomHud = new LinearLayout(this);
-        bottomHud.setOrientation(LinearLayout.VERTICAL);
-        bottomHud.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT, Color.parseColor("#CC080A0F"), Color.parseColor("#F2080A0F")}));
-        bottomHud.setPadding(dp(20), dp(22), dp(20), dp(14));
-        bottomHud.setVisibility(View.GONE);
+        if (currentType != 0) {
+            ImageButton btnRew = makeCircleTransport(R.drawable.ic_rew_10, 48, 24, v -> {
+                seekRel(-10000L);
+                resetHudTimer();
+            });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            rlp.rightMargin = dp(34);
+            centerControls.addView(btnRew, rlp);
+        }
 
-        seekRow = new LinearLayout(this);
-        seekRow.setOrientation(LinearLayout.HORIZONTAL);
-        seekRow.setGravity(Gravity.CENTER_VERTICAL);
-        seekRow.setPadding(0, 0, 0, dp(8));
-
-        seekBar = new SeekBar(this);
-        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser && player != null) tvTime.setText(fmtTime(progress * 1000L) + " / " + fmtTime(Math.max(0, player.getDuration())));
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) { userSeeking = true; resetHudTimer(); }
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-                userSeeking = false;
-                if (player != null) player.seekTo(sb.getProgress() * 1000L);
+        btnPlayPause = makeCircleTransport(R.drawable.ic_pause_large, 66, 28, v -> {
+            if (player != null) {
+                if (player.isPlaying()) player.pause(); else player.play();
+                updatePlayIcon();
                 resetHudTimer();
             }
         });
-        seekRow.addView(seekBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        tvTime = new TextView(this);
-        tvTime.setText("00:00 / 00:00");
-        tvTime.setTextColor(Color.parseColor("#C8D0DF"));
-        tvTime.setTextSize(12);
-        tvTime.setTypeface(Typeface.MONOSPACE);
-        tvTime.setPadding(dp(10), 0, 0, 0);
-        seekRow.addView(tvTime);
-        if (currentType == 0) seekRow.setVisibility(View.GONE);
-        bottomHud.addView(seekRow);
-
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        btnPlayPause = makeHudBtn("Pausar", true);
-        btnPlayPause.setOnClickListener(v -> {
-            if (player != null) { if (player.isPlaying()) player.pause(); else player.play(); updatePlayLabel(); }
-            resetHudTimer();
-        });
-        btnRow.addView(btnPlayPause, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        btnPlayPause.setBackgroundResource(R.drawable.bg_player_center_btn);
+        centerControls.addView(btnPlayPause, new LinearLayout.LayoutParams(dp(66), dp(66)));
 
         if (currentType != 0) {
-            btnRew = makeHudBtn("-15s", false);
-            btnRew.setOnClickListener(v -> { seekRel(-15000); resetHudTimer(); });
-            addMarginBtn(btnRow, btnRew);
-            btnFwd = makeHudBtn("+15s", false);
-            btnFwd.setOnClickListener(v -> { seekRel(15000); resetHudTimer(); });
-            addMarginBtn(btnRow, btnFwd);
-        } else {
-            btnChannels = makeHudBtn("Canais", false);
-            btnChannels.setOnClickListener(v -> openChannelDrawer());
-            addMarginBtn(btnRow, btnChannels);
-            btnPrevCh = makeHudBtn("Anterior", false);
-            btnPrevCh.setVisibility(View.GONE);
-            btnPrevCh.setOnClickListener(v -> { switchPrev(); resetHudTimer(); });
-            addMarginBtn(btnRow, btnPrevCh);
+            ImageButton btnFwd = makeCircleTransport(R.drawable.ic_fwd_10, 48, 24, v -> {
+                seekRel(10000L);
+                resetHudTimer();
+            });
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            flp.leftMargin = dp(34);
+            centerControls.addView(btnFwd, flp);
         }
 
-        btnRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        root.addView(centerControls, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
-        btnAspect = makeHudBtn("Tela: Ajustar", false);
-        resizeModeIndex = ApiClient.prefs(this).getInt("pref_aspect", 0);
-        applyAspect();
-        btnAspect.setOnClickListener(v -> { resizeModeIndex = (resizeModeIndex + 1) % 3; applyAspect(); resetHudTimer(); });
-        btnRow.addView(btnAspect, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        // Barra inferior minimalista (apenas linha do tempo + próximo episódio quando houver)
+        bottomHud = new LinearLayout(this);
+        bottomHud.setOrientation(LinearLayout.VERTICAL);
+        bottomHud.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{Color.parseColor("#DD07090E"), Color.TRANSPARENT}));
+        bottomHud.setPadding(dp(20), dp(26), dp(20), dp(18));
+        bottomHud.setVisibility(View.GONE);
 
-        btnNextEp = makeHudBtn("Próximo ep.", true);
-        btnNextEp.setVisibility(View.GONE);
-        btnNextEp.setOnClickListener(v -> playNextEp());
-        addMarginBtn(btnRow, btnNextEp);
+        if (currentType != 0) {
+            LinearLayout seekRow = new LinearLayout(this);
+            seekRow.setOrientation(LinearLayout.HORIZONTAL);
+            seekRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        bottomHud.addView(btnRow);
+            tvPos = new TextView(this);
+            tvPos.setText("00:00");
+            tvPos.setTextColor(Color.WHITE);
+            tvPos.setTextSize(12);
+            tvPos.setTypeface(Typeface.MONOSPACE);
+            seekRow.addView(tvPos);
+
+            seekBar = new SeekBar(this);
+            seekBar.getProgressDrawable().setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+            seekBar.setThumb(getDrawable(R.drawable.bg_player_seek_thumb));
+            seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                    if (fromUser) tvPos.setText(fmtTime(progress * 1000L));
+                }
+                @Override public void onStartTrackingTouch(SeekBar sb) { userSeeking = true; handler.removeCallbacks(hideHudTask); }
+                @Override
+                public void onStopTrackingTouch(SeekBar sb) {
+                    userSeeking = false;
+                    if (player != null) player.seekTo(sb.getProgress() * 1000L);
+                    resetHudTimer();
+                }
+            });
+            LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            sblp.setMargins(dp(12), 0, dp(12), 0);
+            seekRow.addView(seekBar, sblp);
+
+            tvDur = new TextView(this);
+            tvDur.setText("00:00");
+            tvDur.setTextColor(Color.parseColor("#9AA3B5"));
+            tvDur.setTextSize(12);
+            tvDur.setTypeface(Typeface.MONOSPACE);
+            seekRow.addView(tvDur);
+
+            bottomHud.addView(seekRow);
+
+            // Pill discreta de Próximo Episódio (só aparece em séries quando há próximo ep.)
+            nextEpPill = new LinearLayout(this);
+            nextEpPill.setOrientation(LinearLayout.HORIZONTAL);
+            nextEpPill.setGravity(Gravity.CENTER);
+            nextEpPill.setBackgroundResource(R.drawable.bg_gold_pill);
+            nextEpPill.setPadding(dp(14), dp(7), dp(16), dp(7));
+            nextEpPill.setVisibility(View.GONE);
+            nextEpPill.setOnClickListener(v -> playNextEp());
+            ImageView icNx = new ImageView(this);
+            icNx.setImageResource(R.drawable.ic_next_ep);
+            nextEpPill.addView(icNx, new LinearLayout.LayoutParams(dp(14), dp(14)));
+            TextView tvNx = new TextView(this);
+            tvNx.setText("Próximo episódio");
+            tvNx.setTextColor(Color.parseColor("#120E08"));
+            tvNx.setTextSize(12);
+            tvNx.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tvNx.setPadding(dp(6), 0, 0, 0);
+            nextEpPill.addView(tvNx);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.gravity = Gravity.END;
+            nlp.topMargin = dp(10);
+            bottomHud.addView(nextEpPill, nlp);
+        }
+
         root.addView(bottomHud, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
         // Gaveta lateral de canais (Ao Vivo)
         if (currentType == 0) {
             channelDrawer = new LinearLayout(this);
             channelDrawer.setOrientation(LinearLayout.VERTICAL);
-            channelDrawer.setBackgroundColor(Color.parseColor("#EC0B0F17"));
+            channelDrawer.setBackgroundColor(Color.parseColor("#F00A0D14"));
             channelDrawer.setPadding(dp(16), dp(18), dp(14), dp(16));
             channelDrawer.setVisibility(View.GONE);
             tvDrawerTitle = new TextView(this);
             tvDrawerTitle.setText(cleanGroup(currentGroup));
             tvDrawerTitle.setTextColor(Color.parseColor("#D9A441"));
-            tvDrawerTitle.setTextSize(15);
+            tvDrawerTitle.setTextSize(14);
+            tvDrawerTitle.setLetterSpacing(0.08f);
             tvDrawerTitle.setTypeface(Typeface.DEFAULT_BOLD);
             channelDrawer.addView(tvDrawerTitle);
             rvDrawer = new RecyclerView(this);
@@ -288,7 +408,7 @@ public class PlayerActivity extends AppCompatActivity {
             rlp.topMargin = dp(10);
             channelDrawer.addView(rvDrawer, rlp);
             root.addView(channelDrawer, new FrameLayout.LayoutParams(
-                    dp(280), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
+                    dp(275), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
         }
 
         setContentView(root);
@@ -314,6 +434,38 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
+    private ImageButton makeIconBtn(int resId, View.OnClickListener click) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(resId);
+        b.setBackgroundResource(R.drawable.bg_player_icon_btn);
+        b.setScaleType(ImageView.ScaleType.CENTER);
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    private void addTopIcon(LinearLayout row, View v) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        lp.leftMargin = dp(10);
+        row.addView(v, lp);
+    }
+
+    private ImageButton makeCircleTransport(int resId, int sizeDp, int padDp, View.OnClickListener click) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(resId);
+        b.setBackgroundResource(R.drawable.bg_player_icon_btn);
+        b.setScaleType(ImageView.ScaleType.CENTER);
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    private void showSeekFeedback(String txt) {
+        tvSeekHint.setText(txt);
+        tvSeekHint.setAlpha(1f);
+        tvSeekHint.setVisibility(View.VISIBLE);
+        tvSeekHint.animate().cancel();
+        tvSeekHint.animate().alpha(0f).setStartDelay(500).setDuration(280).withEndAction(() -> tvSeekHint.setVisibility(View.GONE)).start();
+    }
+
     private void hideSystemBars() {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -321,32 +473,20 @@ public class PlayerActivity extends AppCompatActivity {
                         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
-    private void addMarginBtn(LinearLayout row, View v) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-        lp.leftMargin = dp(8);
-        row.addView(v, lp);
-    }
-
-    private Button makeHudBtn(String text, boolean gold) {
-        Button b = new Button(this);
-        b.setText(text); b.setAllCaps(false); b.setTextSize(12);
-        b.setTextColor(gold ? Color.parseColor("#14110A") : Color.WHITE);
-        b.setBackgroundResource(gold ? R.drawable.bg_btn : R.drawable.bg_card);
-        b.setPadding(dp(14), 0, dp(14), 0);
-        return b;
-    }
-
     private void applyAspect() {
-        if (resizeModeIndex == 1) { playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL); btnAspect.setText("Tela: Preencher"); }
-        else if (resizeModeIndex == 2) { playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM); btnAspect.setText("Tela: Zoom"); }
-        else { playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT); btnAspect.setText("Tela: Ajustar"); }
+        if (resizeModeIndex == 1) playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
+        else if (resizeModeIndex == 2) playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+        else playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
     }
 
     private void showHud() {
         hudVisible = true;
+        hudDim.setVisibility(View.VISIBLE);
         topBar.setVisibility(View.VISIBLE);
+        centerControls.setVisibility(View.VISIBLE);
         bottomHud.setVisibility(View.VISIBLE);
-        updatePlayLabel(); updateButtons();
+        updatePlayIcon();
+        updateButtons();
         handler.removeCallbacks(progressTick);
         handler.post(progressTick);
         resetHudTimer();
@@ -354,7 +494,9 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void hideHud() {
         hudVisible = false;
+        hudDim.setVisibility(View.GONE);
         topBar.setVisibility(View.GONE);
+        centerControls.setVisibility(View.GONE);
         bottomHud.setVisibility(View.GONE);
         handler.removeCallbacks(hideHudTask);
         handler.removeCallbacks(progressTick);
@@ -363,11 +505,13 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void resetHudTimer() {
         handler.removeCallbacks(hideHudTask);
-        handler.postDelayed(hideHudTask, 4500);
+        handler.postDelayed(hideHudTask, 4000);
     }
 
-    private void updatePlayLabel() {
-        if (btnPlayPause != null && player != null) btnPlayPause.setText(player.isPlaying() ? "Pausar" : "Continuar");
+    private void updatePlayIcon() {
+        if (btnPlayPause != null && player != null) {
+            btnPlayPause.setImageResource(player.isPlaying() ? R.drawable.ic_pause_large : R.drawable.ic_play_large);
+        }
     }
 
     private void updateButtons() {
@@ -375,8 +519,10 @@ public class PlayerActivity extends AppCompatActivity {
             boolean hasPrev = prevLiveUrl != null && !prevLiveUrl.isEmpty() && !prevLiveUrl.equals(currentUrl);
             btnPrevCh.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
         }
-        boolean hasNext = seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size();
-        btnNextEp.setVisibility(hasNext ? View.VISIBLE : View.GONE);
+        if (nextEpPill != null) {
+            boolean hasNext = seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size();
+            nextEpPill.setVisibility(hasNext ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void seekRel(long delta) {
@@ -417,25 +563,27 @@ public class PlayerActivity extends AppCompatActivity {
         CatalogDb.Item next = seriesEpisodes.get(epIndex);
         String prefix = (next.season > 0 && next.episode > 0) ? String.format("T%02d · E%02d — ", next.season, next.episode) : "";
         Toast.makeText(this, "Próximo: " + prefix + next.name, Toast.LENGTH_SHORT).show();
-        playUrl(prefix + next.name, next.url, next.logo, next.grp);
+        String localUri = DownloadManagerHelper.get(this).getCompletedPlayableUri(next.url);
+        playUrl(prefix + next.name, localUri != null ? localUri : next.url, next.logo, next.grp);
     }
 
     private void initPlayer() {
         int bp = ApiClient.prefs(this).getInt("pref_buffer", 0);
-        int minB = bp == 2 ? 25000 : (bp == 1 ? 15000 : 10000);
-        int maxB = bp == 2 ? 50000 : (bp == 1 ? 35000 : 25000);
-        int playB = bp == 2 ? 3500 : (bp == 1 ? 2500 : 2000);
-        int rebufB = bp == 2 ? 6000 : (bp == 1 ? 5000 : 4000);
-        int bufBytes = (bp == 2 ? 32 : (bp == 1 ? 24 : 16)) * 1024 * 1024;
+        // Otimizado para início rápido no celular (800ms no perfil Rápido!)
+        int minB = bp == 2 ? 20000 : (bp == 1 ? 12000 : 8000);
+        int maxB = bp == 2 ? 45000 : (bp == 1 ? 30000 : 20000);
+        int playB = bp == 2 ? 2500 : (bp == 1 ? 1400 : 800);
+        int rebufB = bp == 2 ? 4500 : (bp == 1 ? 2800 : 1800);
+        int bufBytes = (bp == 2 ? 28 : (bp == 1 ? 20 : 14)) * 1024 * 1024;
         DefaultLoadControl lc = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(minB, maxB, playB, rebufB)
                 .setTargetBufferBytes(bufBytes)
-                .setPrioritizeTimeOverSizeThresholds(false)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(10000).setReadTimeoutMs(15000)
-                .setUserAgent("Mozilla/5.0 (Linux; Android) Surubim/2.0");
+                .setConnectTimeoutMs(8000).setReadTimeoutMs(14000)
+                .setUserAgent("Mozilla/5.0 (Linux; Android) Surubim/2.3");
         player = new ExoPlayer.Builder(this).setLoadControl(lc)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, hf))).build();
         playerView.setPlayer(player);
@@ -443,7 +591,7 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_BUFFERING) pbBuffering.setVisibility(View.VISIBLE);
-                else if (state == Player.STATE_READY) { pbBuffering.setVisibility(View.GONE); retryCount = 0; updatePlayLabel(); }
+                else if (state == Player.STATE_READY) { pbBuffering.setVisibility(View.GONE); retryCount = 0; updatePlayIcon(); }
                 else if (state == Player.STATE_ENDED) {
                     pbBuffering.setVisibility(View.GONE);
                     if (ApiClient.prefs(PlayerActivity.this).getBoolean("pref_auto_next", true)
@@ -457,7 +605,7 @@ public class PlayerActivity extends AppCompatActivity {
                 if (retryCount < 2) {
                     retryCount++;
                     Toast.makeText(PlayerActivity.this, "Reconectando (" + retryCount + "/2)...", Toast.LENGTH_SHORT).show();
-                    handler.postDelayed(() -> { if (player != null) { player.prepare(); player.play(); } }, 1800);
+                    handler.postDelayed(() -> { if (player != null) { player.prepare(); player.play(); } }, 1500);
                 } else {
                     pbBuffering.setVisibility(View.GONE);
                     Toast.makeText(PlayerActivity.this, "Não foi possível reproduzir este conteúdo.", Toast.LENGTH_LONG).show();
@@ -475,67 +623,94 @@ public class PlayerActivity extends AppCompatActivity {
         pbBuffering.setVisibility(View.VISIBLE);
 
         if (currentType == 0) {
-            final String u = url, t = title, l = logo, g = currentGroup;
-            ApiClient.prefs(this).edit().putString("last_live_url", u).putString("last_live_title", t != null ? t : "")
-                    .putString("last_live_logo", l != null ? l : "").putString("last_live_group", g != null ? g : "").apply();
-            new Thread(() -> CatalogDb.get(this).recordLiveRecent(u, t, l, g)).start();
+            CatalogDb.get(this).recordLiveRecent(url, title, logo, currentGroup);
+            ApiClient.prefs(this).edit()
+                    .putString("last_live_url", url)
+                    .putString("last_live_title", title != null ? title : "")
+                    .putString("last_live_logo", logo != null ? logo : "")
+                    .putString("last_live_group", currentGroup != null ? currentGroup : "")
+                    .apply();
         }
         player.setMediaItem(MediaItem.fromUri(url));
-        if (currentType != 0) {
-            long pos = CatalogDb.get(this).getProgress(url);
-            if (pos > 10000) player.seekTo(pos);
-        }
         player.prepare();
+        if (currentType != 0) {
+            long saved = CatalogDb.get(this).getProgress(url);
+            if (saved > 10000) player.seekTo(saved);
+        }
         player.play();
-    }
-
-    private class DrawerAdapter extends RecyclerView.Adapter<DrawerAdapter.VH> {
-        class VH extends RecyclerView.ViewHolder { final TextView tv; VH(TextView t) { super(t); tv = t; } }
-        @NonNull @Override
-        public VH onCreateViewHolder(@NonNull ViewGroup p, int vt) {
-            TextView tv = new TextView(p.getContext());
-            tv.setTextSize(13); tv.setSingleLine(true); tv.setEllipsize(TextUtils.TruncateAt.END);
-            tv.setPadding(dp(12), dp(11), dp(12), dp(11));
-            tv.setBackgroundResource(R.drawable.bg_card);
-            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(6);
-            tv.setLayoutParams(lp);
-            return new VH(tv);
-        }
-        @Override
-        public void onBindViewHolder(@NonNull VH h, int pos) {
-            CatalogDb.Item it = liveChannels.get(pos);
-            boolean active = (pos == liveIndex);
-            h.tv.setText(it.name);
-            h.tv.setTextColor(active ? Color.parseColor("#D9A441") : Color.WHITE);
-            h.tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-            h.tv.setOnClickListener(v -> { switchLive(it.name, it.url, it.logo, it.grp, pos); channelDrawer.setVisibility(View.GONE); });
-        }
-        @Override public int getItemCount() { return liveChannels != null ? liveChannels.size() : 0; }
-    }
-
-    private static String fmtTime(long ms) {
-        long s = Math.max(0, ms / 1000L), h = s / 3600, m = (s % 3600) / 60, r = s % 60;
-        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, r) : String.format(Locale.US, "%02d:%02d", m, r);
-    }
-
-    private static String cleanGroup(String raw) {
-        if (raw == null || raw.trim().isEmpty()) return "Canais";
-        String c = LEAD_DOTS.matcher(raw).replaceFirst("").trim();
-        return c.isEmpty() ? raw.trim() : c;
     }
 
     private void savePos() {
         if (player != null && currentType != 0 && currentUrl != null) {
-            long pos = player.getCurrentPosition(), dur = player.getDuration();
-            if (pos > 5000) CatalogDb.get(this).saveProgress(currentUrl, pos, Math.max(0, dur));
+            long pos = player.getCurrentPosition();
+            long dur = player.getDuration();
+            if (pos > 5000 && dur > 0) CatalogDb.get(this).saveProgress(currentUrl, pos, dur);
         }
     }
 
-    @Override protected void onPause() { super.onPause(); savePos(); if (player != null) player.pause(); }
-    @Override protected void onDestroy() {
-        super.onDestroy(); handler.removeCallbacksAndMessages(null); savePos();
+    @Override
+    protected void onPause() {
+        super.onPause();
+        savePos();
+        if (player != null) player.pause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        handler.removeCallbacksAndMessages(null);
+        savePos();
         if (player != null) { player.release(); player = null; }
     }
+
+    private static String fmtTime(long ms) {
+        long s = ms / 1000L;
+        long h = s / 3600L, m = (s % 3600L) / 60L, sec = s % 60L;
+        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, sec)
+                : String.format(Locale.US, "%02d:%02d", m, sec);
+    }
+
+    private static String cleanGroup(String raw) {
+        if (raw == null) return "";
+        String c = LEAD_DOTS.matcher(raw).replaceFirst("").trim();
+        return c.isEmpty() ? raw.trim() : c;
+    }
+
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private class DrawerAdapter extends RecyclerView.Adapter<DrawerAdapter.VH> {
+        class VH extends RecyclerView.ViewHolder {
+            TextView tv;
+            VH(TextView v) { super(v); this.tv = v; }
+        }
+        @NonNull @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            TextView tv = new TextView(PlayerActivity.this);
+            tv.setTextSize(13.5f);
+            tv.setPadding(dp(12), dp(11), dp(12), dp(11));
+            tv.setMaxLines(1);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(4);
+            tv.setLayoutParams(lp);
+            return new VH(tv);
+        }
+        @Override
+        public void onBindViewHolder(@NonNull VH h, int position) {
+            CatalogDb.Item it = liveChannels.get(position);
+            boolean active = currentUrl != null && currentUrl.equals(it.url);
+            h.tv.setText(it.name);
+            h.tv.setTextColor(active ? Color.parseColor("#D9A441") : Color.WHITE);
+            h.tv.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
+            h.tv.setBackgroundResource(active ? R.drawable.bg_card : 0);
+            h.tv.setOnClickListener(v -> {
+                channelDrawer.setVisibility(View.GONE);
+                switchLive(it.name, it.url, it.logo, it.grp, position);
+                hideSystemBars();
+            });
+        }
+        @Override
+        public int getItemCount() { return liveChannels == null ? 0 : liveChannels.size(); }
+    }
 }

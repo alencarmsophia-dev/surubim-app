@@ -3,10 +3,13 @@ package app.surubim.player;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -27,26 +30,28 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Tela de Detalhes de Filme (v2.2 Cinema Pro):
- * - Backdrop HD (w1280) sem embaçamento + Poster + Metadados TMDb
- * - Botão Assistir / Continuar / Assistir Offline + Baixar + Minha Lista
- * - Abas internas: Sobre | Semelhantes
+ * Tela de Detalhes de Filme (v2.3 Cinema Minimal):
+ * - Hierarquia limpa: 1 único CTA dourado (Assistir) + ações secundárias sutis + abas com linha minimalista
+ * - Cortina breve de entrada para o usuário nunca ver a API carregando
  */
 public class MovieDetailActivity extends AppCompatActivity implements DownloadManagerHelper.Listener {
     private static final Pattern LEAD_DOTS = Pattern.compile("^[\\s•·∙●○▪▫◆◇★☆.\\-|►▸»]+");
 
     private String movieTitle = "Filme", movieUrl = "", movieLogo = "", movieGroup = "";
+    private FrameLayout entryCurtain;
     private ImageView ivBackdrop, ivPoster, ivDlIcon, ivFavIcon;
-    private ProgressBar pbPoster;
     private TextView tvMeta, tvOverview, tvCast, tvInfoGroup, tvPlayLabel, tvDlLabel, tvFavLabel;
-    private TextView tabSobre, tabSimilar;
+    private TextView tabSobreTxt, tabSimTxt;
+    private View tabSobreLine, tabSimLine;
     private LinearLayout paneSobre, paneSimilar;
     private GridLayout similarGrid;
-    private boolean similarLoaded = false;
+    private boolean similarLoaded = false, curtainHidden = false;
+    private final Handler handler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setFormat(PixelFormat.RGBA_8888);
         String t = getIntent().getStringExtra("title");
         if (t != null && !t.isEmpty()) movieTitle = t;
         movieUrl = getIntent().getStringExtra("url");
@@ -54,8 +59,10 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         movieGroup = getIntent().getStringExtra("group");
         if (movieUrl == null || movieUrl.isEmpty()) { finish(); return; }
 
+        FrameLayout outer = new FrameLayout(this);
+        outer.setBackgroundColor(Color.parseColor("#07090E"));
+
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Color.parseColor("#07090E"));
         sv.setFillViewport(true);
         sv.setVerticalScrollBarEnabled(false);
 
@@ -79,19 +86,18 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
 
         View botFade = new View(this);
         botFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT, Color.parseColor("#B807090E"), Color.parseColor("#FF07090E")}));
-        hero.addView(botFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190), Gravity.BOTTOM));
+                new int[]{Color.TRANSPARENT, Color.parseColor("#BD07090E"), Color.parseColor("#FF07090E")}));
+        hero.addView(botFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(195), Gravity.BOTTOM));
 
         ImageButton btnBack = new ImageButton(this);
         btnBack.setImageResource(R.drawable.ic_back);
         btnBack.setBackgroundResource(R.drawable.bg_glass_btn);
         btnBack.setScaleType(ImageView.ScaleType.CENTER);
         btnBack.setOnClickListener(v -> finish());
-        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.TOP | Gravity.START);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.START);
         blp.setMargins(dp(16), dp(16), 0, 0);
         hero.addView(btnBack, blp);
 
-        // Poster + Cabeçalho sobre o degradê inferior
         LinearLayout headerRow = new LinearLayout(this);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.BOTTOM);
@@ -105,9 +111,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         ivPoster.setBackgroundColor(Color.parseColor("#111622"));
         posterBox.addView(ivPoster, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        pbPoster = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
-        posterBox.addView(pbPoster, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(106), dp(158));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(102), dp(152));
         plp.rightMargin = dp(16);
         headerRow.addView(posterBox, plp);
 
@@ -118,8 +122,8 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         String grpClean = cleanGroup(movieGroup);
         kicker.setText(grpClean.isEmpty() ? "FILME" : ("FILME  ·  " + grpClean.toUpperCase()));
         kicker.setTextColor(Color.parseColor("#D9A441"));
-        kicker.setTextSize(10.5f);
-        kicker.setLetterSpacing(0.16f);
+        kicker.setTextSize(10);
+        kicker.setLetterSpacing(0.18f);
         kicker.setTypeface(Typeface.DEFAULT_BOLD);
         kicker.setMaxLines(1);
         kicker.setEllipsize(TextUtils.TruncateAt.END);
@@ -136,8 +140,8 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         titleCol.addView(title);
 
         tvMeta = new TextView(this);
-        tvMeta.setText("Carregando detalhes...");
-        tvMeta.setTextColor(Color.parseColor("#B5BED0"));
+        tvMeta.setText("");
+        tvMeta.setTextColor(Color.parseColor("#A7B1C4"));
         tvMeta.setTextSize(12.5f);
         titleCol.addView(tvMeta);
 
@@ -145,14 +149,13 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         hero.addView(headerRow, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
-        root.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(305)));
+        root.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
 
-        // Corpo + Ações + Abas
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(18), dp(12), dp(18), dp(28));
+        body.setPadding(dp(18), dp(14), dp(18), dp(28));
 
-        // Botão principal Assistir / Continuar / Offline
+        // 1 ÚNICO CTA Dourado principal (Assistir)
         LinearLayout btnPlay = new LinearLayout(this);
         btnPlay.setOrientation(LinearLayout.HORIZONTAL);
         btnPlay.setGravity(Gravity.CENTER);
@@ -160,94 +163,99 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         btnPlay.setOnClickListener(v -> launchPlayer());
         ImageView icPlay = new ImageView(this);
         icPlay.setImageResource(R.drawable.ic_play_dark);
-        btnPlay.addView(icPlay, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        btnPlay.addView(icPlay, new LinearLayout.LayoutParams(dp(17), dp(17)));
         tvPlayLabel = new TextView(this);
         tvPlayLabel.setText("Assistir filme");
         tvPlayLabel.setTextColor(Color.parseColor("#120E08"));
-        tvPlayLabel.setTextSize(15);
+        tvPlayLabel.setTextSize(14.5f);
         tvPlayLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvPlayLabel.setPadding(dp(8), 0, 0, 0);
         btnPlay.addView(tvPlayLabel);
-        body.addView(btnPlay, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+        body.addView(btnPlay, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
-        // Linha secundária: Baixar + Minha Lista
+        // Ações secundárias minimalistas (ícone + rótulo leve, sem blocos pesados)
         LinearLayout secRow = new LinearLayout(this);
         secRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        srlp.topMargin = dp(10);
+        secRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srlp.topMargin = dp(14);
 
         LinearLayout btnDl = new LinearLayout(this);
-        btnDl.setOrientation(LinearLayout.HORIZONTAL);
+        btnDl.setOrientation(LinearLayout.VERTICAL);
         btnDl.setGravity(Gravity.CENTER);
-        btnDl.setBackgroundResource(R.drawable.bg_glass_btn);
+        btnDl.setPadding(dp(20), dp(8), dp(20), dp(8));
         btnDl.setOnClickListener(v -> onDownloadClicked());
         ivDlIcon = new ImageView(this);
         ivDlIcon.setImageResource(R.drawable.ic_download);
-        btnDl.addView(ivDlIcon, new LinearLayout.LayoutParams(dp(17), dp(17)));
+        btnDl.addView(ivDlIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
         tvDlLabel = new TextView(this);
         tvDlLabel.setText("Baixar");
-        tvDlLabel.setTextColor(Color.WHITE);
-        tvDlLabel.setTextSize(13.5f);
-        tvDlLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvDlLabel.setPadding(dp(8), 0, 0, 0);
+        tvDlLabel.setTextColor(Color.parseColor("#C7D0E0"));
+        tvDlLabel.setTextSize(11.5f);
+        tvDlLabel.setPadding(0, dp(5), 0, 0);
         btnDl.addView(tvDlLabel);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        dlp.rightMargin = dp(6);
-        secRow.addView(btnDl, dlp);
+        secRow.addView(btnDl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View vDiv = new View(this);
+        vDiv.setBackgroundColor(Color.parseColor("#182032"));
+        secRow.addView(vDiv, new LinearLayout.LayoutParams(dp(1), dp(28)));
 
         LinearLayout btnFav = new LinearLayout(this);
-        btnFav.setOrientation(LinearLayout.HORIZONTAL);
+        btnFav.setOrientation(LinearLayout.VERTICAL);
         btnFav.setGravity(Gravity.CENTER);
-        btnFav.setBackgroundResource(R.drawable.bg_glass_btn);
+        btnFav.setPadding(dp(20), dp(8), dp(20), dp(8));
         btnFav.setOnClickListener(v -> toggleFav());
         ivFavIcon = new ImageView(this);
         ivFavIcon.setImageResource(R.drawable.ic_plus);
-        btnFav.addView(ivFavIcon, new LinearLayout.LayoutParams(dp(17), dp(17)));
+        btnFav.addView(ivFavIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
         tvFavLabel = new TextView(this);
         tvFavLabel.setText("Minha Lista");
-        tvFavLabel.setTextColor(Color.WHITE);
-        tvFavLabel.setTextSize(13.5f);
-        tvFavLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvFavLabel.setPadding(dp(8), 0, 0, 0);
+        tvFavLabel.setTextColor(Color.parseColor("#C7D0E0"));
+        tvFavLabel.setTextSize(11.5f);
+        tvFavLabel.setPadding(0, dp(5), 0, 0);
         btnFav.addView(tvFavLabel);
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        flp.leftMargin = dp(6);
-        secRow.addView(btnFav, flp);
+        secRow.addView(btnFav, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         body.addView(secRow, srlp);
 
-        // Barra de Abas internas: Sobre | Semelhantes
+        // Abas minimalistas com sublinhado fino dourado (sem pílulas grandes!)
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tblp.topMargin = dp(20);
-        tblp.bottomMargin = dp(14);
+        tblp.topMargin = dp(14);
 
-        tabSobre = makeSubTab("Sobre", true);
-        tabSobre.setOnClickListener(v -> switchSubTab(0));
-        tabSimilar = makeSubTab("Semelhantes", false);
-        tabSimilar.setOnClickListener(v -> switchSubTab(1));
-        LinearLayout.LayoutParams t1 = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        t1.rightMargin = dp(6);
-        LinearLayout.LayoutParams t2 = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        t2.leftMargin = dp(6);
-        tabBar.addView(tabSobre, t1);
-        tabBar.addView(tabSimilar, t2);
+        LinearLayout t1 = makeUnderlineTab("Sobre", true);
+        tabSobreTxt = (TextView) t1.getChildAt(0);
+        tabSobreLine = t1.getChildAt(1);
+        t1.setOnClickListener(v -> switchSubTab(0));
+
+        LinearLayout t2 = makeUnderlineTab("Semelhantes", false);
+        tabSimTxt = (TextView) t2.getChildAt(0);
+        tabSimLine = t2.getChildAt(1);
+        t2.setOnClickListener(v -> switchSubTab(1));
+
+        tabBar.addView(t1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabBar.addView(t2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         body.addView(tabBar, tblp);
+
+        View tabSep = new View(this);
+        tabSep.setBackgroundColor(Color.parseColor("#182032"));
+        LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        tslp.bottomMargin = dp(16);
+        body.addView(tabSep, tslp);
 
         // Painel Sobre
         paneSobre = new LinearLayout(this);
         paneSobre.setOrientation(LinearLayout.VERTICAL);
 
         tvOverview = new TextView(this);
-        tvOverview.setTextColor(Color.parseColor("#DCE2EE"));
+        tvOverview.setTextColor(Color.parseColor("#D5DCE8"));
         tvOverview.setTextSize(14);
         tvOverview.setLineSpacing(dp(5), 1f);
-        tvOverview.setText("Buscando sinopse...");
         paneSobre.addView(tvOverview);
 
         tvCast = new TextView(this);
-        tvCast.setTextColor(Color.parseColor("#9AA3B5"));
+        tvCast.setTextColor(Color.parseColor("#8D97AB"));
         tvCast.setTextSize(13);
         tvCast.setLineSpacing(dp(3), 1f);
         tvCast.setPadding(0, dp(14), 0, 0);
@@ -255,7 +263,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         paneSobre.addView(tvCast);
 
         tvInfoGroup = new TextView(this);
-        tvInfoGroup.setTextColor(Color.parseColor("#7D879C"));
+        tvInfoGroup.setTextColor(Color.parseColor("#6E788C"));
         tvInfoGroup.setTextSize(12);
         tvInfoGroup.setPadding(0, dp(12), 0, 0);
         if (!grpClean.isEmpty()) tvInfoGroup.setText("Categoria: " + grpClean);
@@ -274,20 +282,32 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         body.addView(paneSimilar);
 
         root.addView(body);
-        setContentView(sv);
+        outer.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TmdbClient.loadCardPoster(this, 1, movieTitle, movieLogo, ivPoster, pbPoster);
+        // Cortina breve de entrada (esconde completamente o carregamento da API)
+        entryCurtain = buildCurtain();
+        outer.addView(entryCurtain, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        handler.postDelayed(this::dismissCurtain, 950);
+
+        setContentView(outer);
+
+        TmdbClient.loadCardPoster(this, 1, movieTitle, movieLogo, ivPoster, null);
         TmdbClient.fetchDetails(this, 1, movieTitle, entry -> {
             if (isFinishing() || isDestroyed()) return;
             if (entry == null) {
                 tvMeta.setText("Disponível para assistir");
                 tvOverview.setText("Sinopse indisponível para este título.");
+                dismissCurtain();
                 return;
             }
-            if (entry.backdrop != null && !entry.backdrop.isEmpty()) {
-                ImageLoader.get(this).loadHero(entry.backdrop, ivBackdrop);
-            } else if (entry.poster != null && !entry.poster.isEmpty()) {
-                ImageLoader.get(this).loadHero(entry.poster, ivBackdrop);
+            String bg = (entry.backdrop != null && !entry.backdrop.isEmpty()) ? entry.backdrop : entry.poster;
+            if (bg != null && !bg.isEmpty()) {
+                ImageLoader.get(this).loadHeroWithCallback(bg, bmp -> {
+                    if (!isFinishing() && !isDestroyed() && bmp != null) ivBackdrop.setImageBitmap(bmp);
+                    dismissCurtain();
+                });
+            } else {
+                dismissCurtain();
             }
             StringBuilder meta = new StringBuilder();
             if (entry.year != null && !entry.year.isEmpty()) meta.append(entry.year);
@@ -313,24 +333,50 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         refreshStates();
     }
 
-    private TextView makeSubTab(String label, boolean active) {
+    private FrameLayout buildCurtain() {
+        FrameLayout f = new FrameLayout(this);
+        f.addView(new CinemaBackdropView(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ProgressBar pb = new ProgressBar(this);
+        pb.getIndeterminateDrawable().setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+        f.addView(pb, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+        f.setClickable(true);
+        return f;
+    }
+
+    private void dismissCurtain() {
+        if (curtainHidden || entryCurtain == null) return;
+        curtainHidden = true;
+        entryCurtain.animate().alpha(0f).setDuration(260).withEndAction(() -> entryCurtain.setVisibility(View.GONE)).start();
+    }
+
+    private LinearLayout makeUnderlineTab(String label, boolean active) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setGravity(Gravity.CENTER);
-        tv.setTextSize(13);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        styleSubTab(tv, active);
-        return tv;
+        tv.setTextSize(13.5f);
+        tv.setPadding(0, dp(10), 0, dp(10));
+        col.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        View line = new View(this);
+        col.addView(line, new LinearLayout.LayoutParams(dp(36), dp(2)));
+        styleUnderlineTab(tv, line, active);
+        return col;
     }
 
-    private void styleSubTab(TextView tv, boolean active) {
-        tv.setBackgroundResource(active ? R.drawable.bg_tab_pill_active : R.drawable.bg_tab_pill_idle);
-        tv.setTextColor(active ? Color.parseColor("#120E08") : Color.parseColor("#B5BED0"));
+    private void styleUnderlineTab(TextView tv, View line, boolean active) {
+        tv.setTextColor(active ? Color.WHITE : Color.parseColor("#7D879C"));
+        tv.setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
+        line.setBackgroundColor(active ? Color.parseColor("#D9A441") : Color.TRANSPARENT);
     }
 
     private void switchSubTab(int idx) {
-        styleSubTab(tabSobre, idx == 0);
-        styleSubTab(tabSimilar, idx == 1);
+        styleUnderlineTab(tabSobreTxt, tabSobreLine, idx == 0);
+        styleUnderlineTab(tabSimTxt, tabSimLine, idx == 1);
         paneSobre.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         paneSimilar.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
         if (idx == 1 && !similarLoaded) {
@@ -347,7 +393,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
                 similarGrid.removeAllViews();
                 if (rel.isEmpty()) {
                     TextView empty = new TextView(this);
-                    empty.setText("Nenhum título semelhante encontrado nesta categoria.");
+                    empty.setText("Nenhum título semelhante encontrado.");
                     empty.setTextColor(Color.parseColor("#7D879C"));
                     empty.setTextSize(13);
                     empty.setPadding(0, dp(12), 0, dp(12));
@@ -385,8 +431,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
                         startActivity(i);
                     });
                     GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-                    lp.width = cardW;
-                    lp.height = cardH;
+                    lp.width = cardW; lp.height = cardH;
                     lp.setMargins(dp(3), dp(4), dp(3), dp(4));
                     similarGrid.addView(card, lp);
                 }
@@ -408,10 +453,14 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
     }
 
     @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        handler.removeCallbacksAndMessages(null);
+    }
+
+    @Override
     public void onDownloadUpdated(CatalogDb.DownloadRecord record) {
-        if (record != null && movieUrl.equals(record.url)) {
-            applyDownloadUi(record);
-        }
+        if (record != null && movieUrl.equals(record.url)) applyDownloadUi(record);
     }
 
     private void refreshStates() {
@@ -431,8 +480,9 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
                     tvPlayLabel.setText(offlineReady ? "Assistir offline" : "Assistir filme");
                 }
                 ivFavIcon.setImageResource(fav ? R.drawable.ic_check : R.drawable.ic_plus);
-                ivFavIcon.setColorFilter(fav ? Color.parseColor("#D9A441") : Color.WHITE, PorterDuff.Mode.SRC_IN);
-                tvFavLabel.setText(fav ? "Na Minha Lista" : "Minha Lista");
+                ivFavIcon.setColorFilter(fav ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);
+                tvFavLabel.setText(fav ? "Na Lista" : "Minha Lista");
+                tvFavLabel.setTextColor(fav ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"));
                 applyDownloadUi(dl);
             });
         }).start();
@@ -441,13 +491,13 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
     private void applyDownloadUi(CatalogDb.DownloadRecord dl) {
         if (dl == null || dl.status < 0) {
             ivDlIcon.setImageResource(R.drawable.ic_download);
-            ivDlIcon.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+            ivDlIcon.setColorFilter(Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);
             tvDlLabel.setText("Baixar");
-            tvDlLabel.setTextColor(Color.WHITE);
+            tvDlLabel.setTextColor(Color.parseColor("#C7D0E0"));
         } else if (dl.status == CatalogDb.DownloadRecord.STATUS_QUEUED) {
             ivDlIcon.setImageResource(R.drawable.ic_download);
             ivDlIcon.setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
-            tvDlLabel.setText("Na fila...");
+            tvDlLabel.setText("Na fila");
             tvDlLabel.setTextColor(Color.parseColor("#D9A441"));
         } else if (dl.status == CatalogDb.DownloadRecord.STATUS_DOWNLOADING) {
             ivDlIcon.setImageResource(R.drawable.ic_download);
@@ -464,7 +514,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         } else {
             ivDlIcon.setImageResource(R.drawable.ic_download);
             ivDlIcon.setColorFilter(Color.parseColor("#E57373"), PorterDuff.Mode.SRC_IN);
-            tvDlLabel.setText("Tentar baixar");
+            tvDlLabel.setText("Tentar novamente");
             tvDlLabel.setTextColor(Color.parseColor("#E57373"));
         }
     }
@@ -476,26 +526,17 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             new AlertDialog.Builder(this)
                     .setTitle("Download em andamento")
                     .setMessage("Deseja cancelar o download de " + movieTitle + "?")
-                    .setPositiveButton("Cancelar download", (d, w) -> {
-                        dm.cancelOrDelete(movieUrl);
-                        Toast.makeText(this, "Download cancelado", Toast.LENGTH_SHORT).show();
-                    })
-                    .setNegativeButton("Manter", null)
-                    .show();
+                    .setPositiveButton("Cancelar", (d, w) -> dm.cancelOrDelete(movieUrl))
+                    .setNegativeButton("Manter", null).show();
             return;
         }
         if (cur != null && cur.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) {
             new AlertDialog.Builder(this)
                     .setTitle("Filme baixado")
-                    .setMessage(movieTitle + " (" + DownloadManagerHelper.formatBytes(cur.bytesDone) + ") está salvo para assistir sem internet.")
+                    .setMessage(movieTitle + " (" + DownloadManagerHelper.formatBytes(cur.bytesDone) + ") está pronto para assistir sem internet.")
                     .setPositiveButton("Assistir offline", (d, w) -> launchPlayer())
-                    .setNeutralButton("Remover download", (d, w) -> {
-                        dm.cancelOrDelete(movieUrl);
-                        refreshStates();
-                        Toast.makeText(this, "Arquivo removido do aparelho", Toast.LENGTH_SHORT).show();
-                    })
-                    .setNegativeButton("Fechar", null)
-                    .show();
+                    .setNeutralButton("Remover", (d, w) -> { dm.cancelOrDelete(movieUrl); refreshStates(); })
+                    .setNegativeButton("Fechar", null).show();
             return;
         }
         if (dm.isHlsStream(movieUrl)) {
@@ -503,7 +544,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             return;
         }
         dm.enqueue(1, movieTitle, movieUrl, movieLogo, movieGroup, "", 0, 0);
-        Toast.makeText(this, "Download iniciado — acompanhe na aba Downloads", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Download iniciado — acompanhe em Downloads", Toast.LENGTH_SHORT).show();
     }
 
     private void toggleFav() {
@@ -513,8 +554,9 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             boolean nowFav = CatalogDb.get(this).toggleFavorite(tmp);
             runOnUiThread(() -> {
                 ivFavIcon.setImageResource(nowFav ? R.drawable.ic_check : R.drawable.ic_plus);
-                ivFavIcon.setColorFilter(nowFav ? Color.parseColor("#D9A441") : Color.WHITE, PorterDuff.Mode.SRC_IN);
-                tvFavLabel.setText(nowFav ? "Na Minha Lista" : "Minha Lista");
+                ivFavIcon.setColorFilter(nowFav ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);
+                tvFavLabel.setText(nowFav ? "Na Lista" : "Minha Lista");
+                tvFavLabel.setTextColor(nowFav ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"));
                 Toast.makeText(this, nowFav ? "Salvo na Minha Lista" : "Removido da Minha Lista", Toast.LENGTH_SHORT).show();
             });
         }).start();
