@@ -1,0 +1,623 @@
+package app.surubim.player;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import android.database.sqlite.SQLiteStatement;
+
+import org.json.JSONArray;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+
+public class CatalogDb extends SQLiteOpenHelper {
+    private static final String DB_NAME = "surubim_mobile.db";
+    private static final int DB_VER = 5;
+    private static CatalogDb instance;
+
+    public static synchronized CatalogDb get(Context ctx) {
+        if (instance == null) instance = new CatalogDb(ctx.getApplicationContext());
+        return instance;
+    }
+
+    private CatalogDb(Context ctx) {
+        super(ctx, DB_NAME, null, DB_VER);
+    }
+
+    @Override
+    public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE items (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "type INTEGER NOT NULL," +
+                "name TEXT NOT NULL," +
+                "url TEXT NOT NULL," +
+                "logo TEXT," +
+                "grp TEXT," +
+                "series_name TEXT," +
+                "season INTEGER DEFAULT 0," +
+                "episode INTEGER DEFAULT 0)");
+        db.execSQL("CREATE INDEX idx_type_grp ON items(type, grp)");
+        db.execSQL("CREATE INDEX idx_type_series ON items(type, series_name)");
+        db.execSQL("CREATE INDEX idx_name ON items(name)");
+
+        db.execSQL("CREATE TABLE favorites (" +
+                "item_key TEXT PRIMARY KEY," +
+                "type INTEGER NOT NULL," +
+                "name TEXT NOT NULL," +
+                "url TEXT," +
+                "logo TEXT," +
+                "grp TEXT," +
+                "added_at INTEGER)");
+
+        db.execSQL("CREATE TABLE progress (" +
+                "url TEXT PRIMARY KEY," +
+                "pos_ms INTEGER DEFAULT 0," +
+                "dur_ms INTEGER DEFAULT 0," +
+                "updated_at INTEGER)");
+
+        createSeriesIndexTable(db);
+    }
+
+    private void createSeriesIndexTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS series_index (" +
+                "series_name TEXT PRIMARY KEY," +
+                "grp TEXT," +
+                "logo TEXT," +
+                "sample_url TEXT)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sidx_grp ON series_index(grp)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sidx_name ON series_index(series_name COLLATE NOCASE)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS live_recent (" +
+                "url TEXT PRIMARY KEY," +
+                "name TEXT NOT NULL," +
+                "logo TEXT," +
+                "grp TEXT," +
+                "watched_at INTEGER)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS tmdb_cache (" +
+                "cache_key TEXT PRIMARY KEY," +
+                "poster TEXT," +
+                "backdrop TEXT," +
+                "overview TEXT," +
+                "year TEXT," +
+                "rating TEXT," +
+                "cast_text TEXT," +
+                "runtime TEXT," +
+                "updated_at INTEGER)");
+    }
+
+    @Override
+    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        createSeriesIndexTable(db);
+        try { db.execSQL("ALTER TABLE tmdb_cache ADD COLUMN cast_text TEXT"); } catch (Exception ignored) {}
+        try { db.execSQL("ALTER TABLE tmdb_cache ADD COLUMN runtime TEXT"); } catch (Exception ignored) {}
+    }
+
+    private void rebuildSeriesIndex(SQLiteDatabase db) {
+        createSeriesIndexTable(db);
+        db.execSQL("DELETE FROM series_index");
+        db.execSQL("INSERT OR REPLACE INTO series_index(series_name, grp, logo, sample_url) " +
+                "SELECT series_name, MIN(grp), MAX(logo), MIN(url) FROM items WHERE type=2 AND series_name<>'' GROUP BY series_name");
+    }
+
+    private void ensureSeriesIndex() {
+        SQLiteDatabase db = getWritableDatabase();
+        createSeriesIndexTable(db);
+        try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM series_index", null)) {
+            if (c.moveToFirst() && c.getInt(0) > 0) return;
+        }
+        try (Cursor c = db.rawQuery("SELECT 1 FROM items WHERE type=2 LIMIT 1", null)) {
+            if (c.moveToFirst()) rebuildSeriesIndex(db);
+        }
+    }
+
+    public static class Item {
+        public long id;
+        public int type; // 0=channel, 1=movie, 2=series
+        public String name;
+        public String url;
+        public String logo;
+        public String grp;
+        public String seriesName;
+        public int season;
+        public int episode;
+    }
+
+    public interface ImportProgress {
+        void onProgress(int itemsImported, int percent);
+    }
+
+    /**
+     * Carregamento sob demanda por aba: lê catalog.ndjson.gz em streaming
+     * e grava no SQLite SOMENTE o tipo escolhido (0=Canais, 1=Filmes ou 2=Séries).
+     * Economiza RAM, armazenamento e tempo na Fire TV / Android TV.
+     */
+    public int importOnlyType(String catalogUrl, int targetType, long expectedBytes, ImportProgress cb) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        try { db.execSQL("PRAGMA synchronous = OFF"); } catch (Exception ignored) {}
+        try { db.execSQL("PRAGMA temp_store = MEMORY"); } catch (Exception ignored) {}
+        db.delete("items", "type=?", new String[]{String.valueOf(targetType)});
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(catalogUrl).openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(60000);
+        if (conn.getResponseCode() != 200) {
+            conn.disconnect();
+            throw new Exception("Erro ao baixar catálogo (HTTP " + conn.getResponseCode() + ")");
+        }
+
+        int count = 0;
+        int scanned = 0;
+        long totalLen = expectedBytes > 0 ? expectedBytes : conn.getContentLengthLong();
+        final long[] bytesRead = {0};
+        final char targetChar = (char) ('0' + targetType);
+        long lastProgressMs = 0;
+
+        InputStream raw = new BufferedInputStream(conn.getInputStream(), 65536) {
+            @Override
+            public int read(byte[] b, int off, int len) throws java.io.IOException {
+                int r = super.read(b, off, len);
+                if (r > 0) bytesRead[0] += r;
+                return r;
+            }
+        };
+
+        SQLiteStatement stmt = db.compileStatement(
+                "INSERT INTO items(type,name,url,logo,grp,series_name,season,episode) VALUES(?,?,?,?,?,?,?,?)");
+
+        db.beginTransactionNonExclusive();
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(new GZIPInputStream(raw, 65536), StandardCharsets.UTF_8), 65536)) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                int len = line.length();
+                if (len < 6 || line.charAt(0) != '[') continue;
+                scanned++;
+                if ((scanned & 4095) == 0 && cb != null) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastProgressMs >= 160) {
+                        lastProgressMs = now;
+                        int pct = totalLen > 0 ? (int) Math.min(96, (bytesRead[0] * 100L) / totalLen) : 50;
+                        cb.onProgress(count, pct);
+                    }
+                }
+                // Pula instantaneamente linhas de outros tipos sem alocar JSONArray!
+                if (line.charAt(1) != targetChar) continue;
+                try {
+                    JSONArray a = new JSONArray(line);
+                    int type = a.optInt(0, 1);
+                    if (type != targetType) continue;
+                    String name = a.optString(1, "");
+                    String url = a.optString(2, "");
+                    if (name.isEmpty() || url.isEmpty()) continue;
+                    String logo = a.optString(3, "");
+                    String grp = a.optString(4, "Geral");
+                    if (grp.isEmpty()) grp = "Geral";
+                    String sName = a.optString(5, "");
+                    if (type == 2 && sName.isEmpty()) sName = name;
+                    int season = a.optInt(6, 0);
+                    int episode = a.optInt(7, 0);
+
+                    stmt.clearBindings();
+                    stmt.bindLong(1, type);
+                    stmt.bindString(2, name);
+                    stmt.bindString(3, url);
+                    stmt.bindString(4, logo);
+                    stmt.bindString(5, grp);
+                    stmt.bindString(6, sName);
+                    stmt.bindLong(7, season);
+                    stmt.bindLong(8, episode);
+                    stmt.executeInsert();
+                    count++;
+
+                    if (count % 25000 == 0) {
+                        db.setTransactionSuccessful();
+                        db.endTransaction();
+                        db.beginTransactionNonExclusive();
+                    }
+                } catch (Exception ignored) {}
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+            stmt.close();
+            conn.disconnect();
+            try { db.execSQL("PRAGMA synchronous = NORMAL"); } catch (Exception ignored) {}
+        }
+        if (targetType == 2) {
+            if (cb != null) cb.onProgress(count, 98);
+            rebuildSeriesIndex(db);
+        }
+        if (cb != null) cb.onProgress(count, 100);
+        return count;
+    }
+
+    public int countByType(int type) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM items WHERE type=?", new String[]{String.valueOf(type)})) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    public int totalItems() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM items", null)) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    public void clearItemsOnly() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.execSQL("DELETE FROM items");
+        createSeriesIndexTable(db);
+        db.execSQL("DELETE FROM series_index");
+    }
+
+    public List<String> getGroups(int type) {
+        List<String> out = new ArrayList<>();
+        out.add("Todos");
+        if (type == 2) {
+            ensureSeriesIndex();
+            try (Cursor c = getReadableDatabase().rawQuery("SELECT DISTINCT grp FROM series_index ORDER BY grp COLLATE NOCASE", null)) {
+                while (c.moveToNext()) {
+                    String g = c.getString(0);
+                    if (g != null && !g.isEmpty()) out.add(g);
+                }
+            }
+            return out;
+        }
+        String sql = "SELECT DISTINCT grp FROM items WHERE type=? ORDER BY grp COLLATE NOCASE";
+        try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{String.valueOf(type)})) {
+            while (c.moveToNext()) {
+                String g = c.getString(0);
+                if (g != null && !g.isEmpty()) out.add(g);
+            }
+        }
+        return out;
+    }
+
+    public List<Item> queryPage(int type, String group, int limit, int offset) {
+        List<Item> out = new ArrayList<>();
+        boolean all = (group == null || group.isEmpty() || "Todos".equals(group));
+        String sql;
+        String[] args;
+        if (type == 2) {
+            ensureSeriesIndex();
+            if (all) {
+                sql = "SELECT 0, 2, series_name, sample_url, logo, grp, series_name, 0, 0 " +
+                      "FROM series_index ORDER BY series_name COLLATE NOCASE LIMIT ? OFFSET ?";
+                args = new String[]{String.valueOf(limit), String.valueOf(offset)};
+            } else {
+                sql = "SELECT 0, 2, series_name, sample_url, logo, grp, series_name, 0, 0 " +
+                      "FROM series_index WHERE grp=? ORDER BY series_name COLLATE NOCASE LIMIT ? OFFSET ?";
+                args = new String[]{group, String.valueOf(limit), String.valueOf(offset)};
+            }
+        } else {
+            if (all) {
+                sql = "SELECT id, type, name, url, logo, grp, series_name, season, episode " +
+                      "FROM items WHERE type=? ORDER BY id LIMIT ? OFFSET ?";
+                args = new String[]{String.valueOf(type), String.valueOf(limit), String.valueOf(offset)};
+            } else {
+                sql = "SELECT id, type, name, url, logo, grp, series_name, season, episode " +
+                      "FROM items WHERE type=? AND grp=? ORDER BY id LIMIT ? OFFSET ?";
+                args = new String[]{String.valueOf(type), group, String.valueOf(limit), String.valueOf(offset)};
+            }
+        }
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) out.add(fromCursor(c));
+        }
+        return out;
+    }
+
+    public List<Item> searchByType(int type, String query, int limit) {
+        List<Item> out = new ArrayList<>();
+        String q = "%" + query.trim() + "%";
+        String sql;
+        String[] args;
+        if (type == 2) {
+            ensureSeriesIndex();
+            sql = "SELECT 0, 2, series_name, sample_url, logo, grp, series_name, 0, 0 " +
+                  "FROM series_index WHERE series_name LIKE ? ORDER BY series_name COLLATE NOCASE LIMIT ?";
+            args = new String[]{q, String.valueOf(limit)};
+        } else {
+            sql = "SELECT id, type, name, url, logo, grp, series_name, season, episode " +
+                  "FROM items WHERE type=? AND name LIKE ? ORDER BY name COLLATE NOCASE LIMIT ?";
+            args = new String[]{String.valueOf(type), q, String.valueOf(limit)};
+        }
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) out.add(fromCursor(c));
+        }
+        return out;
+    }
+
+    public List<Item> getContinueWatching(int limit) {
+        List<Item> out = new ArrayList<>();
+        String sql = "SELECT i.id, i.type, i.name, i.url, i.logo, i.grp, i.series_name, i.season, i.episode " +
+                "FROM progress p INNER JOIN items i ON i.url = p.url " +
+                "WHERE p.pos_ms > 10000 AND (p.dur_ms = 0 OR p.pos_ms < p.dur_ms - 30000) " +
+                "GROUP BY i.url ORDER BY p.updated_at DESC LIMIT ?";
+        try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{String.valueOf(limit)})) {
+            while (c.moveToNext()) out.add(fromCursor(c));
+        }
+        return out;
+    }
+
+    public List<Item> getEpisodes(String seriesName) {
+        List<Item> out = new ArrayList<>();
+        String sql = "SELECT id, type, name, url, logo, grp, series_name, season, episode " +
+                "FROM items WHERE type=2 AND series_name=? ORDER BY season, episode, id";
+        try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{seriesName})) {
+            while (c.moveToNext()) out.add(fromCursor(c));
+        }
+        return out;
+    }
+
+    public List<Item> getChannelsInGroup(String grp, int limit) {
+        List<Item> out = new ArrayList<>();
+        boolean all = (grp == null || grp.isEmpty() || "Todos".equals(grp));
+        String sql = all
+                ? "SELECT id, type, name, url, logo, grp, series_name, season, episode FROM items WHERE type=0 ORDER BY id LIMIT ?"
+                : "SELECT id, type, name, url, logo, grp, series_name, season, episode FROM items WHERE type=0 AND grp=? ORDER BY id LIMIT ?";
+        String[] args = all ? new String[]{String.valueOf(limit)} : new String[]{grp, String.valueOf(limit)};
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) out.add(fromCursor(c));
+        }
+        return out;
+    }
+
+    public boolean isFavorite(Item it) {
+        String key = favKey(it);
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM favorites WHERE item_key=?", new String[]{key})) {
+            return c.moveToFirst();
+        }
+    }
+
+    public boolean toggleFavorite(Item it) {
+        SQLiteDatabase db = getWritableDatabase();
+        String key = favKey(it);
+        if (isFavorite(it)) {
+            db.delete("favorites", "item_key=?", new String[]{key});
+            return false;
+        }
+        ContentValues cv = new ContentValues();
+        cv.put("item_key", key);
+        cv.put("type", it.type);
+        cv.put("name", it.type == 2 ? it.seriesName : it.name);
+        cv.put("url", it.url);
+        cv.put("logo", it.logo);
+        cv.put("grp", it.grp);
+        cv.put("added_at", System.currentTimeMillis());
+        db.insertWithOnConflict("favorites", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        return true;
+    }
+
+    public List<Item> getFavoritesByType(int type) {
+        List<Item> out = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT type, name, url, logo, grp FROM favorites WHERE type=? ORDER BY added_at DESC",
+                new String[]{String.valueOf(type)})) {
+            while (c.moveToNext()) {
+                Item it = new Item();
+                it.type = c.getInt(0);
+                it.name = c.getString(1);
+                it.url = c.getString(2);
+                it.logo = c.getString(3);
+                it.grp = c.getString(4);
+                it.seriesName = it.type == 2 ? it.name : "";
+                out.add(it);
+            }
+        }
+        return out;
+    }
+
+    public List<Item> getContinueByType(int type, int limit) {
+        List<Item> out = new ArrayList<>();
+        String sql;
+        String[] args;
+        if (type == 2) {
+            // 1 único card por série (não listar episódios soltos em Continuar assistindo!)
+            sql = "SELECT 0, 2, i.series_name, MIN(i.url), MAX(i.logo), MIN(i.grp), i.series_name, 0, 0 " +
+                  "FROM progress p INNER JOIN items i ON i.url = p.url " +
+                  "WHERE i.type=2 AND i.series_name<>'' AND p.pos_ms > 10000 AND (p.dur_ms = 0 OR p.pos_ms < p.dur_ms - 30000) " +
+                  "GROUP BY i.series_name ORDER BY MAX(p.updated_at) DESC LIMIT ?";
+            args = new String[]{String.valueOf(limit)};
+        } else {
+            sql = "SELECT i.id, i.type, i.name, i.url, i.logo, i.grp, i.series_name, i.season, i.episode " +
+                  "FROM progress p INNER JOIN items i ON i.url = p.url " +
+                  "WHERE i.type=? AND p.pos_ms > 10000 AND (p.dur_ms = 0 OR p.pos_ms < p.dur_ms - 30000) " +
+                  "GROUP BY i.url ORDER BY p.updated_at DESC LIMIT ?";
+            args = new String[]{String.valueOf(type), String.valueOf(limit)};
+        }
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) out.add(fromCursor(c));
+        }
+        return out;
+    }
+
+    public String getLastWatchedEpisodeUrl(String seriesName) {
+        if (seriesName == null || seriesName.isEmpty()) return "";
+        try {
+            String sql = "SELECT p.url FROM progress p INNER JOIN items i ON i.url = p.url " +
+                    "WHERE i.type=2 AND i.series_name=? AND p.pos_ms > 10000 " +
+                    "ORDER BY p.updated_at DESC LIMIT 1";
+            try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{seriesName})) {
+                if (c.moveToFirst()) return c.getString(0);
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    public List<Item> getFavorites() {
+        List<Item> out = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT type, name, url, logo, grp FROM favorites ORDER BY added_at DESC", null)) {
+            while (c.moveToNext()) {
+                Item it = new Item();
+                it.type = c.getInt(0);
+                it.name = c.getString(1);
+                it.url = c.getString(2);
+                it.logo = c.getString(3);
+                it.grp = c.getString(4);
+                it.seriesName = it.type == 2 ? it.name : "";
+                out.add(it);
+            }
+        }
+        return out;
+    }
+
+    public void saveProgress(String url, long posMs, long durMs) {
+        if (url == null || url.isEmpty()) return;
+        ContentValues cv = new ContentValues();
+        cv.put("url", url);
+        cv.put("pos_ms", posMs);
+        cv.put("dur_ms", durMs);
+        cv.put("updated_at", System.currentTimeMillis());
+        getWritableDatabase().insertWithOnConflict("progress", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public long getProgress(String url) {
+        if (url == null || url.isEmpty()) return 0;
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT pos_ms, dur_ms FROM progress WHERE url=?", new String[]{url})) {
+            if (c.moveToFirst()) {
+                long pos = c.getLong(0), dur = c.getLong(1);
+                if (dur > 0 && pos > dur - 30000) return 0;
+                return pos;
+            }
+        }
+        return 0;
+    }
+
+    public void clearAll() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.execSQL("DELETE FROM items");
+        createSeriesIndexTable(db);
+        db.execSQL("DELETE FROM series_index");
+        db.execSQL("DELETE FROM favorites");
+        db.execSQL("DELETE FROM live_recent");
+        db.execSQL("DELETE FROM progress");
+    }
+
+    private String favKey(Item it) {
+        return it.type == 2 ? ("S:" + it.seriesName) : ("U:" + it.url);
+    }
+
+    private Item fromCursor(Cursor c) {
+        Item it = new Item();
+        it.id = c.getLong(0);
+        it.type = c.getInt(1);
+        it.name = c.getString(2);
+        it.url = c.getString(3);
+        it.logo = c.getString(4);
+        it.grp = c.getString(5);
+        it.seriesName = c.getString(6);
+        it.season = c.getInt(7);
+        it.episode = c.getInt(8);
+        return it;
+    }
+
+    public void recordLiveRecent(String url, String name, String logo, String grp) {
+        if (url == null || url.isEmpty() || name == null || name.isEmpty()) return;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            createSeriesIndexTable(db);
+            ContentValues cv = new ContentValues();
+            cv.put("url", url);
+            cv.put("name", name);
+            cv.put("logo", logo != null ? logo : "");
+            cv.put("grp", grp != null ? grp : "Canais");
+            cv.put("watched_at", System.currentTimeMillis());
+            db.insertWithOnConflict("live_recent", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            db.execSQL("DELETE FROM live_recent WHERE url NOT IN (SELECT url FROM live_recent ORDER BY watched_at DESC LIMIT 20)");
+        } catch (Exception ignored) {}
+    }
+
+    public List<Item> getLiveRecent(int limit) {
+        List<Item> out = new ArrayList<>();
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            createSeriesIndexTable(db);
+            try (Cursor c = db.rawQuery(
+                    "SELECT 0, 0, name, url, logo, grp, '', 0, 0 FROM live_recent ORDER BY watched_at DESC LIMIT ?",
+                    new String[]{String.valueOf(limit)})) {
+                while (c.moveToNext()) out.add(fromCursor(c));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+
+    public static class TmdbEntry {
+        public String poster;
+        public String backdrop;
+        public String overview;
+        public String year;
+        public String rating;
+        public String castText;
+        public String runtime;
+    }
+
+    public TmdbEntry getTmdbCache(String cacheKey) {
+        if (cacheKey == null || cacheKey.isEmpty()) return null;
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            try (Cursor c = db.rawQuery(
+                    "SELECT poster, backdrop, overview, year, rating, cast_text, runtime FROM tmdb_cache WHERE cache_key=?",
+                    new String[]{cacheKey})) {
+                if (c.moveToFirst()) {
+                    TmdbEntry e = new TmdbEntry();
+                    e.poster = c.getString(0);
+                    e.backdrop = c.getString(1);
+                    e.overview = c.getString(2);
+                    e.year = c.getString(3);
+                    e.rating = c.getString(4);
+                    e.castText = c.getString(5);
+                    e.runtime = c.getString(6);
+                    return e;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    public void saveTmdbCache(String cacheKey, TmdbEntry e) {
+        if (cacheKey == null || cacheKey.isEmpty() || e == null) return;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            createSeriesIndexTable(db);
+            ContentValues cv = new ContentValues();
+            cv.put("cache_key", cacheKey);
+            cv.put("poster", e.poster != null ? e.poster : "");
+            cv.put("backdrop", e.backdrop != null ? e.backdrop : "");
+            cv.put("overview", e.overview != null ? e.overview : "");
+            cv.put("year", e.year != null ? e.year : "");
+            cv.put("rating", e.rating != null ? e.rating : "");
+            cv.put("cast_text", e.castText != null ? e.castText : "");
+            cv.put("runtime", e.runtime != null ? e.runtime : "");
+            cv.put("updated_at", System.currentTimeMillis());
+            db.insertWithOnConflict("tmdb_cache", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {}
+    }
+
+    public Map<String, Long> getProgressMapForSeries(String seriesName) {
+        Map<String, Long> map = new HashMap<>();
+        if (seriesName == null || seriesName.isEmpty()) return map;
+        try {
+            String sql = "SELECT p.url, p.pos_ms FROM progress p INNER JOIN items i ON i.url = p.url WHERE i.type=2 AND i.series_name=?";
+            try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{seriesName})) {
+                while (c.moveToNext()) {
+                    map.put(c.getString(0), c.getLong(1));
+                }
+            }
+        } catch (Exception ignored) {}
+        return map;
+    }
+
+}

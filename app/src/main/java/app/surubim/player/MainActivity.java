@@ -1,1242 +1,1004 @@
 package app.surubim.player;
 
-import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.content.ActivityNotFoundException;
-import android.content.ClipData;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
-import android.content.pm.ActivityInfo;
-import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.PorterDuff;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.Settings;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowManager;
-import android.webkit.CookieManager;
-import android.webkit.JavascriptInterface;
-import android.webkit.JsResult;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebStorage;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedReader;
 import java.io.File;
-import java.io.OutputStream;
-import java.io.RandomAccessFile;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.nio.charset.StandardCharsets;
-import java.util.UUID;
-import java.io.FileOutputStream;
-import java.io.FileInputStream;
-import java.io.FilterInputStream;
-import java.io.IOException;
-import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.security.MessageDigest;
-import java.util.Arrays;
-import java.util.Locale;
-import java.util.HashMap;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
-public class MainActivity extends Activity {
+public class MainActivity extends AppCompatActivity {
+    private static final int PAGE_SIZE = 60;
+    private static final int ALL_TAB_CAP = 120;
+    private static final String SPECIAL_FAV = "__FAV__";
+    private static final String SPECIAL_CONT = "__CONT__";
+    private static final String SPECIAL_RECENT = "__RECENT__";
+    private static final Pattern LEAD_DOTS = Pattern.compile("^[\\s•·∙●○▪▫◆◇★☆.\\-|►▸»]+");
+    private static final Pattern ADULT_RE = Pattern.compile("(?i)\\b(adult|adulto|adultos|xxx|porn|18\\+|\\+18|erotic|erotico|hot|sexy|playboy|brazzers|xvideos)\\b");
+    private static final String[] ASPECT_LABELS = {"Ajustar (padrão)", "Preencher tela", "Zoom"};
+    private static final String[] BUFFER_LABELS = {"Rápido (Baixa RAM)", "Equilibrado", "Alto (Mais estável)"};
 
-    // >>> Endereço do seu site. Troque aqui se mudar de domínio.
-    static final String SITE = "https://surubim-online.vercel.app/";
-    // calculado uma vez (antes era refeito a cada pedido do WebView)
-    static final String SITE_HOST = Uri.parse(SITE).getHost();
+    private int currentTab = 1; // 0=Ao Vivo, 1=Filmes, 2=Séries, 3=Perfil
+    private String currentGroup = "Todos";
+    private String activeQuery = "";
+    private int currentOffset = 0;
+    private boolean hasMore = false;
+    private boolean loadingPage = false;
+    private boolean suppressSearch = false;
 
-    // Garante que o player (dentro de um iframe) possa entrar em tela cheia.
-    static final String FS_FIX =
-        "(function(){if(window.__suFs)return;window.__suFs=1;"
-        + "function fix(f){try{f.setAttribute('allowfullscreen','');"
-        + "var a=f.getAttribute('allow')||'';"
-        + "if(a.indexOf('fullscreen')<0)f.setAttribute('allow',(a?a+'; ':'')+'fullscreen; autoplay; picture-in-picture');}catch(e){}}"
-        + "function scan(n){if(!n||n.nodeType!==1)return;if(n.tagName==='IFRAME')fix(n);"
-        + "var l=n.querySelectorAll?n.querySelectorAll('iframe'):[];for(var i=0;i<l.length;i++)fix(l[i]);}"
-        + "new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(scan);});})"
-        + ".observe(document,{childList:true,subtree:true});"
-        + "var all=document.querySelectorAll('iframe');for(var i=0;i<all.length;i++)fix(all[i]);})();";
+    private final List<String> groups = new ArrayList<>();
+    private final List<CatalogDb.Item> items = new ArrayList<>();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final AtomicInteger searchSeq = new AtomicInteger(0);
+    private Runnable pendingSearch;
 
-    private FrameLayout root;
-    private WebView web;
-    private boolean checkingUpdate = false;
-    private String userAgent = "";
-    private View customView;
-    private WebChromeClient.CustomViewCallback customCb;
+    private TextView tvTopTitle, tvNotice, tvSyncStage, tvSyncPct;
+    private EditText etSearch;
+    private LinearLayout searchBar, catalogWrap, syncBox;
+    private ScrollView profileWrap;
+    private ProgressBar pbSync;
+    private RecyclerView rvChips, rvGrid;
+    private ChipAdapter chipAdapter;
+    private GridAdapter gridAdapter;
+    private final LinearLayout[] navBtns = new LinearLayout[4];
+    private final ImageView[] navIcons = new ImageView[4];
+    private final TextView[] navLabels = new TextView[4];
+
+    // Profile/Settings value labels
+    private TextView valAspect, valBuffer, valAutoNext, valHideAdult, valPin, tvAccInfo;
 
     @Override
-    protected void onCreate(Bundle b) {
-        super.onCreate(b);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (Build.VERSION.SDK_INT >= 28) {
-            WindowManager.LayoutParams lp = getWindow().getAttributes();
-            lp.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            getWindow().setAttributes(lp);
-        }
-
-        root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF000000);
-        web = new WebView(this);
-        root.addView(web, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(root);
-        // O app fica sempre em pé. Só gira para o lado no vídeo em tela cheia (ver showCustom).
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        userAgent = s.getUserAgentString();
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setAllowFileAccess(false);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-
-        web.addJavascriptInterface(new Bridge(), "SurubimApp");
-        web.setBackgroundColor(0xFF000000);
-        web.setWebViewClient(new Client());
-        web.setWebChromeClient(new Chrome());
-
-        if (b == null) web.loadUrl(SITE);
-        else web.restoreState(b);
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        buildUi();
+        checkVersionAsync();
+        checkMobileUpdateAsync();
+        selectTab(1); // Abre direto em Filmes (vitrine visual forte!)
     }
-
-    @Override
-    protected void onSaveInstanceState(Bundle out) {
-        super.onSaveInstanceState(out);
-        web.saveState(out);
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (customView != null) {
-            hideCustom();
-        } else if (web.canGoBack()) {
-            web.goBack();
-        } else {
-            super.onBackPressed();
-        }
-    }
-
-    @Override
-    protected void onPause() { super.onPause(); web.onPause(); }
-
-    @Override
-    protected void onResume() { super.onResume(); web.onResume(); maybeCheckUpdate(); }
 
     @Override
     protected void onDestroy() {
-        try { if (dlSrv != null) dlSrv.close(); } catch (Exception ignored) { }
-        if (web != null) { root.removeView(web); web.destroy(); }
         super.onDestroy();
+        handler.removeCallbacksAndMessages(null);
     }
 
-    // ---------- aviso de nova versão do app ----------
-    // Lê SITE + "app-version.json" ({"versionCode":109,"name":"1.4","url":"https://.../Surubim.apk"})
-    // e compara com o versionCode instalado. Só avisa; quem instala é a pessoa.
-    // Arquivo ausente, sem internet ou qualquer erro: não avisa e não atrapalha.
-    private static final long CHECK_EVERY_MS = 6L * 3600 * 1000;  // confere no máximo a cada 6 h
-    private static final long SNOOZE_MS = 24L * 3600 * 1000;      // "Depois" esconde o aviso por 24 h
+    private String tabLabel(int t) {
+        return t == 0 ? "Ao Vivo" : t == 1 ? "Filmes" : t == 2 ? "Séries" : "Perfil";
+    }
 
-    private long installedCode() {
-        try {
-            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
-        } catch (Exception e) {
-            return Long.MAX_VALUE; // sem saber a versão instalada, nunca avisa
+    private static String cleanGroupLabel(String raw) {
+        if (raw == null) return "";
+        String c = LEAD_DOTS.matcher(raw).replaceFirst("").trim();
+        return c.isEmpty() ? raw.trim() : c;
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#080A0F"));
+
+        // 1. Barra Superior limpa
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(18), dp(14), dp(18), dp(10));
+
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.ic_brand_mark);
+        top.addView(mark, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+        tvTopTitle = new TextView(this);
+        tvTopTitle.setText("Filmes");
+        tvTopTitle.setTextColor(Color.WHITE);
+        tvTopTitle.setTextSize(20);
+        tvTopTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvTopTitle.setPadding(dp(10), 0, 0, 0);
+        top.addView(tvTopTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        root.addView(top);
+
+        // 2. Faixa de aviso global (se houver)
+        tvNotice = new TextView(this);
+        tvNotice.setBackgroundResource(R.drawable.bg_card);
+        tvNotice.setTextColor(Color.parseColor("#E5B85C"));
+        tvNotice.setTextSize(12);
+        tvNotice.setPadding(dp(14), dp(8), dp(14), dp(8));
+        tvNotice.setVisibility(View.GONE);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.setMargins(dp(16), 0, dp(16), dp(8));
+        root.addView(tvNotice, nlp);
+
+        // 3. Barra de busca instantânea (escondida no Perfil e durante sync)
+        searchBar = new LinearLayout(this);
+        searchBar.setOrientation(LinearLayout.HORIZONTAL);
+        searchBar.setGravity(Gravity.CENTER_VERTICAL);
+        searchBar.setBackgroundResource(R.drawable.bg_card);
+        searchBar.setPadding(dp(12), dp(4), dp(10), dp(4));
+
+        ImageView icS = new ImageView(this);
+        icS.setImageResource(R.drawable.ic_search);
+        searchBar.addView(icS, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+        etSearch = new EditText(this);
+        etSearch.setHint("Buscar em todo o catálogo...");
+        etSearch.setHintTextColor(Color.parseColor("#667085"));
+        etSearch.setTextColor(Color.WHITE);
+        etSearch.setTextSize(14);
+        etSearch.setSingleLine(true);
+        etSearch.setBackgroundColor(Color.TRANSPARENT);
+        etSearch.setPadding(dp(10), dp(8), dp(8), dp(8));
+        searchBar.addView(etSearch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnClr = new TextView(this);
+        btnClr.setText("Limpar");
+        btnClr.setTextColor(Color.parseColor("#8A94A6"));
+        btnClr.setTextSize(12);
+        btnClr.setPadding(dp(8), dp(6), dp(4), dp(6));
+        btnClr.setOnClickListener(v -> clearSearch());
+        searchBar.addView(btnClr);
+
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sblp.setMargins(dp(16), 0, dp(16), dp(10));
+        root.addView(searchBar, sblp);
+
+        etSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (suppressSearch || currentTab == 3) return;
+                if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
+                final String q = s != null ? s.toString().trim() : "";
+                if (q.isEmpty()) {
+                    if (!activeQuery.isEmpty()) {
+                        activeQuery = "";
+                        searchSeq.incrementAndGet();
+                        loadCurrentSelection();
+                    }
+                    return;
+                }
+                pendingSearch = () -> executeSearch(q);
+                handler.postDelayed(pendingSearch, 200);
+            }
+        });
+
+        // 4. Área central (Sync / Catálogo / Perfil)
+        FrameLayout center = new FrameLayout(this);
+        root.addView(center, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 4a. Tela de carregamento centralizada
+        syncBox = new LinearLayout(this);
+        syncBox.setOrientation(LinearLayout.VERTICAL);
+        syncBox.setGravity(Gravity.CENTER);
+        syncBox.setVisibility(View.GONE);
+        ImageView syncLogo = new ImageView(this);
+        syncLogo.setImageResource(R.drawable.ic_brand_mark);
+        syncBox.addView(syncLogo, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        tvSyncStage = new TextView(this);
+        tvSyncStage.setTextColor(Color.WHITE);
+        tvSyncStage.setTextSize(18);
+        tvSyncStage.setGravity(Gravity.CENTER);
+        tvSyncStage.setPadding(0, dp(14), 0, dp(4));
+        syncBox.addView(tvSyncStage);
+        tvSyncPct = new TextView(this);
+        tvSyncPct.setTextColor(Color.parseColor("#D9A441"));
+        tvSyncPct.setTextSize(13);
+        tvSyncPct.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        syncBox.addView(tvSyncPct);
+        pbSync = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pbSync.setMax(100);
+        pbSync.getProgressDrawable().setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(dp(240), dp(6));
+        pblp.topMargin = dp(12);
+        syncBox.addView(pbSync, pblp);
+        center.addView(syncBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 4b. Catálogo (Chips horizontais + Grade)
+        catalogWrap = new LinearLayout(this);
+        catalogWrap.setOrientation(LinearLayout.VERTICAL);
+
+        rvChips = new RecyclerView(this);
+        rvChips.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        rvChips.setPadding(dp(14), 0, dp(14), dp(8));
+        rvChips.setClipToPadding(false);
+        chipAdapter = new ChipAdapter();
+        rvChips.setAdapter(chipAdapter);
+        catalogWrap.addView(rvChips, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        rvGrid = new RecyclerView(this);
+        rvGrid.setPadding(dp(12), dp(2), dp(12), dp(14));
+        rvGrid.setClipToPadding(false);
+        gridAdapter = new GridAdapter();
+        rvGrid.setAdapter(gridAdapter);
+        rvGrid.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                if (!loadingPage && hasMore && activeQuery.isEmpty()
+                        && !SPECIAL_FAV.equals(currentGroup) && !SPECIAL_CONT.equals(currentGroup) && !SPECIAL_RECENT.equals(currentGroup)) {
+                    RecyclerView.LayoutManager lm = rv.getLayoutManager();
+                    if (lm instanceof GridLayoutManager) {
+                        int last = ((GridLayoutManager) lm).findLastVisibleItemPosition();
+                        if (last >= items.size() - 9) loadNextPage();
+                    }
+                }
+            }
+        });
+        catalogWrap.addView(rvGrid, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        center.addView(catalogWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 4c. Perfil e Configurações IPTV
+        profileWrap = buildProfileTab();
+        profileWrap.setVisibility(View.GONE);
+        center.addView(profileWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 5. Barra de Navegação Inferior (4 abas nativas)
+        View navDiv = new View(this);
+        navDiv.setBackgroundColor(Color.parseColor("#1D2434"));
+        root.addView(navDiv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        LinearLayout bottomNav = new LinearLayout(this);
+        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNav.setBackgroundColor(Color.parseColor("#0B0E15"));
+        bottomNav.setPadding(0, dp(8), 0, dp(10));
+
+        int[] icons = {R.drawable.ic_live, R.drawable.ic_movies, R.drawable.ic_series, R.drawable.ic_settings};
+        String[] names = {"Ao Vivo", "Filmes", "Séries", "Perfil"};
+        for (int i = 0; i < 4; i++) {
+            final int tabIdx = i;
+            LinearLayout b = new LinearLayout(this);
+            b.setOrientation(LinearLayout.VERTICAL);
+            b.setGravity(Gravity.CENTER);
+            b.setClickable(true);
+            b.setOnClickListener(v -> selectTab(tabIdx));
+
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(icons[i]);
+            b.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+            TextView tv = new TextView(this);
+            tv.setText(names[i]);
+            tv.setTextSize(11);
+            tv.setPadding(0, dp(4), 0, 0);
+            b.addView(tv);
+
+            navBtns[i] = b; navIcons[i] = iv; navLabels[i] = tv;
+            bottomNav.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
+        root.addView(bottomNav, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        setContentView(root);
     }
 
-    private void maybeCheckUpdate() {
-        if (checkingUpdate) return;
-        final SharedPreferences sp = getSharedPreferences("upd", MODE_PRIVATE);
-        final long now = System.currentTimeMillis();
-        if (now - sp.getLong("last", 0) < CHECK_EVERY_MS) return;
-        checkingUpdate = true;
+    private ScrollView buildProfileTab() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(6), dp(16), dp(24));
+        sv.addView(col, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Card Conta
+        LinearLayout accCard = new LinearLayout(this);
+        accCard.setOrientation(LinearLayout.VERTICAL);
+        accCard.setBackgroundResource(R.drawable.bg_card);
+        accCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        TextView accK = new TextView(this);
+        accK.setText("SUA CONTA");
+        accK.setTextColor(Color.parseColor("#D9A441"));
+        accK.setTextSize(11);
+        accK.setLetterSpacing(0.15f);
+        accK.setTypeface(Typeface.DEFAULT_BOLD);
+        accCard.addView(accK);
+
+        tvAccInfo = new TextView(this);
+        tvAccInfo.setTextColor(Color.parseColor("#DCE2EE"));
+        tvAccInfo.setTextSize(14);
+        tvAccInfo.setLineSpacing(dp(4), 1f);
+        tvAccInfo.setPadding(0, dp(8), 0, 0);
+        accCard.addView(tvAccInfo);
+        col.addView(accCard);
+
+        col.addView(makeSecLabel("REPRODUTOR DE VÍDEO"));
+        valAspect = addSettingRow(col, "Proporção padrão da tela", "Formato inicial do vídeo", v -> {
+            SharedPreferences sp = ApiClient.prefs(this);
+            sp.edit().putInt("pref_aspect", (sp.getInt("pref_aspect", 0) + 1) % 3).apply();
+            refreshProfileUi();
+        });
+        valBuffer = addSettingRow(col, "Perfil de buffer", "Ajuste para internet móvel ou Wi-Fi", v -> {
+            SharedPreferences sp = ApiClient.prefs(this);
+            sp.edit().putInt("pref_buffer", (sp.getInt("pref_buffer", 0) + 1) % 3).apply();
+            refreshProfileUi();
+        });
+        valAutoNext = addSettingRow(col, "Próximo episódio automático", "Avança ao terminar o episódio", v -> {
+            SharedPreferences sp = ApiClient.prefs(this);
+            sp.edit().putBoolean("pref_auto_next", !sp.getBoolean("pref_auto_next", true)).apply();
+            refreshProfileUi();
+        });
+
+        col.addView(makeSecLabel("CONTROLE PARENTAL"));
+        valHideAdult = addSettingRow(col, "Ocultar categorias adultas (+18)", "Protegido por PIN de 4 dígitos", v -> handleToggleAdult());
+        valPin = addSettingRow(col, "PIN do Controle Parental", "Definir, alterar ou remover PIN", v -> handleManagePin());
+
+        col.addView(makeSecLabel("CATÁLOGO E SISTEMA"));
+        addSettingRow(col, "Atualizar catálogo", "Recarrega canais, filmes e séries", v -> {
+            CatalogDb.get(this).clearItemsOnly();
+            ApiClient.prefs(this).edit()
+                    .putBoolean("loaded_0", false).putBoolean("loaded_1", false).putBoolean("loaded_2", false).apply();
+            Toast.makeText(this, "Catálogo limpo. Será atualizado ao abrir cada aba.", Toast.LENGTH_LONG).show();
+        }).setText("Atualizar");
+
+        addSettingRow(col, "Limpar cache de capas", "Libera espaço em disco no celular", v -> {
+            new Thread(() -> {
+                File dir = new File(getCacheDir(), "img_cache");
+                if (dir.exists() && dir.isDirectory()) {
+                    File[] fs = dir.listFiles();
+                    if (fs != null) for (File f : fs) f.delete();
+                }
+            }).start();
+            Toast.makeText(this, "Cache de capas limpo.", Toast.LENGTH_SHORT).show();
+        }).setText("Limpar");
+
+        TextView btnLogout = new TextView(this);
+        btnLogout.setText("Sair da conta");
+        btnLogout.setGravity(Gravity.CENTER);
+        btnLogout.setTextColor(Color.parseColor("#E07A7A"));
+        btnLogout.setTextSize(15);
+        btnLogout.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnLogout.setBackgroundResource(R.drawable.bg_card);
+        btnLogout.setPadding(0, dp(14), 0, dp(14));
+        btnLogout.setOnClickListener(v -> confirmLogout());
+        LinearLayout.LayoutParams lolp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lolp.topMargin = dp(18);
+        col.addView(btnLogout, lolp);
+
+        return sv;
+    }
+
+    private TextView makeSecLabel(String t) {
+        TextView tv = new TextView(this);
+        tv.setText(t);
+        tv.setTextColor(Color.parseColor("#D9A441"));
+        tv.setTextSize(11);
+        tv.setLetterSpacing(0.15f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(4), dp(18), 0, dp(8));
+        return tv;
+    }
+
+    private TextView addSettingRow(LinearLayout parent, String title, String sub, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(R.drawable.bg_card);
+        row.setPadding(dp(16), dp(13), dp(16), dp(13));
+        row.setOnClickListener(click);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t1 = new TextView(this);
+        t1.setText(title); t1.setTextColor(Color.WHITE); t1.setTextSize(14);
+        texts.addView(t1);
+        TextView t2 = new TextView(this);
+        t2.setText(sub); t2.setTextColor(Color.parseColor("#7D879A")); t2.setTextSize(12);
+        texts.addView(t2);
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView val = new TextView(this);
+        val.setTextColor(Color.parseColor("#D9A441"));
+        val.setTextSize(13);
+        val.setTypeface(Typeface.DEFAULT_BOLD);
+        val.setPadding(dp(10), 0, 0, 0);
+        row.addView(val);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        parent.addView(row, lp);
+        return val;
+    }
+
+    private void refreshProfileUi() {
+        SharedPreferences sp = ApiClient.prefs(this);
+        String name = sp.getString("user_note", "").trim();
+        String exp = formatExpiry(sp.getString("expires_at", ""));
+        String verStr = installedVersionName() + " (build " + installedVersionCode() + ")";
+        tvAccInfo.setText("Usuário: " + sp.getString("username", "-")
+                + (name.isEmpty() ? "" : ("\nNome: " + name))
+                + "\nValidade: " + exp
+                + "\nCatálogo: " + sp.getString("pkg_name", "-") + " (v" + sp.getInt("version", 0) + ")"
+                + "\nVersão: v" + verStr);
+
+        valAspect.setText(ASPECT_LABELS[Math.max(0, Math.min(2, sp.getInt("pref_aspect", 0)))]);
+        valBuffer.setText(BUFFER_LABELS[Math.max(0, Math.min(2, sp.getInt("pref_buffer", 0)))]);
+        valAutoNext.setText(sp.getBoolean("pref_auto_next", true) ? "Ativado" : "Desativado");
+        valHideAdult.setText(sp.getBoolean("pref_hide_adult", false) ? "Ativado" : "Desativado");
+        String pin = sp.getString("pref_parental_pin", "");
+        valPin.setText(pin.length() == 4 ? "Configurado" : "Não definido");
+    }
+
+    private void selectTab(int tab) {
+        currentTab = tab;
+        tvTopTitle.setText(tabLabel(tab));
+        for (int i = 0; i < 4; i++) {
+            boolean on = (i == tab);
+            int col = on ? Color.parseColor("#D9A441") : Color.parseColor("#7D879A");
+            navIcons[i].setColorFilter(col, PorterDuff.Mode.SRC_IN);
+            navLabels[i].setTextColor(col);
+            navLabels[i].setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+        }
+        if (tab == 3) {
+            searchBar.setVisibility(View.GONE);
+            syncBox.setVisibility(View.GONE);
+            catalogWrap.setVisibility(View.GONE);
+            profileWrap.setVisibility(View.VISIBLE);
+            refreshProfileUi();
+            return;
+        }
+        profileWrap.setVisibility(View.GONE);
+        activeQuery = "";
+        suppressSearch = true;
+        etSearch.setText("");
+        etSearch.setHint("Buscar em " + tabLabel(tab) + "...");
+        suppressSearch = false;
+        rvGrid.setLayoutManager(new GridLayoutManager(this, tab == 0 ? 2 : 3));
+        ensureTabLoaded(tab);
+    }
+
+    private void ensureTabLoaded(final int tab) {
+        final SharedPreferences sp = ApiClient.prefs(this);
+        final String tok = sp.getString("token", "");
+        if (tok.isEmpty()) { finish(); return; }
+
+        if (sp.getBoolean("loaded_" + tab, false) && CatalogDb.get(this).countByType(tab) > 0) {
+            syncBox.setVisibility(View.GONE);
+            searchBar.setVisibility(View.VISIBLE);
+            catalogWrap.setVisibility(View.VISIBLE);
+            loadGroupsAndFirstPage(tab);
+            return;
+        }
+
+        searchBar.setVisibility(View.GONE);
+        catalogWrap.setVisibility(View.GONE);
+        syncBox.setVisibility(View.VISIBLE);
+        tvSyncStage.setText("Preparando " + tabLabel(tab));
+        tvSyncPct.setText("5%");
+        pbSync.setProgress(5);
+
         new Thread(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(SITE + "app-version.json").openConnection();
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(8000);
-                c.setRequestProperty("Cache-Control", "no-cache");
-                if (c.getResponseCode() != 200) return;
-                ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                try (InputStream in = c.getInputStream()) {
-                    byte[] buf = new byte[4096];
-                    int k;
-                    while ((k = in.read(buf)) > 0) bo.write(buf, 0, k);
+                ApiClient.ApiResult res = ApiClient.getSignedUrls(this, tok);
+                if (res.code == 401 || res.code == 403) {
+                    runOnUiThread(() -> {
+                        Toast.makeText(this, res.error != null ? res.error : "Sessão encerrada.", Toast.LENGTH_LONG).show();
+                        forceLogout();
+                    });
+                    return;
                 }
-                JSONObject j = new JSONObject(bo.toString("UTF-8"));
-                final long remote = j.optLong("versionCode", 0);
-                final String name = j.optString("name", "");
-                final String url = j.optString("url", SITE + "Surubim.apk");
-                if (remote <= 0 || !url.startsWith("https://")) return;
-                sp.edit().putLong("last", now).apply();
-                boolean snoozed = sp.getLong("skip_code", 0) == remote && now < sp.getLong("skip_until", 0);
-                if (remote > installedCode() && !snoozed) {
-                    runOnUiThread(() -> showUpdate(remote, url, name));
-                }
-            } catch (Exception ignored) {
-            } finally {
-                checkingUpdate = false;
+                if (res.code != 200 || res.json == null) throw new Exception(res.error != null ? res.error : "Erro ao obter catálogo");
+                JSONObject cat = res.json.getJSONObject("catalog");
+                CatalogDb.get(this).importOnlyType(cat.getString("url"), tab, cat.optLong("size", 0), (n, pct) -> runOnUiThread(() -> {
+                    int p = Math.max(8, pct);
+                    pbSync.setProgress(p);
+                    tvSyncPct.setText(p + "%");
+                }));
+                sp.edit().putBoolean("loaded_" + tab, true)
+                        .putInt("version", res.json.optInt("version", sp.getInt("version", 1))).apply();
+                runOnUiThread(() -> {
+                    if (currentTab != tab) return;
+                    syncBox.setVisibility(View.GONE);
+                    searchBar.setVisibility(View.VISIBLE);
+                    catalogWrap.setVisibility(View.VISIBLE);
+                    loadGroupsAndFirstPage(tab);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (currentTab != tab) return;
+                    syncBox.setVisibility(View.GONE);
+                    searchBar.setVisibility(View.VISIBLE);
+                    catalogWrap.setVisibility(View.VISIBLE);
+                    Toast.makeText(this, "Falha ao carregar: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
             }
         }).start();
     }
 
-    private void showUpdate(final long code, final String url, String name) {
-        if (isFinishing() || isDestroyed() || customView != null) return;
-        final Runnable later = () -> getSharedPreferences("upd", MODE_PRIVATE).edit()
-                .putLong("skip_code", code).putLong("skip_until", System.currentTimeMillis() + SNOOZE_MS).apply();
-        try {
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Nova versão disponível")
-                    .setMessage("Há uma versão mais nova do app" + (name.isEmpty() ? "" : " (" + name + ")")
-                            + ". Toque em Baixar e, quando o arquivo terminar de baixar, abra-o para atualizar.")
-                    .setPositiveButton("Baixar", (d, w) -> {
-                        later.run();
-                        try {
-                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                        } catch (Exception e) {
-                            Toast.makeText(MainActivity.this, "Não foi possível abrir o link de download.", Toast.LENGTH_LONG).show();
-                        }
-                    })
-                    .setNegativeButton("Depois", (d, w) -> later.run())
-                    .setOnCancelListener(d -> later.run())
-                    .show();
-        } catch (Exception ignored) { }
+    private void loadGroupsAndFirstPage(final int tab) {
+        final boolean hideAdult = ApiClient.prefs(this).getBoolean("pref_hide_adult", false);
+        new Thread(() -> {
+            List<String> dbGroups = CatalogDb.get(this).getGroups(tab);
+            List<String> built = new ArrayList<>();
+            built.add(SPECIAL_FAV);
+            built.add(tab == 0 ? SPECIAL_RECENT : SPECIAL_CONT);
+            for (String g : dbGroups) {
+                if (hideAdult && !"Todos".equals(g) && ADULT_RE.matcher(g).find()) continue;
+                built.add(g);
+            }
+            runOnUiThread(() -> {
+                if (currentTab != tab) return;
+                groups.clear();
+                groups.addAll(built);
+                currentGroup = "Todos";
+                chipAdapter.notifyDataSetChanged();
+                loadCurrentSelection();
+            });
+        }).start();
     }
 
-    // ---------- downloads (aba Downloads) ----------
-    // O app baixa direto do servidor do provedor, pelo mesmo caminho que o player usa
-    // (HttpURLConnection, seguindo redirecionamentos, com retomada), e guarda em
-    // Android/data/<app>/files/Movies/Surubim. Não precisa de permissão de arquivos.
-    // O site toca o arquivo pelo endereço interno /__dl/<arquivo> (ver serveDownload).
-    private static final String[] VIDEO_EXT = {"mp4", "mkv", "avi", "ts", "webm", "mov", "m4v", "mpg", "mpeg", "flv", "wmv"};
+    private void loadCurrentSelection() {
+        currentOffset = 0;
+        items.clear();
+        gridAdapter.notifyDataSetChanged();
+        final int tab = currentTab;
 
-    private File dlDir() {
-        File base = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
-        if (base == null) return null;
-        File d = new File(base, "Surubim");
-        if (!d.isDirectory() && !d.mkdirs()) return null;
-        return d;
+        if (SPECIAL_FAV.equals(currentGroup)) {
+            hasMore = false;
+            new Thread(() -> {
+                List<CatalogDb.Item> favs = CatalogDb.get(this).getFavoritesByType(tab);
+                runOnUiThread(() -> {
+                    if (currentTab != tab) return;
+                    items.addAll(favs);
+                    gridAdapter.notifyDataSetChanged();
+                    if (favs.isEmpty()) Toast.makeText(this, "Nenhum favorito em " + tabLabel(tab) + ".", Toast.LENGTH_SHORT).show();
+                });
+            }).start();
+            return;
+        }
+        if (SPECIAL_RECENT.equals(currentGroup)) {
+            hasMore = false;
+            new Thread(() -> {
+                List<CatalogDb.Item> rec = CatalogDb.get(this).getLiveRecent(20);
+                runOnUiThread(() -> {
+                    if (currentTab != tab) return;
+                    items.addAll(rec);
+                    gridAdapter.notifyDataSetChanged();
+                });
+            }).start();
+            return;
+        }
+        if (SPECIAL_CONT.equals(currentGroup)) {
+            hasMore = false;
+            new Thread(() -> {
+                List<CatalogDb.Item> cont = CatalogDb.get(this).getContinueByType(tab, 40);
+                runOnUiThread(() -> {
+                    if (currentTab != tab) return;
+                    items.addAll(cont);
+                    gridAdapter.notifyDataSetChanged();
+                });
+            }).start();
+            return;
+        }
+        hasMore = true;
+        loadNextPage();
     }
 
-    private JSONArray dlLoad() {
-        try {
-            return new JSONArray(getSharedPreferences("dl", MODE_PRIVATE).getString("items", "[]"));
-        } catch (Exception e) {
-            return new JSONArray();
+    private void loadNextPage() {
+        if (loadingPage || !hasMore || currentTab == 3) return;
+        loadingPage = true;
+        final int tab = currentTab;
+        final String grp = currentGroup;
+        final int off = currentOffset;
+        final boolean capAll = (tab != 0 && "Todos".equals(grp));
+        final int lim = capAll ? Math.min(PAGE_SIZE, Math.max(0, ALL_TAB_CAP - off)) : PAGE_SIZE;
+        if (lim <= 0) { loadingPage = false; hasMore = false; return; }
+
+        new Thread(() -> {
+            List<CatalogDb.Item> page = CatalogDb.get(this).queryPage(tab, grp, lim, off);
+            runOnUiThread(() -> {
+                loadingPage = false;
+                if (currentTab != tab || !grp.equals(currentGroup) || !activeQuery.isEmpty()) return;
+                int start = items.size();
+                items.addAll(page);
+                currentOffset += page.size();
+                hasMore = (page.size() == lim) && (!capAll || currentOffset < ALL_TAB_CAP);
+                gridAdapter.notifyItemRangeInserted(start, page.size());
+            });
+        }).start();
+    }
+
+    private void executeSearch(final String q) {
+        activeQuery = q;
+        final int tab = currentTab;
+        final int seq = searchSeq.incrementAndGet();
+        new Thread(() -> {
+            List<CatalogDb.Item> found = CatalogDb.get(this).searchByType(tab, q, 80);
+            runOnUiThread(() -> {
+                if (seq != searchSeq.get() || currentTab != tab) return;
+                items.clear();
+                items.addAll(found);
+                hasMore = false;
+                gridAdapter.notifyDataSetChanged();
+            });
+        }).start();
+    }
+
+    private void clearSearch() {
+        if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
+        searchSeq.incrementAndGet();
+        if (activeQuery.isEmpty() && etSearch.getText().length() == 0) return;
+        activeQuery = "";
+        suppressSearch = true;
+        etSearch.setText("");
+        suppressSearch = false;
+        loadCurrentSelection();
+    }
+
+    private void openItem(CatalogDb.Item it) {
+        if (it.type == 2) {
+            Intent i = new Intent(this, SeriesActivity.class);
+            i.putExtra("series_name", it.seriesName != null && !it.seriesName.isEmpty() ? it.seriesName : it.name);
+            i.putExtra("logo", it.logo);
+            startActivity(i);
+        } else if (it.type == 1) {
+            Intent i = new Intent(this, MovieDetailActivity.class);
+            i.putExtra("title", it.name);
+            i.putExtra("url", it.url);
+            i.putExtra("logo", it.logo);
+            i.putExtra("group", it.grp);
+            startActivity(i);
+        } else {
+            Intent i = new Intent(this, PlayerActivity.class);
+            i.putExtra("title", it.name);
+            i.putExtra("url", it.url);
+            i.putExtra("type", 0);
+            i.putExtra("group", it.grp);
+            i.putExtra("logo", it.logo);
+            startActivity(i);
         }
     }
 
-    private void dlSave(JSONArray a) {
-        getSharedPreferences("dl", MODE_PRIVATE).edit().putString("items", a.toString()).apply();
-    }
-
-    private static String dlExt(String url) {
-        try {
-            String p = Uri.parse(url).getPath();
-            if (p == null) return "mp4";
-            int i = p.lastIndexOf('.');
-            if (i < 0 || i < p.lastIndexOf('/')) return "mp4";
-            return p.substring(i + 1).toLowerCase(Locale.ROOT);
-        } catch (Exception e) {
-            return "mp4";
-        }
-    }
-
-    private static String dlSafe(String title) {
-        String t = title == null ? "" : title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", " ").trim().replaceAll("\\s+", "_");
-        if (t.length() > 80) t = t.substring(0, 80);
-        return t.isEmpty() ? "video" : t;
-    }
-
-    private static String dlJson(boolean ok, String msg) {
-        try {
-            return new JSONObject().put("ok", ok).put("msg", msg).toString();
-        } catch (Exception e) {
-            return "{}";
-        }
-    }
-
-    /** Estado de um download em andamento (vive só enquanto o app está aberto). */
-    private static final class DlState {
-        volatile long done = 0, total = 0;
-        volatile String state = "baixando", reason = "";
-        volatile boolean cancel = false;
-    }
-
-    private static final class DlHttp extends IOException {
-        final int code;
-        DlHttp(int code) { super("HTTP " + code); this.code = code; }
-    }
-
-    private final Map<String, DlState> dlLive = new ConcurrentHashMap<>();
-    private final ExecutorService dlPool = Executors.newFixedThreadPool(2);
-    private final Object dlLock = new Object();
-
-    /** Marca no registro que o arquivo terminou (ok) e guarda o tamanho final. */
-    private void dlMark(String id, boolean ok, long total) {
-        synchronized (dlLock) {
-            try {
-                JSONArray items = dlLoad();
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject it = items.getJSONObject(i);
-                    if (it.optString("id").equals(id)) {
-                        it.put("ok", ok);
-                        it.put("total", total);
-                        break;
-                    }
-                }
-                dlSave(items);
-            } catch (Exception ignored) { }
-        }
-    }
-
-    private JSONObject dlInfo(JSONObject it, File dir) throws Exception {
-        String id = it.optString("id");
-        String state, reason = "";
-        long done, total;
-        File f = dir == null ? null : new File(dir, it.optString("file"));
-        DlState st = dlLive.get(id);
-        if (st != null) {
-            state = st.state; reason = st.reason; done = st.done; total = st.total;
-        } else if (it.optBoolean("ok")) {
-            if (f != null && f.isFile()) {
-                state = "pronto"; done = f.length(); total = done;
+    // ---------- Parental PIN ----------
+    private void handleToggleAdult() {
+        final SharedPreferences sp = ApiClient.prefs(this);
+        final boolean cur = sp.getBoolean("pref_hide_adult", false);
+        final String pin = sp.getString("pref_parental_pin", "");
+        if (!cur) {
+            if (pin.length() != 4) {
+                promptSetPin("Criar PIN de 4 dígitos", () -> {
+                    sp.edit().putBoolean("pref_hide_adult", true).apply();
+                    refreshProfileUi();
+                });
             } else {
-                state = "erro"; reason = "arquivo não encontrado"; done = 0; total = 0;
+                sp.edit().putBoolean("pref_hide_adult", true).apply();
+                refreshProfileUi();
             }
         } else {
-            // o app foi fechado no meio do download: dá para retomar de onde parou
-            state = "pausado";
-            done = (f != null && f.isFile()) ? f.length() : 0;
-            total = it.optLong("total", 0);
-        }
-        return new JSONObject().put("id", id).put("title", it.optString("title"))
-                .put("file", it.optString("file")).put("state", state).put("done", done)
-                .put("total", total).put("reason", reason);
-    }
-
-    private volatile boolean dlChannelOk = false;
-
-    private void dlNotify(String id, String title, DlState st) {
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
-            if (Build.VERSION.SDK_INT >= 26 && !dlChannelOk) {
-                nm.createNotificationChannel(new NotificationChannel("dl", "Downloads", NotificationManager.IMPORTANCE_LOW));
-                dlChannelOk = true;
-            }
-            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
-                    ? new Notification.Builder(this, "dl") : new Notification.Builder(this);
-            nb.setContentTitle(title == null || title.trim().isEmpty() ? "Surubim" : title);
-            nb.setOnlyAlertOnce(true);
-            if ("baixando".equals(st.state)) {
-                nb.setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(true);
-                if (st.total > 0) {
-                    int pct = (int) Math.min(100, st.done * 100 / st.total);
-                    nb.setProgress(100, pct, false).setContentText("Baixando " + pct + "%");
-                } else {
-                    nb.setProgress(0, 0, true).setContentText("Baixando…");
-                }
-            } else if ("pronto".equals(st.state)) {
-                nb.setSmallIcon(android.R.drawable.stat_sys_download_done).setOngoing(false).setAutoCancel(true)
-                        .setContentText("Download concluído");
+            if (pin.length() == 4) {
+                promptVerifyPin("Desativar bloqueio +18", () -> {
+                    sp.edit().putBoolean("pref_hide_adult", false).apply();
+                    refreshProfileUi();
+                });
             } else {
-                nb.setSmallIcon(android.R.drawable.stat_sys_warning).setOngoing(false).setAutoCancel(true)
-                        .setContentText("Download falhou");
+                sp.edit().putBoolean("pref_hide_adult", false).apply();
+                refreshProfileUi();
             }
-            nm.notify(id.hashCode(), nb.build());
-        } catch (Throwable ignored) { }
-    }
-
-    /** Mostra só servidor e nome do arquivo (sem usuário e senha) para diagnosticar erros. */
-    private static String dlMask(String url) {
-        try {
-            Uri u = Uri.parse(url);
-            String seg = u.getLastPathSegment();
-            return u.getHost() + "/…/" + (seg == null ? "" : seg);
-        } catch (Exception e) {
-            return "";
         }
     }
 
-    /** mode 0: como o player (Range desde o início); 1: sem Range; 2: sem Range e como o VLC. */
-    private HttpURLConnection dlOpen(String target, long have, int mode) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(target).openConnection();
-        c.setConnectTimeout(20000);
-        c.setReadTimeout(60000);
-        c.setInstanceFollowRedirects(false);
-        c.setRequestProperty("Accept", "*/*");
-        c.setRequestProperty("Accept-Encoding", "identity");
-        if (mode == 2) c.setRequestProperty("User-Agent", "VLC/3.0.20 LibVLC/3.0.20");
-        else if (!userAgent.isEmpty()) c.setRequestProperty("User-Agent", userAgent);
-        if (have > 0 || mode == 0) c.setRequestProperty("Range", "bytes=" + have + "-");
-        return c;
-    }
-
-    /** Roda numa thread: baixa (e retoma, se a rede cair) até terminar ou dar erro definitivo. */
-    private void dlWork(JSONObject it, File dir, DlState st) {
-        final String id = it.optString("id"), url = it.optString("url"), title = it.optString("title");
-        final File f = new File(dir, it.optString("file"));
-        int fails = 0, mode = 0;
-        dlNotify(id, title, st);
-        while (!st.cancel) {
-            HttpURLConnection c = null;
-            long before = st.done;
-            try {
-                long have = f.isFile() ? f.length() : 0;
-                String target = url;
-                int rc;
-                for (int i = 0; ; i++) {
-                    if (i > 8) throw new IOException("redirecionamentos demais");
-                    c = dlOpen(target, have, mode);
-                    rc = c.getResponseCode();
-                    if (rc >= 300 && rc < 400 && rc != 304) {
-                        String loc = c.getHeaderField("Location");
-                        c.disconnect();
-                        c = null;
-                        if (loc == null) throw new IOException("redirecionamento sem destino");
-                        target = new URL(new URL(target), loc).toString();
-                        continue;
-                    }
-                    break;
-                }
-                if (rc == 416 && have > 0) { // o arquivo já estava completo
-                    st.total = have; st.done = have;
-                    break;
-                }
-                if (rc != 200 && rc != 206) throw new DlHttp(rc);
-                String ct = c.getContentType() == null ? "" : c.getContentType().toLowerCase(Locale.ROOT);
-                if (ct.startsWith("text/") || ct.contains("mpegurl") || ct.contains("json")) {
-                    throw new IOException("o provedor devolveu uma página em vez do vídeo");
-                }
-                long len = c.getContentLengthLong();
-                boolean append = false;
-                if (rc == 206 && have > 0) {
-                    append = true;
-                    long tot = -1;
-                    String cr = c.getHeaderField("Content-Range");
-                    if (cr != null && cr.contains("/")) {
-                        try { tot = Long.parseLong(cr.substring(cr.lastIndexOf('/') + 1).trim()); } catch (Exception ignored) { }
-                    }
-                    st.total = tot > 0 ? tot : (len > 0 ? have + len : 0);
-                    st.done = have;
-                } else {
-                    st.total = len > 0 ? len : 0; // sem tamanho: mostra só os MB baixados
-                    st.done = 0;
-                }
-                InputStream in = c.getInputStream();
-                FileOutputStream out = new FileOutputStream(f, append);
-                try {
-                    byte[] buf = new byte[64 * 1024];
-                    int n;
-                    long lastN = 0;
-                    while (!st.cancel && (n = in.read(buf)) >= 0) {
-                        out.write(buf, 0, n);
-                        st.done += n;
-                        long now = System.currentTimeMillis();
-                        if (now - lastN > 1500) { lastN = now; dlNotify(id, title, st); }
-                    }
-                } finally {
-                    try { out.close(); } catch (Exception ignored) { }
-                    try { in.close(); } catch (Exception ignored) { }
-                }
-                if (st.cancel) break;
-                long size = f.length();
-                if (st.total > 0 && size < st.total) throw new IOException("a conexão caiu");
-                if (size <= 0) throw new IOException("o provedor não enviou dados");
-                st.total = size; st.done = size;
-                break;
-            } catch (DlHttp e) {
-                if ((e.code == 400 || e.code == 403 || e.code == 404 || e.code == 405 || e.code == 406) && mode < 2 && st.done == before) {
-                    mode++; // o provedor pode responder diferente conforme o pedido: tenta o próximo jeito
-                    continue;
-                }
-                boolean retry = e.code >= 500 || e.code == 408 || e.code == 429;
-                if (!retry || ++fails > 3) {
-                    st.state = "erro"; st.reason = "HTTP " + e.code + "|" + dlMask(url);
-                    dlNotify(id, title, st);
-                    return;
-                }
-            } catch (Exception e) {
-                if (st.done > before) fails = 0;
-                if (++fails > 6) {
-                    String m = e.getMessage();
-                    st.state = "erro";
-                    st.reason = (m == null || m.isEmpty()) ? "falha de rede" : m;
-                    dlNotify(id, title, st);
-                    return;
-                }
-            } finally {
-                if (c != null) c.disconnect();
-            }
-            if (st.cancel) break;
-            if (st.done > before) fails = 0;
-            try { Thread.sleep(3000L * Math.max(1, fails)); } catch (InterruptedException ie) { break; }
-        }
-        if (st.cancel) return;
-        st.state = "pronto";
-        dlMark(id, true, f.length());
-        dlLive.remove(id);
-        dlNotify(id, title, st);
-    }
-
-    private void dlStart(JSONObject it, File dir) {
-        DlState st = new DlState();
-        File f = new File(dir, it.optString("file"));
-        st.done = f.isFile() ? f.length() : 0;
-        st.total = it.optLong("total", 0);
-        dlLive.put(it.optString("id"), st);
-        final JSONObject item = it;
-        final File d = dir;
-        dlPool.execute(new Runnable() {
-            @Override public void run() { dlWork(item, d, st); }
-        });
-    }
-
-    private static String dlMime(String name) {
-        String n = name.toLowerCase(Locale.ROOT);
-        if (n.endsWith(".mkv")) return "video/x-matroska";
-        if (n.endsWith(".webm")) return "video/webm";
-        if (n.endsWith(".ts")) return "video/mp2t";
-        if (n.endsWith(".avi")) return "video/x-msvideo";
-        if (n.endsWith(".mov")) return "video/quicktime";
-        return "video/mp4";
-    }
-
-    /** Entrega o arquivo baixado ao player, com suporte a Range (avançar e voltar no vídeo). */
-    private WebResourceResponse serveDownload(Uri u, WebResourceRequest r) {
-        Map<String, String> h = new HashMap<>();
-        h.put("Access-Control-Allow-Origin", "*");
-        try {
-            File dir = dlDir();
-            String seg = u.getLastPathSegment();
-            String name = seg == null ? "" : new File(seg).getName();
-            File f = (dir == null || name.isEmpty()) ? null : new File(dir, name);
-            if (f == null || !f.isFile()) {
-                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
-            }
-            long len = f.length(), start = 0, end = len - 1;
-            boolean partial = false;
-            String rg = r.getRequestHeaders().get("Range");
-            if (rg != null && rg.startsWith("bytes=")) {
-                try {
-                    String[] p = rg.substring(6).trim().split("-", 2);
-                    if (p[0].isEmpty() && p.length > 1) {
-                        start = Math.max(0, len - Long.parseLong(p[1].trim()));
-                    } else {
-                        start = Long.parseLong(p[0].trim());
-                        if (p.length > 1 && !p[1].trim().isEmpty()) end = Math.min(end, Long.parseLong(p[1].trim()));
-                    }
-                    partial = start >= 0 && start <= end;
-                } catch (Exception e) {
-                    partial = false;
-                }
-                if (!partial) {
-                    start = 0;
-                    end = len - 1;
-                }
-            }
-            FileInputStream in = new FileInputStream(f);
-            long skip = start;
-            while (skip > 0) {
-                long k = in.skip(skip);
-                if (k <= 0) break;
-                skip -= k;
-            }
-            long count = end - start + 1;
-            h.put("Accept-Ranges", "bytes");
-            h.put("Content-Length", String.valueOf(count));
-            if (partial) h.put("Content-Range", "bytes " + start + "-" + end + "/" + len);
-            return new WebResourceResponse(dlMime(name), null, partial ? 206 : 200, partial ? "Partial Content" : "OK", h, new LimitedStream(in, count));
-        } catch (Exception e) {
-            return new WebResourceResponse("text/plain", "utf-8", 500, "Error", h, new ByteArrayInputStream(new byte[0]));
+    private void handleManagePin() {
+        final SharedPreferences sp = ApiClient.prefs(this);
+        final String pin = sp.getString("pref_parental_pin", "");
+        if (pin.length() != 4) {
+            promptSetPin("Definir PIN parental", this::refreshProfileUi);
+        } else {
+            promptVerifyPin("Remover PIN parental", () -> {
+                sp.edit().remove("pref_parental_pin").apply();
+                refreshProfileUi();
+                Toast.makeText(this, "PIN removido.", Toast.LENGTH_SHORT).show();
+            });
         }
     }
 
-    private static class LimitedStream extends FilterInputStream {
-        private long left;
-
-        LimitedStream(InputStream in, long n) {
-            super(in);
-            left = n;
-        }
-
-        @Override
-        public int read() throws IOException {
-            if (left <= 0) return -1;
-            int b = super.read();
-            if (b >= 0) left--;
-            return b;
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            if (left <= 0) return -1;
-            int n = super.read(b, off, (int) Math.min(len, left));
-            if (n > 0) left -= n;
-            return n;
-        }
+    private EditText makePinInput() {
+        EditText et = new EditText(this);
+        et.setHint("0000"); et.setTextColor(Color.WHITE); et.setTextSize(20);
+        et.setGravity(Gravity.CENTER); et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        et.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4)});
+        return et;
     }
 
-    // ---------- mini servidor local para tocar os downloads ----------
-    // O <video> do WebView não recebe o cabeçalho Range de forma confiável pelo
-    // shouldInterceptRequest: ao avançar/voltar ele pedia um trecho, recebia o arquivo
-    // inteiro (200) e ficava carregando para sempre. Por isso o app serve os arquivos
-    // por um servidor HTTP próprio, só neste aparelho (127.0.0.1) e com um segredo na
-    // rota, e o Chromium faz o Range sozinho, como num servidor de verdade.
-    private ServerSocket dlSrv;
-    private final String dlToken = UUID.randomUUID().toString().replace("-", "");
-    private final ExecutorService dlHttpPool = Executors.newCachedThreadPool();
-
-    private synchronized int dlServerPort() {
-        try {
-            if (dlSrv == null || dlSrv.isClosed()) {
-                final ServerSocket ss = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
-                dlSrv = ss;
-                Thread t = new Thread(new Runnable() {
-                    @Override public void run() {
-                        while (!ss.isClosed()) {
-                            try {
-                                final Socket s = ss.accept();
-                                dlHttpPool.execute(new Runnable() {
-                                    @Override public void run() { dlHandle(s); }
-                                });
-                            } catch (IOException e) {
-                                break;
-                            }
-                        }
-                    }
-                }, "dl-http");
-                t.setDaemon(true);
-                t.start();
-            }
-            return dlSrv.getLocalPort();
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    private static String dlReadLine(InputStream in) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        int c;
-        while ((c = in.read()) >= 0) {
-            if (c == '\n') break;
-            if (c != '\r') sb.append((char) c);
-            if (sb.length() > 8192) throw new IOException("linha grande");
-        }
-        return (c < 0 && sb.length() == 0) ? null : sb.toString();
-    }
-
-    private static void dlHead(OutputStream out, String status, String extra) throws IOException {
-        String h = "HTTP/1.1 " + status + "\r\n" + extra
-                + "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
-        out.write(h.getBytes(StandardCharsets.ISO_8859_1));
-    }
-
-    private void dlHandle(Socket s) {
-        try {
-            s.setSoTimeout(20000);
-            InputStream in = new BufferedInputStream(s.getInputStream());
-            OutputStream out = s.getOutputStream();
-            String req = dlReadLine(in);
-            if (req == null) return;
-            String range = null, line;
-            int guard = 0;
-            while ((line = dlReadLine(in)) != null && !line.isEmpty() && ++guard < 64) {
-                if (line.regionMatches(true, 0, "range:", 0, 6)) range = line.substring(6).trim();
-            }
-            String[] rp = req.split(" ");
-            boolean head = rp.length > 1 && "HEAD".equals(rp[0]);
-            if (rp.length < 2 || (!head && !"GET".equals(rp[0]))) {
-                dlHead(out, "405 Method Not Allowed", "Content-Length: 0\r\n");
-                return;
-            }
-            String path = rp[1];
-            int q = path.indexOf('?');
-            if (q >= 0) path = path.substring(0, q);
-            String pre = "/" + dlToken + "/";
-            File dir = dlDir();
-            File f = null;
-            if (dir != null && path.startsWith(pre)) {
-                String name = new File(Uri.decode(path.substring(pre.length()))).getName();
-                if (!name.isEmpty()) f = new File(dir, name);
-            }
-            if (f == null || !f.isFile()) {
-                dlHead(out, "404 Not Found", "Content-Length: 0\r\n");
-                return;
-            }
-            long len = f.length(), start = 0, end = len - 1;
-            boolean partial = false;
-            if (range != null && range.startsWith("bytes=") && len > 0) {
-                try {
-                    String spec = range.substring(6).split(",")[0].trim();
-                    String[] p = spec.split("-", 2);
-                    if (p[0].isEmpty()) {
-                        long n = Long.parseLong(p[1].trim());
-                        start = Math.max(0, len - n);
-                    } else {
-                        start = Long.parseLong(p[0].trim());
-                        if (p.length > 1 && !p[1].trim().isEmpty()) end = Math.min(end, Long.parseLong(p[1].trim()));
-                    }
-                    if (start >= len) {
-                        dlHead(out, "416 Range Not Satisfiable", "Content-Range: bytes */" + len + "\r\nContent-Length: 0\r\n");
+    private void promptSetPin(String title, Runnable onDone) {
+        final EditText et = makePinInput();
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title).setMessage("Digite 4 números:").setView(et)
+                .setPositiveButton("Salvar", (d, w) -> {
+                    String val = et.getText().toString().trim();
+                    if (val.length() != 4 || !val.matches("\\d{4}")) {
+                        Toast.makeText(this, "Digite exatamente 4 números.", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    partial = start <= end;
-                } catch (Exception e) {
-                    partial = false;
-                }
-                if (!partial) { start = 0; end = len - 1; }
-            }
-            long count = len == 0 ? 0 : end - start + 1;
-            String hd = "Content-Type: " + dlMime(f.getName()) + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + count + "\r\n"
-                    + (partial ? "Content-Range: bytes " + start + "-" + end + "/" + len + "\r\n" : "");
-            dlHead(out, partial ? "206 Partial Content" : "200 OK", hd);
-            if (head || count == 0) { out.flush(); return; }
-            s.setSoTimeout(0);
-            RandomAccessFile raf = new RandomAccessFile(f, "r");
-            try {
-                raf.seek(start);
-                byte[] buf = new byte[64 * 1024];
-                long left = count;
-                while (left > 0) {
-                    int n = raf.read(buf, 0, (int) Math.min(buf.length, left));
-                    if (n <= 0) break;
-                    out.write(buf, 0, n);
-                    left -= n;
-                }
-                out.flush();
-            } finally {
-                try { raf.close(); } catch (Exception ignored) { }
-            }
-        } catch (Exception ignored) {
-            // o player cancela o pedido ao avançar/voltar: é normal
-        } finally {
-            try { s.close(); } catch (Exception ignored) { }
-        }
+                    ApiClient.prefs(this).edit().putString("pref_parental_pin", val).apply();
+                    if (onDone != null) onDone.run();
+                }).setNegativeButton("Cancelar", null).show();
     }
 
-    /**
-     * Fecha a conexão com o provedor quando o WebView cancela o pedido (ex.: ao avançar).
-     * Se o corpo foi lido até o fim, a conexão volta para o "pool" e é reaproveitada pelo próximo
-     * pedido (antes era sempre derrubada: cada trecho HLS abria uma conexão nova, com DNS e TCP).
-     */
-    private static class ConnStream extends FilterInputStream {
-        private final HttpURLConnection conn;
-        private boolean eof = false;
-
-        ConnStream(InputStream in, HttpURLConnection c) {
-            super(in);
-            conn = c;
-        }
-
-        @Override
-        public int read() throws IOException {
-            int b = super.read();
-            if (b < 0) eof = true;
-            return b;
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            int n = super.read(b, off, len);
-            if (n < 0) eof = true;
-            return n;
-        }
-
-        @Override
-        public void close() throws IOException {
-            try { super.close(); } catch (IOException ignored) { }
-            if (!eof) {
-                try { conn.disconnect(); } catch (Exception ignored) { }
-            }
-        }
+    private void promptVerifyPin(String title, Runnable onOk) {
+        final EditText et = makePinInput();
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title).setMessage("Digite seu PIN de 4 dígitos:").setView(et)
+                .setPositiveButton("Confirmar", (d, w) -> {
+                    String val = et.getText().toString().trim();
+                    if (val.equals(ApiClient.prefs(this).getString("pref_parental_pin", ""))) {
+                        if (onOk != null) onOk.run();
+                    } else Toast.makeText(this, "PIN incorreto.", Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("Cancelar", null).show();
     }
 
-    // ---------- tela cheia do vídeo ----------
-    private void showCustom(View v, WebChromeClient.CustomViewCallback cb) {
-        if (customView != null) { cb.onCustomViewHidden(); return; }
-        customView = v;
-        customCb = cb;
-        web.setVisibility(View.GONE);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR); // gira para o lado só quando o celular for girado
-        root.addView(v, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        immersive(true);
+    private void confirmLogout() {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Sair da conta").setMessage("Deseja desconectar este aparelho?")
+                .setPositiveButton("Sair", (d, w) -> forceLogout())
+                .setNegativeButton("Cancelar", null).show();
     }
 
-    private void hideCustom() {
-        if (customView == null) return;
-        root.removeView(customView);
-        customView = null;
-        if (customCb != null) customCb.onCustomViewHidden();
-        customCb = null;
-        web.setVisibility(View.VISIBLE);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        immersive(false);
+    private void forceLogout() {
+        ApiClient.prefs(this).edit().remove("token")
+                .putBoolean("loaded_0", false).putBoolean("loaded_1", false).putBoolean("loaded_2", false).apply();
+        CatalogDb.get(this).clearAll();
+        Intent i = new Intent(this, LoginActivity.class);
+        i.putExtra("force_login", true);
+        startActivity(i);
+        finish();
     }
 
-    @SuppressWarnings("deprecation")
-    private void immersive(boolean on) {
-        View d = getWindow().getDecorView();
-        if (on) {
-            d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-        } else {
-            d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-        }
+    // ---------- Version & Update Check (Clean browser link — zero Play Protect flags!) ----------
+    private void checkVersionAsync() {
+        final SharedPreferences sp = ApiClient.prefs(this);
+        final String tok = sp.getString("token", "");
+        if (tok.isEmpty()) return;
+        new Thread(() -> {
+            ApiClient.ApiResult r = ApiClient.checkVersion(this, tok);
+            if (r.code == 401 || r.code == 403) {
+                runOnUiThread(() -> {
+                    Toast.makeText(this, r.error != null ? r.error : "Sessão expirada.", Toast.LENGTH_LONG).show();
+                    forceLogout();
+                });
+                return;
+            }
+            if (r.code == 200 && r.json != null) {
+                String notice = r.json.optString("notice", "").trim();
+                String note = r.json.optString("user_note", "").trim();
+                String exp = r.json.optString("expires_at", "").trim();
+                JSONArray tk = r.json.optJSONArray("tmdb_keys");
+                JSONArray ok = r.json.optJSONArray("omdb_keys");
+                SharedPreferences.Editor ed = sp.edit();
+                if (!"null".equals(note) && !note.isEmpty()) ed.putString("user_note", note);
+                if (!"null".equals(exp)) ed.putString("expires_at", exp);
+                if (tk != null && tk.length() > 0) ed.putString("tmdb_keys", tk.toString());
+                if (ok != null && ok.length() > 0) ed.putString("omdb_keys", ok.toString());
+                ed.apply();
+                runOnUiThread(() -> {
+                    if (!notice.isEmpty() && !"null".equals(notice)) {
+                        tvNotice.setText("Aviso  ·  " + notice);
+                        tvNotice.setVisibility(View.VISIBLE);
+                    }
+                });
+            }
+        }).start();
     }
 
-    /** Chamada pelo botão "Sair da conta" do player. */
-    /** Android 13+: pede a permissão de notificação (só aparece se o manifesto a declarar). */
-    private void askNotifyPermission() {
-        if (Build.VERSION.SDK_INT < 33) return;
-        runOnUiThread(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 77);
-                    }
-                } catch (Throwable ignored) { }
-            }
-        });
+    private long installedVersionCode() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) { return Long.MAX_VALUE; }
     }
 
-    private class Bridge {
-        /** Endereço local (127.0.0.1) para tocar um download no <video>, com avançar/voltar. */
-        @JavascriptInterface
-        public String dlUrl(String file) {
+    private String installedVersionName() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "2.0";
+        } catch (Exception e) { return "2.0"; }
+    }
+
+    private void checkMobileUpdateAsync() {
+        final SharedPreferences sp = ApiClient.prefs(this);
+        final long now = System.currentTimeMillis();
+        if (now - sp.getLong("mob_upd_last", 0) < 6L * 3600L * 1000L) return;
+        new Thread(() -> {
+            HttpURLConnection c = null;
             try {
-                if (file == null || file.isEmpty()) return "";
-                int p = dlServerPort();
-                if (p == 0) return "";
-                return "http://127.0.0.1:" + p + "/" + dlToken + "/" + Uri.encode(file);
-            } catch (Exception e) {
-                return "";
-            }
-        }
-
-        /**
-         * "Assistir em app externo": abre o link do vídeo no Web Video Caster, no VLC
-         * ou no navegador. kind = "wvc" | "vlc" | "web".
-         */
-        @JavascriptInterface
-        public void openExternal(final String kind, final String url, final String title) {
-            runOnUiThread(new Runnable() {
-                @Override public void run() {
-                    try {
-                        if (url == null) return;
-                        Uri u = Uri.parse(url.trim());
-                        String sc = u.getScheme();
-                        if (!"http".equalsIgnoreCase(sc) && !"https".equalsIgnoreCase(sc)) {
-                            Toast.makeText(MainActivity.this, "Endereço de vídeo inválido.", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        String pkg = null;
-                        if ("vlc".equals(kind)) pkg = "org.videolan.vlc";
-                        else if ("wvc".equals(kind)) pkg = "com.instantbits.cast.webvideo";
-
-                        if (pkg == null) { // navegador
-                            Intent web = new Intent(Intent.ACTION_VIEW, u);
-                            web.addCategory(Intent.CATEGORY_BROWSABLE);
-                            startActivity(web);
-                            return;
-                        }
-                        Intent i = new Intent(Intent.ACTION_VIEW);
-                        i.setDataAndType(u, "video/*");
-                        i.setPackage(pkg);
-                        if (title != null && !title.isEmpty()) i.putExtra("title", title);
-                        try {
-                            startActivity(i);
-                        } catch (ActivityNotFoundException nf) {
-                            Toast.makeText(MainActivity.this,
-                                    ("vlc".equals(kind) ? "VLC" : "Web Video Caster") + " não está instalado.",
-                                    Toast.LENGTH_LONG).show();
-                            try {
-                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg)));
-                            } catch (Exception e2) {
-                                startActivity(new Intent(Intent.ACTION_VIEW,
-                                        Uri.parse("https://play.google.com/store/apps/details?id=" + pkg)));
-                            }
-                        }
-                    } catch (Exception ex) {
-                        Toast.makeText(MainActivity.this, "Não foi possível abrir o app.", Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
-        }
-
-        // ---- downloads ----
-        @JavascriptInterface
-        public String startDownload(String url, String title) {
-            try {
-                if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return dlJson(false, "Endereço de download inválido.");
-                String ext = dlExt(url);
-                if (ext.equals("m3u8")) return dlJson(false, "Esse item é uma transmissão (m3u8) e ainda não dá para baixar no app.");
-                if (!Arrays.asList(VIDEO_EXT).contains(ext)) ext = "mp4";
-                File dir = dlDir();
-                if (dir == null) return dlJson(false, "Sem acesso ao armazenamento do aparelho.");
-
-                synchronized (dlLock) {
-                    JSONArray items = dlLoad();
-                    for (int i = 0; i < items.length(); i++) {
-                        JSONObject it = items.getJSONObject(i);
-                        if (!url.equals(it.optString("url"))) continue;
-                        String state = dlInfo(it, dir).optString("state");
-                        if ("pronto".equals(state)) return dlJson(false, "Esse item já está em Downloads.");
-                        if ("baixando".equals(state)) return dlJson(false, "Esse item já está sendo baixado.");
-                        dlLive.remove(it.optString("id"));
-                        dlStart(it, dir); // parado ou com erro: continua de onde parou
-                        return dlJson(true, "Retomando o download. Veja no botão de download, no topo.");
-                    }
-                    String id = Long.toString(System.currentTimeMillis(), 36);
-                    String file = dlSafe(title) + "_" + id + "." + ext;
-                    JSONObject it = new JSONObject().put("id", id).put("title", title == null ? "" : title)
-                            .put("file", file).put("url", url).put("t", System.currentTimeMillis()).put("ok", false).put("total", 0);
-                    items.put(it);
-                    dlSave(items);
-                    dlStart(it, dir);
-                }
-                askNotifyPermission();
-                return dlJson(true, "Download iniciado. Veja no botão de download, no topo.");
-            } catch (Exception e) {
-                return dlJson(false, "Não foi possível iniciar o download.");
-            }
-        }
-
-        @JavascriptInterface
-        public String resumeDownload(String id) {
-            try {
-                File dir = dlDir();
-                if (dir == null) return dlJson(false, "Sem acesso ao armazenamento do aparelho.");
-                synchronized (dlLock) {
-                    JSONArray items = dlLoad();
-                    for (int i = 0; i < items.length(); i++) {
-                        JSONObject it = items.getJSONObject(i);
-                        if (!it.optString("id").equals(id)) continue;
-                        String state = dlInfo(it, dir).optString("state");
-                        if ("baixando".equals(state) || "pronto".equals(state)) return dlJson(true, "");
-                        dlLive.remove(id);
-                        dlStart(it, dir);
-                        return dlJson(true, "Retomando o download.");
-                    }
-                }
-                return dlJson(false, "Item não encontrado.");
-            } catch (Exception e) {
-                return dlJson(false, "Não foi possível retomar.");
-            }
-        }
-
-        @JavascriptInterface
-        public int activeDownloads() {
-            int n = 0;
-            for (DlState st : dlLive.values()) if ("baixando".equals(st.state)) n++;
-            return n;
-        }
-
-        /**
-         * "Assistir pela galeria": abre o arquivo baixado em qualquer app de vídeo do
-         * celular (galeria, VLC, MX Player...). O arquivo é entregue pelo DlProvider.
-         */
-        @JavascriptInterface
-        public void openDownload(final String file) {
-            runOnUiThread(new Runnable() {
-                @Override public void run() {
-                    try {
-                        File dir = dlDir();
-                        String name = file == null ? "" : new File(file).getName();
-                        File f = (dir == null || name.isEmpty()) ? null : new File(dir, name);
-                        if (f == null || !f.isFile()) {
-                            Toast.makeText(MainActivity.this, "Arquivo não encontrado.", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        Uri uri = new Uri.Builder().scheme("content").authority(DlProvider.AUTH).appendPath(name).build();
-                        Intent i = new Intent(Intent.ACTION_VIEW);
-                        i.setDataAndType(uri, dlMime(name));
-                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        i.setClipData(ClipData.newRawUri(name, uri));
-                        startActivity(Intent.createChooser(i, "Abrir vídeo com"));
-                    } catch (ActivityNotFoundException nf) {
-                        Toast.makeText(MainActivity.this, "Nenhum app de vídeo encontrado.", Toast.LENGTH_LONG).show();
-                    } catch (Exception ex) {
-                        Toast.makeText(MainActivity.this, "Não foi possível abrir o vídeo.", Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public String listDownloads() {
-            JSONArray out = new JSONArray();
-            try {
-                File dir = dlDir();
-                JSONArray items = dlLoad();
-                for (int i = items.length() - 1; i >= 0; i--) out.put(dlInfo(items.getJSONObject(i), dir));
-            } catch (Exception ignored) { }
-            return out.toString();
-        }
-
-        @JavascriptInterface
-        public boolean deleteDownload(String id) {
-            try {
-                File dir = dlDir();
-                DlState st = dlLive.remove(id);
-                if (st != null) st.cancel = true;
-                try {
-                    NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                    if (nm != null) nm.cancel(id.hashCode());
-                } catch (Throwable ignored) { }
-                synchronized (dlLock) {
-                    JSONArray items = dlLoad(), keep = new JSONArray();
-                    boolean found = false;
-                    for (int i = 0; i < items.length(); i++) {
-                        JSONObject it = items.getJSONObject(i);
-                        if (!found && it.optString("id").equals(id)) {
-                            found = true;
-                            if (dir != null) new File(dir, it.optString("file")).delete();
-                        } else {
-                            keep.put(it);
-                        }
-                    }
-                    dlSave(keep);
-                    return found;
-                }
-            } catch (Exception e) {
-                return false;
-            }
-        }
-
-        /** Identificador estável deste aparelho (o Painel usa para contar aparelhos por usuário). */
-        @JavascriptInterface
-        public String deviceId() {
-            try {
-                String a = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
-                byte[] h = MessageDigest.getInstance("SHA-256").digest(("surubim|" + a).getBytes("UTF-8"));
+                c = (HttpURLConnection) new URL(ApiClient.SITE + "/app-version.json?t=" + now).openConnection();
+                c.setConnectTimeout(8000); c.setReadTimeout(8000);
+                if (c.getResponseCode() != 200) return;
                 StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < 12; i++) sb.append(String.format("%02x", h[i]));
-                return sb.toString();
-            } catch (Exception e) {
-                return "";
-            }
-        }
-
-        @JavascriptInterface
-        public void logout() {
-            runOnUiThread(new Runnable() {
-                @Override public void run() {
-                    hideCustom();
-                    web.loadUrl("about:blank");
-                    web.postDelayed(new Runnable() {
-                        @Override public void run() {
-                            WebStorage.getInstance().deleteAllData();
-                            CookieManager cm = CookieManager.getInstance();
-                            cm.removeAllCookies(null);
-                            cm.flush();
-                            web.clearCache(true);
-                            web.clearHistory();
-                            web.loadUrl(SITE);
-                        }
-                    }, 500);
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line; while ((line = br.readLine()) != null) sb.append(line);
                 }
+                JSONObject j = new JSONObject(sb.toString());
+                final long remote = j.optLong("versionCode", 0);
+                final String name = j.optString("name", "");
+                final String url = j.optString("url", ApiClient.SITE + "/Surubim.apk");
+                sp.edit().putLong("mob_upd_last", now).apply();
+                boolean snoozed = sp.getLong("mob_upd_skip", 0) == remote && now < sp.getLong("mob_upd_until", 0);
+                if (remote > installedVersionCode() && !snoozed && url.startsWith("https://")) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Runnable snz = () -> sp.edit().putLong("mob_upd_skip", remote)
+                                .putLong("mob_upd_until", System.currentTimeMillis() + 24L * 3600L * 1000L).apply();
+                        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                                .setTitle("Nova versão disponível")
+                                .setMessage("Surubim " + name + " disponível para download.")
+                                .setPositiveButton("Baixar", (d, w) -> {
+                                    snz.run();
+                                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
+                                })
+                                .setNegativeButton("Depois", (d, w) -> snz.run()).show();
+                    });
+                }
+            } catch (Exception ignored) {
+            } finally { if (c != null) c.disconnect(); }
+        }).start();
+    }
+
+    private String formatExpiry(String iso) {
+        if (iso == null || iso.trim().isEmpty() || "null".equals(iso)) return "Sem vencimento";
+        if (iso.length() >= 10) {
+            String[] p = iso.substring(0, 10).split("-");
+            if (p.length == 3) return p[2] + "/" + p[1] + "/" + p[0];
+        }
+        return iso;
+    }
+
+    // ---------- Adapters ----------
+    private class ChipAdapter extends RecyclerView.Adapter<ChipAdapter.VH> {
+        class VH extends RecyclerView.ViewHolder {
+            final TextView tv;
+            VH(TextView t) { super(t); tv = t; }
+        }
+        @NonNull @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup p, int vt) {
+            TextView tv = new TextView(p.getContext());
+            tv.setTextSize(13);
+            tv.setSingleLine(true);
+            tv.setPadding(dp(14), dp(8), dp(14), dp(8));
+            tv.setBackgroundResource(R.drawable.bg_chip);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            tv.setLayoutParams(lp);
+            return new VH(tv);
+        }
+        @Override
+        public void onBindViewHolder(@NonNull VH h, int pos) {
+            String g = groups.get(pos);
+            String lbl = SPECIAL_FAV.equals(g) ? "Favoritos"
+                    : SPECIAL_RECENT.equals(g) ? "Recentes"
+                    : SPECIAL_CONT.equals(g) ? "Continuar"
+                    : cleanGroupLabel(g);
+            boolean sel = g.equals(currentGroup) && activeQuery.isEmpty();
+            h.tv.setText(lbl);
+            h.tv.setSelected(sel);
+            h.tv.setTextColor(sel ? Color.parseColor("#14110A") : Color.parseColor("#DCE2EE"));
+            h.tv.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
+            h.tv.setOnClickListener(v -> {
+                currentGroup = g;
+                activeQuery = "";
+                searchSeq.incrementAndGet();
+                suppressSearch = true; etSearch.setText(""); suppressSearch = false;
+                notifyDataSetChanged();
+                loadCurrentSelection();
             });
         }
+        @Override public int getItemCount() { return groups.size(); }
     }
 
-    private class Chrome extends WebChromeClient {
-        @Override public void onShowCustomView(View v, CustomViewCallback cb) { showCustom(v, cb); }
-        @Override public void onHideCustomView() { hideCustom(); }
-
-        // O WebView ignora alert()/confirm() se o app não os implementa (confirm() devolvia
-        // "não" na hora, e botões como "Sair" pareciam mortos). Aqui viram diálogos nativos.
-        @Override
-        public boolean onJsAlert(WebView v, String url, String message, final JsResult result) {
-            if (isFinishing()) { result.cancel(); return true; }
-            new AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setMessage(message)
-                    .setPositiveButton("OK", (d, w) -> result.confirm())
-                    .setOnCancelListener(d -> result.cancel())
-                    .show();
-            return true;
+    private class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
+        class VH extends RecyclerView.ViewHolder {
+            final FrameLayout box;
+            final ImageView img;
+            final ProgressBar loader;
+            final TextView title;
+            VH(FrameLayout b, ImageView i, ProgressBar l, TextView t) { super(b); box = b; img = i; loader = l; title = t; }
         }
+        @NonNull @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup p, int vt) {
+            int cardH = (currentTab == 0) ? dp(112) : dp(176);
+            FrameLayout box = new FrameLayout(p.getContext());
+            box.setBackgroundResource(R.drawable.bg_card);
+            box.setPadding(dp(2), dp(2), dp(2), dp(2));
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cardH);
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            box.setLayoutParams(lp);
 
-        @Override
-        public boolean onJsConfirm(WebView v, String url, String message, final JsResult result) {
-            if (isFinishing()) { result.cancel(); return true; }
-            new AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setMessage(message)
-                    .setPositiveButton("OK", (d, w) -> result.confirm())
-                    .setNegativeButton("Cancelar", (d, w) -> result.cancel())
-                    .setOnCancelListener(d -> result.cancel())
-                    .show();
-            return true;
+            ImageView iv = new ImageView(p.getContext());
+            iv.setScaleType(currentTab == 0 ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+            iv.setBackgroundColor(Color.parseColor("#0D111A"));
+            if (currentTab == 0) iv.setPadding(dp(12), dp(12), dp(12), dp(30));
+            box.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            View scrim = new View(p.getContext());
+            scrim.setBackgroundResource(R.drawable.bg_poster_scrim);
+            box.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58), Gravity.BOTTOM));
+
+            ProgressBar pb = new ProgressBar(p.getContext(), null, android.R.attr.progressBarStyleSmall);
+            pb.setVisibility(View.GONE);
+            box.addView(pb, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+
+            TextView tv = new TextView(p.getContext());
+            tv.setTextColor(Color.WHITE);
+            tv.setTextSize(11);
+            tv.setMaxLines(2);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setPadding(dp(8), dp(4), dp(8), dp(6));
+            box.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+            return new VH(box, iv, pb, tv);
         }
-    }
-
-    private class Client extends WebViewClient {
-
         @Override
-        public void onPageStarted(WebView v, String url, Bitmap icon) {
-            super.onPageStarted(v, url, icon);
-            v.evaluateJavascript(FS_FIX, null);
-        }
-
-        @Override
-        public void onPageFinished(WebView v, String url) {
-            super.onPageFinished(v, url);
-            v.evaluateJavascript(FS_FIX, null);
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-            String sc = r.getUrl().getScheme();
-            if ("intent".equals(sc)) { // rede de segurança: links intent:// do site (VLC / Web Video Caster)
-                String raw = r.getUrl().toString();
-                try {
-                    Intent it = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME);
-                    it.addCategory(Intent.CATEGORY_BROWSABLE);
-                    it.setComponent(null);
-                    it.setSelector(null);
-                    startActivity(it);
-                } catch (ActivityNotFoundException nf) {
-                    try {
-                        String fb = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url");
-                        if (fb != null) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fb)));
-                    } catch (Exception ignored) { }
-                } catch (Exception ignored) { }
+        public void onBindViewHolder(@NonNull VH h, int pos) {
+            CatalogDb.Item it = items.get(pos);
+            h.title.setText(it.name);
+            if (currentTab == 0) {
+                h.loader.setVisibility(View.GONE);
+                ImageLoader.get(MainActivity.this).load(it.logo, h.img);
+            } else {
+                String tmdbTitle = (it.type == 2 && it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+                TmdbClient.loadCardPoster(MainActivity.this, it.type, tmdbTitle, it.logo, h.img, h.loader);
+            }
+            h.box.setOnClickListener(v -> openItem(it));
+            h.box.setOnLongClickListener(v -> {
+                boolean fav = CatalogDb.get(MainActivity.this).toggleFavorite(it);
+                Toast.makeText(MainActivity.this, fav ? "Salvo em Favoritos" : "Removido dos Favoritos", Toast.LENGTH_SHORT).show();
+                if (SPECIAL_FAV.equals(currentGroup)) loadCurrentSelection();
                 return true;
-            }
-            if ("http".equals(sc) || "https".equals(sc) || "blob".equals(sc)
-                    || "about".equals(sc) || "data".equals(sc)) return false;
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl()));
-            } catch (Exception ignored) { }
-            return true;
+            });
         }
+        @Override public int getItemCount() { return items.size(); }
+    }
 
-        /**
-         * Pedidos http:// (vídeo, listas HLS etc.) passam pelo próprio app, que
-         * acrescenta o cabeçalho CORS. Assim o hls.js/mpegts.js lê servidores
-         * que não liberam CORS. Se algo falhar, devolve null e o WebView faz o
-         * pedido normal (conteúdo misto já está liberado).
-         */
-        @Override
-        public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-            Uri u = r.getUrl();
-            if ("https".equals(u.getScheme()) && u.getHost() != null && u.getHost().equals(SITE_HOST)
-                    && u.getPath() != null && u.getPath().startsWith("/__dl/")) {
-                return serveDownload(u, r);
-            }
-            if (!"http".equals(u.getScheme())) return null;
-            if ("127.0.0.1".equals(u.getHost())) return null; // servidor local dos downloads: o WebView pede direto
-            if (!"GET".equalsIgnoreCase(r.getMethod())) return null;
-            // v19: o <video>/<img> do player NÃO manda o cabeçalho Origin (só fetch/XHR do
-            // hls.js e do mpegts.js mandam). Esses pedidos vão direto pelo WebView, que faz o
-            // Range (avançar/voltar) sozinho. Passando por aqui, o avanço recebia o arquivo
-            // inteiro (200) em vez de um trecho (206) e o player ficava carregando para sempre.
-            // Conteúdo misto continua liberado, e <video> sem "crossorigin" não precisa de CORS.
-            boolean viaScript = false;
-            for (String k : r.getRequestHeaders().keySet()) {
-                if (k != null && k.equalsIgnoreCase("Origin")) { viaScript = true; break; }
-            }
-            if (!viaScript) return null;
-            try {
-                String target = u.toString();
-                HttpURLConnection c = null;
-                for (int i = 0; i < 6; i++) {
-                    c = (HttpURLConnection) new URL(target).openConnection();
-                    c.setConnectTimeout(15000);
-                    c.setReadTimeout(40000);
-                    c.setInstanceFollowRedirects(false);
-                    for (Map.Entry<String, String> e : r.getRequestHeaders().entrySet()) {
-                        String k = e.getKey();
-                        if (k.equalsIgnoreCase("Origin") || k.equalsIgnoreCase("Referer")
-                                || k.equalsIgnoreCase("Accept-Encoding")
-                                || k.equalsIgnoreCase("Host")) continue;
-                        c.setRequestProperty(k, e.getValue());
-                    }
-                    int rc = c.getResponseCode();
-                    if (rc >= 300 && rc < 400) {
-                        String loc = c.getHeaderField("Location");
-                        if (loc == null) break;
-                        target = new URL(new URL(target), loc).toString();
-                        c.disconnect();
-                        c = null;
-                        continue;
-                    }
-                    break;
-                }
-                if (c == null) return null;
-
-                int code = c.getResponseCode();
-                if (code < 200 || code > 599 || (code >= 300 && code < 400)) return null;
-
-                Map<String, String> h = new HashMap<>();
-                for (Map.Entry<String, List<String>> e : c.getHeaderFields().entrySet()) {
-                    if (e.getKey() == null || e.getValue() == null || e.getValue().isEmpty()) continue;
-                    String k = e.getKey().toLowerCase();
-                    if (k.equals("content-length") || k.equals("content-range")
-                            || k.equals("accept-ranges") || k.equals("content-type")) {
-                        h.put(e.getKey(), e.getValue().get(0));
-                    }
-                }
-                h.put("Access-Control-Allow-Origin", "*");
-                h.put("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
-
-                String ct = c.getContentType();
-                String mime = "application/octet-stream";
-                String enc = null;
-                if (ct != null) {
-                    String[] parts = ct.split(";");
-                    mime = parts[0].trim();
-                    for (int i = 1; i < parts.length; i++) {
-                        String p = parts[i].trim();
-                        if (p.toLowerCase().startsWith("charset=")) enc = p.substring(8).trim();
-                    }
-                }
-                InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
-                if (in == null) in = new ByteArrayInputStream(new byte[0]);
-                else in = new ConnStream(in, c);
-                String reason = c.getResponseMessage();
-                if (reason == null || reason.isEmpty()) reason = "OK";
-                return new WebResourceResponse(mime, enc, code, reason, h, in);
-            } catch (Exception ex) {
-                return null;
-            }
-        }
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 }
