@@ -84,7 +84,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private String currentNoticeId = "";
     private final Runnable noticePollTick = new Runnable() {
         @Override public void run() {
-            checkVersionAsync();
+            checkExpiryWarning();
+        checkVersionAsync();
             handler.postDelayed(this, 90000);
         }
     };
@@ -157,6 +158,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             return;
         }
         buildUi();
+        checkExpiryWarning();
         checkVersionAsync();
         checkMobileUpdateAsync();
         loadHomeContent();
@@ -1507,6 +1509,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                             });
                         });
                     }
+                    final String expAt = r.json.optString("expires_at", "");
+                    if (!expAt.isEmpty() && !"null".equals(expAt)) { sp.edit().putString("expires_at", expAt).apply(); runOnUiThread(this::checkExpiryWarning); }
                     final String noticeText = r.json.optString("notice", "").trim();
                     final String noticeId = r.json.optString("notice_id", "").trim();
                     final String seenId = sp.getString("notice_seen_id", "");
@@ -2124,4 +2128,40 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private void checkExpiryWarning() {
+        try {
+            SharedPreferences sp = ApiClient.prefs(this);
+            String raw = sp.getString("expires_at", "").trim();
+            if (raw.isEmpty() || "null".equalsIgnoreCase(raw)) return;
+            long expMs = parseIsoUtc(raw);
+            if (expMs <= 0) return;
+            long diffMs = expMs - System.currentTimeMillis();
+            if (diffMs <= 0 || diffMs > 3L * 24L * 3600L * 1000L) return;
+            int days = (int) Math.max(1, Math.ceil(diffMs / (24.0 * 3600.0 * 1000.0)));
+            final String uname = sp.getString("username", "");
+            final String msg = (days == 1)
+                    ? "Seu acesso vence amanhã — toque aqui para renovar no WhatsApp"
+                    : ("Seu acesso vence em " + days + " dias — toque aqui para renovar no WhatsApp");
+            tvHomeNotice.setText(msg);
+            tvHomeNotice.setVisibility(View.VISIBLE);
+            tvHomeNotice.setOnClickListener(v -> {
+                String txt = "Olá! Quero renovar meu acesso no Surubim" + (uname.isEmpty() ? "." : (" (usuário: " + uname + ")."));
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?text=" + Uri.encode(txt))));
+                } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private static long parseIsoUtc(String iso) {
+        try {
+            String clean = iso.replace("Z", "").replaceAll("\\.\\d+", "");
+            if (clean.length() >= 19) clean = clean.substring(0, 19);
+            java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            java.util.Date d = sdf.parse(clean);
+            return d != null ? d.getTime() : 0L;
+        } catch (Exception e) { return 0L; }
+    }
 }
