@@ -48,7 +48,7 @@ public class CloudSyncHelper {
         new Thread(() -> {
             HttpURLConnection c = null;
             try {
-                String tok = ApiClient.getToken(ctx);
+                String tok = ApiClient.prefs(ctx).getString("token", "");
                 if (tok == null || tok.isEmpty()) {
                     new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, "Faça login novamente."));
                     return;
@@ -70,7 +70,7 @@ public class CloudSyncHelper {
                 InputStream is = (codeHttp >= 200 && codeHttp < 300) ? c.getInputStream() : c.getErrorStream();
                 String resp = "";
                 if (is != null) {
-                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
                     byte[] buf = new byte[2048]; int n;
                     while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
                     resp = baos.toString("UTF-8");
@@ -117,6 +117,11 @@ public class CloudSyncHelper {
             } catch (Exception ignored) {
             } finally { if (c != null) c.disconnect(); }
         });
+    }
+
+    public static void pushNowAsync(final Context ctx) {
+        lastPushMs = 0L;
+        pushAsync(ctx);
     }
 
     public static void pushAsync(final Context ctx) {
