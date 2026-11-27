@@ -74,7 +74,7 @@ public class PlayerActivity extends AppCompatActivity {
     private long scrubStartMs = 0L;
     private long pendingLiveScrubMs = -1L;
     private final Runnable liveScrubTask = () -> {
-        if (userSeeking && player != null && pendingLiveScrubMs >= 0 && (scrubPreview == null || !scrubPreview.isLocalMode())) {
+        if (this.userSeeking && this.player != null && pendingLiveScrubMs >= 0 && (scrubPreview == null || !scrubPreview.isLocalMode())) {
             player.setSeekParameters(SeekParameters.PREVIOUS_SYNC);
             player.seekTo(pendingLiveScrubMs);
             if (scrubPreview != null) scrubPreview.setOnlineHint("Prévia na tela");
