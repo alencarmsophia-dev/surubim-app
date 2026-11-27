@@ -24,8 +24,13 @@ public class CloudSyncHelper {
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static long lastPushMs = 0L;
+    private static long lastPullMs = 0L;
+    private static volatile boolean hasPulledOnce = false;
 
     public static void pullAsync(final Context ctx, final Runnable onUpdated) {
+        final long now = System.currentTimeMillis();
+        if (hasPulledOnce && now - lastPullMs < 20000L) return;
+        lastPullMs = now;
         final Context app = ctx.getApplicationContext();
         final String tok = ApiClient.prefs(app).getString("token", "");
         if (tok.isEmpty()) return;
@@ -44,6 +49,7 @@ public class CloudSyncHelper {
                 }
                 JSONObject j = new JSONObject(sb.toString());
                 JSONObject st = j.optJSONObject("state");
+                hasPulledOnce = true;
                 if (st != null && CatalogDb.get(app).importSyncJson(st)) {
                     if (onUpdated != null) MAIN.post(onUpdated);
                 }
@@ -53,8 +59,16 @@ public class CloudSyncHelper {
     }
 
     public static void pushAsync(final Context ctx) {
+        pushInternal(ctx, false);
+    }
+
+    public static void pushNowAsync(final Context ctx) {
+        pushInternal(ctx, true);
+    }
+
+    private static void pushInternal(final Context ctx, final boolean force) {
         final long now = System.currentTimeMillis();
-        if (now - lastPushMs < 6000L) return;
+        if (!force && now - lastPushMs < 6000L) return;
         lastPushMs = now;
         final Context app = ctx.getApplicationContext();
         final String tok = ApiClient.prefs(app).getString("token", "");
@@ -63,6 +77,7 @@ public class CloudSyncHelper {
             HttpURLConnection c = null;
             try {
                 JSONObject payload = CatalogDb.get(app).exportSyncJson();
+                payload.put("sync_replace", hasPulledOnce);
                 byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
                 c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/sync").openConnection();
                 c.setRequestMethod("POST");
@@ -114,7 +129,7 @@ public class CloudSyncHelper {
                 final boolean ok = (resp.code == 200);
                 final String finalMsg;
                 if (ok) {
-                    finalMsg = "Enviado para sua TV — abra a tela inicial do Surubim na TV";
+                    finalMsg = "Enviado para sua TV — abrindo no Surubim TV...";
                 } else if (resp.error != null && !resp.error.isEmpty()) {
                     finalMsg = resp.error;
                 } else {

@@ -189,6 +189,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.postDelayed(heroTick, 6500);
         handler.removeCallbacks(noticePollTick);
         handler.postDelayed(noticePollTick, 90000);
+        CloudSyncHelper.pullAsync(this, this::loadHomeContent);
         if (activeTab == 4) refreshDownloads();
     }
 

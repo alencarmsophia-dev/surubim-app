@@ -962,7 +962,9 @@ public class CatalogDb extends SQLiteOpenHelper {
                 }
             }
             JSONArray progs = state.optJSONArray("progress");
-            if (progs != null && progs.length() > 0) {
+            long cloudTs = state.optLong("ts", 0);
+            if (progs != null) {
+                java.util.HashSet<String> remoteUrls = new java.util.HashSet<>();
                 for (int i = 0; i < progs.length(); i++) {
                     JSONObject o = progs.optJSONObject(i);
                     if (o == null) continue;
@@ -971,6 +973,8 @@ public class CatalogDb extends SQLiteOpenHelper {
                     long dur = o.optLong("dur", 0);
                     long at = o.optLong("at", 0);
                     if (u.isEmpty() || pos <= 5000) continue;
+                    if (dur > 0 && pos >= (long) (dur * 0.92)) continue;
+                    remoteUrls.add(u);
                     long localAt = 0;
                     try (Cursor c = db.rawQuery("SELECT updated_at FROM progress WHERE url=? LIMIT 1", new String[]{u})) {
                         if (c.moveToFirst()) localAt = c.getLong(0);
@@ -982,6 +986,20 @@ public class CatalogDb extends SQLiteOpenHelper {
                         cv.put("dur_ms", dur);
                         cv.put("updated_at", at);
                         db.insertWithOnConflict("progress", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                        changed = true;
+                    }
+                }
+                if (cloudTs > 0) {
+                    java.util.ArrayList<String> stale = new java.util.ArrayList<>();
+                    try (Cursor c = db.rawQuery("SELECT url, updated_at FROM progress", null)) {
+                        while (c.moveToNext()) {
+                            String lu = c.getString(0);
+                            long lat = c.getLong(1);
+                            if (!remoteUrls.contains(lu) && lat < cloudTs) stale.add(lu);
+                        }
+                    }
+                    for (String su : stale) {
+                        db.delete("progress", "url=?", new String[]{su});
                         changed = true;
                     }
                 }

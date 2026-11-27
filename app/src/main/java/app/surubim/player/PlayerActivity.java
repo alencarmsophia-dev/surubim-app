@@ -769,7 +769,7 @@ public class PlayerActivity extends AppCompatActivity {
                             CatalogDb.Item next = seriesEpisodes.get(epIndex + 1);
                             CatalogDb.get(PlayerActivity.this).saveProgress(next.url, 6000L, 0L);
                         }
-                        CloudSyncHelper.pushAsync(PlayerActivity.this);
+                        CloudSyncHelper.pushNowAsync(PlayerActivity.this);
                     }
                     if (ApiClient.prefs(PlayerActivity.this).getBoolean("pref_auto_next", true)
                             && currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
@@ -876,7 +876,17 @@ public class PlayerActivity extends AppCompatActivity {
         if (player != null && currentType != 0 && currentUrl != null) {
             long pos = player.getCurrentPosition();
             long dur = player.getDuration();
-            if (pos > 5000 && dur > 0) { CatalogDb.get(this).saveProgress(currentUrl, pos, dur); CloudSyncHelper.pushAsync(this); }
+            if (dur > 0 && pos >= (long) (dur * 0.92)) {
+                CatalogDb.get(this).clearProgress(currentUrl);
+                if (currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
+                    CatalogDb.Item next = seriesEpisodes.get(epIndex + 1);
+                    CatalogDb.get(this).saveProgress(next.url, 6000L, 0L);
+                }
+                CloudSyncHelper.pushNowAsync(this);
+            } else if (pos > 5000 && dur > 0) {
+                CatalogDb.get(this).saveProgress(currentUrl, pos, dur);
+                CloudSyncHelper.pushNowAsync(this);
+            }
         }
     }
 
