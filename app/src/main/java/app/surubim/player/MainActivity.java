@@ -383,7 +383,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         ImageView icProf = new ImageView(this);
         icProf.setImageResource(R.drawable.ic_profile);
         avatarBtn.addView(icProf, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
-        avatarBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        avatarBtn.setOnClickListener(v -> ProfileSheetHelper.show(this));
         topBar.addView(avatarBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
         hero.addView(topBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
@@ -803,7 +803,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         ImageView icP = new ImageView(this);
         icP.setImageResource(R.drawable.ic_profile);
         pBtn.addView(icP, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
-        pBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        pBtn.setOnClickListener(v -> ProfileSheetHelper.show(this));
         hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
         liveCatHubWrap.addView(hdr);
 
@@ -1102,7 +1102,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         ImageView icP = new ImageView(this);
         icP.setImageResource(R.drawable.ic_profile);
         prof.addView(icP, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
-        prof.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        prof.setOnClickListener(v -> ProfileSheetHelper.show(this));
         hdr.addView(prof, new LinearLayout.LayoutParams(dp(38), dp(38)));
         wrap.addView(hdr);
 
@@ -1227,7 +1227,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         ImageView icP = new ImageView(this);
         icP.setImageResource(R.drawable.ic_profile);
         pBtn.addView(icP, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
-        pBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        pBtn.setOnClickListener(v -> ProfileSheetHelper.show(this));
         hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
         wrap.addView(hdr);
 
