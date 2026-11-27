@@ -39,6 +39,7 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.SeekParameters;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
@@ -69,6 +70,16 @@ public class PlayerActivity extends AppCompatActivity {
     private TextView tvTitle, tvSub, tvPos, tvDur, tvSeekHint, tvDrawerTitle;
     private ProgressBar pbBuffering;
     private SeekBar seekBar;
+    private ScrubPreviewHelper scrubPreview;
+    private long scrubStartMs = 0L;
+    private long pendingLiveScrubMs = -1L;
+    private final Runnable liveScrubTask = () -> {
+        if (userSeeking && player != null && pendingLiveScrubMs >= 0 && (scrubPreview == null || !scrubPreview.isLocalMode())) {
+            player.setSeekParameters(SeekParameters.PREVIOUS_SYNC);
+            player.seekTo(pendingLiveScrubMs);
+            if (scrubPreview != null) scrubPreview.setOnlineHint("Prévia na tela");
+        }
+    };
     private RecyclerView rvDrawer;
     private DrawerAdapter drawerAdapter;
 
@@ -452,13 +463,38 @@ public class PlayerActivity extends AppCompatActivity {
             seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
                 public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                    if (fromUser) tvPos.setText(fmtTime(progress * 1000L));
+                    if (!fromUser) return;
+                    long targetMs = progress * 1000L;
+                    long durMs = (player != null && player.getDuration() > 0) ? player.getDuration() : (sb.getMax() * 1000L);
+                    tvPos.setText(fmtTime(targetMs));
+                    if (scrubPreview != null) {
+                        scrubPreview.onScrubMove(sb, targetMs, scrubStartMs, durMs);
+                        if (!scrubPreview.isLocalMode()) {
+                            pendingLiveScrubMs = targetMs;
+                            handler.removeCallbacks(liveScrubTask);
+                            handler.postDelayed(liveScrubTask, 420);
+                        }
+                    }
                 }
-                @Override public void onStartTrackingTouch(SeekBar sb) { userSeeking = true; handler.removeCallbacks(hideHudTask); }
+                @Override
+                public void onStartTrackingTouch(SeekBar sb) {
+                    userSeeking = true;
+                    handler.removeCallbacks(hideHudTask);
+                    handler.removeCallbacks(liveScrubTask);
+                    scrubStartMs = player != null ? Math.max(0L, player.getCurrentPosition()) : (sb.getProgress() * 1000L);
+                    long durMs = (player != null && player.getDuration() > 0) ? player.getDuration() : (sb.getMax() * 1000L);
+                    if (scrubPreview != null) scrubPreview.onScrubStart(sb, scrubStartMs, durMs);
+                }
                 @Override
                 public void onStopTrackingTouch(SeekBar sb) {
                     userSeeking = false;
-                    if (player != null) player.seekTo(sb.getProgress() * 1000L);
+                    handler.removeCallbacks(liveScrubTask);
+                    pendingLiveScrubMs = -1L;
+                    if (scrubPreview != null) scrubPreview.onScrubEnd();
+                    if (player != null) {
+                        player.setSeekParameters(SeekParameters.DEFAULT);
+                        player.seekTo(sb.getProgress() * 1000L);
+                    }
                     resetHudTimer();
                 }
             });
@@ -501,6 +537,11 @@ public class PlayerActivity extends AppCompatActivity {
 
         root.addView(bottomHud, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        if (currentType != 0) {
+            scrubPreview = new ScrubPreviewHelper(this);
+            scrubPreview.attachTo(root);
+        }
 
         // Gaveta lateral de canais (Ao Vivo)
         if (currentType == 0) {
@@ -858,6 +899,7 @@ public class PlayerActivity extends AppCompatActivity {
                     .putString("last_live_group", currentGroup != null ? currentGroup : "")
                     .apply();
         }
+        if (scrubPreview != null) scrubPreview.setMediaSource(url);
         player.setMediaItem(MediaItem.fromUri(url));
         player.prepare();
         if (currentType != 0) {
@@ -901,6 +943,7 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
+        if (scrubPreview != null) { scrubPreview.release(); scrubPreview = null; }
         savePos();
         try {
             if (netCallback != null) {
