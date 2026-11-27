@@ -677,11 +677,11 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         class VH extends RecyclerView.ViewHolder {
             ImageView ivPlay, ivDl;
             TextView tvNum, tvTitle, tvSub, tvDlPct;
-            FrameLayout dlBtn;
-            VH(View v, ImageView ivPlay, TextView tvNum, TextView tvTitle, TextView tvSub, FrameLayout dlBtn, ImageView ivDl, TextView tvDlPct) {
+            FrameLayout castBtn, dlBtn;
+            VH(View v, ImageView ivPlay, TextView tvNum, TextView tvTitle, TextView tvSub, FrameLayout castBtn, FrameLayout dlBtn, ImageView ivDl, TextView tvDlPct) {
                 super(v);
                 this.ivPlay = ivPlay; this.tvNum = tvNum; this.tvTitle = tvTitle; this.tvSub = tvSub;
-                this.dlBtn = dlBtn; this.ivDl = ivDl; this.tvDlPct = tvDlPct;
+                this.castBtn = castBtn; this.dlBtn = dlBtn; this.ivDl = ivDl; this.tvDlPct = tvDlPct;
             }
         }
 
@@ -733,6 +733,15 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
 
             row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            FrameLayout castBtn = new FrameLayout(SeriesActivity.this);
+            ImageView ivEpCast = new ImageView(SeriesActivity.this);
+            ivEpCast.setImageResource(R.drawable.ic_cast);
+            ivEpCast.setColorFilter(Color.parseColor("#7D879C"), PorterDuff.Mode.SRC_IN);
+            castBtn.addView(ivEpCast, new FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER));
+            LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            cbLp.leftMargin = dp(6);
+            row.addView(castBtn, cbLp);
+
             FrameLayout dlBtn = new FrameLayout(SeriesActivity.this);
             ImageView ivDl = new ImageView(SeriesActivity.this);
             ivDl.setImageResource(R.drawable.ic_download);
@@ -745,8 +754,8 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             tvDlPct.setVisibility(View.GONE);
             dlBtn.addView(tvDlPct, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            LinearLayout.LayoutParams dlb = new LinearLayout.LayoutParams(dp(36), dp(36));
-            dlb.leftMargin = dp(8);
+            LinearLayout.LayoutParams dlb = new LinearLayout.LayoutParams(dp(34), dp(34));
+            dlb.leftMargin = dp(4);
             row.addView(dlBtn, dlb);
 
             wrap.addView(row);
@@ -754,7 +763,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             sep.setBackgroundColor(Color.parseColor("#141B29"));
             wrap.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
-            return new VH(wrap, ivPlay, tvNum, tvTitle, tvSub, dlBtn, ivDl, tvDlPct);
+            return new VH(wrap, ivPlay, tvNum, tvTitle, tvSub, castBtn, dlBtn, ivDl, tvDlPct);
         }
 
         @Override
@@ -802,6 +811,10 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
                 String lbl = String.format("%s · T%02dE%02d", seriesName, Math.max(1, ep.season), Math.max(1, ep.episode));
                 ExternalPlayerHelper.show(SeriesActivity.this, lbl, ep.url, 2, ep.grp, seriesLogo, seriesName);
                 return true;
+            });
+            h.castBtn.setOnClickListener(v -> {
+                String lbl = String.format("%s · T%02dE%02d", seriesName, Math.max(1, ep.season), Math.max(1, ep.episode));
+                ExternalPlayerHelper.show(SeriesActivity.this, lbl, ep.url, 2, ep.grp, seriesLogo, seriesName);
             });
             h.dlBtn.setOnClickListener(v -> onEpisodeDownloadClick(ep));
         }

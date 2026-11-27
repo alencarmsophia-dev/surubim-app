@@ -7,6 +7,7 @@ import android.os.Looper;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -80,15 +81,16 @@ public class CloudSyncHelper {
     public static void sendToTvAsync(final Context ctx, final String title, final String url, final int type,
                                      final String grp, final String logo, final String seriesName, final CastCallback cb) {
         final Context app = ctx.getApplicationContext();
-        final String tok = ApiClient.prefs(app).getString("token", "");
+        String tok = ApiClient.prefs(app).getString("token", "");
         if (tok.isEmpty()) {
             if (cb != null) MAIN.post(() -> cb.onDone(false, "Faça login novamente."));
             return;
         }
+        final String initialTok = tok;
         EXEC.execute(() -> {
-            HttpURLConnection c = null;
             try {
                 JSONObject body = new JSONObject();
+                body.put("action", "cast");
                 body.put("title", title != null ? title : "Vídeo");
                 body.put("url", url != null ? url : "");
                 body.put("type", type);
@@ -97,24 +99,68 @@ public class CloudSyncHelper {
                 body.put("series_name", seriesName != null ? seriesName : "");
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
 
-                c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/sync?action=cast").openConnection();
-                c.setRequestMethod("POST");
-                c.setDoOutput(true);
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(8000);
-                c.setRequestProperty("Authorization", "Bearer " + tok);
-                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                try (OutputStream os = c.getOutputStream()) { os.write(bytes); }
-                int code = c.getResponseCode();
-                final boolean ok = (code == 200);
-                if (cb != null) {
-                    MAIN.post(() -> cb.onDone(ok, ok
-                            ? "Enviado para sua TV — abra a tela inicial do Surubim na TV"
-                            : "Não foi possível enviar agora (verifique a tabela user_sync)."));
+                CastResp resp = postCast(initialTok, bytes);
+                if (resp.code == 401) {
+                    ApiClient.ApiResult ref = ApiClient.refresh(app, initialTok);
+                    if (ref != null && ref.code == 200 && ref.json != null) {
+                        String newTok = ref.json.optString("token", "");
+                        if (!newTok.isEmpty()) {
+                            ApiClient.prefs(app).edit().putString("token", newTok).apply();
+                            resp = postCast(newTok, bytes);
+                        }
+                    }
                 }
+
+                final boolean ok = (resp.code == 200);
+                final String finalMsg;
+                if (ok) {
+                    finalMsg = "Enviado para sua TV — abra a tela inicial do Surubim na TV";
+                } else if (resp.error != null && !resp.error.isEmpty()) {
+                    finalMsg = resp.error;
+                } else {
+                    finalMsg = "Não foi possível enviar para a TV (HTTP " + resp.code + ").";
+                }
+                if (cb != null) MAIN.post(() -> cb.onDone(ok, finalMsg));
             } catch (Exception e) {
                 if (cb != null) MAIN.post(() -> cb.onDone(false, "Erro de conexão ao enviar para a TV."));
-            } finally { if (c != null) c.disconnect(); }
+            }
         });
+    }
+
+    private static class CastResp {
+        final int code;
+        final String error;
+        CastResp(int code, String error) { this.code = code; this.error = error; }
+    }
+
+    private static CastResp postCast(String tok, byte[] bytes) throws Exception {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/sync?action=cast").openConnection();
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestProperty("Authorization", "Bearer " + tok);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            try (OutputStream os = c.getOutputStream()) { os.write(bytes); }
+            int code = c.getResponseCode();
+            if (code == 200) return new CastResp(200, null);
+            InputStream es = c.getErrorStream();
+            String errMsg = null;
+            if (es != null) {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(es, StandardCharsets.UTF_8))) {
+                    String line; while ((line = br.readLine()) != null) sb.append(line);
+                }
+                try {
+                    JSONObject ej = new JSONObject(sb.toString());
+                    errMsg = ej.optString("error", null);
+                } catch (Exception ignored) {}
+            }
+            return new CastResp(code, errMsg);
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 }
