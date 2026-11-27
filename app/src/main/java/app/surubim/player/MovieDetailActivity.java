@@ -216,6 +216,27 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         btnFav.addView(tvFavLabel);
         secRow.addView(btnFav, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        View vDiv2 = new View(this);
+        vDiv2.setBackgroundColor(Color.parseColor("#182032"));
+        secRow.addView(vDiv2, new LinearLayout.LayoutParams(dp(1), dp(28)));
+
+        LinearLayout btnCast = new LinearLayout(this);
+        btnCast.setOrientation(LinearLayout.VERTICAL);
+        btnCast.setGravity(Gravity.CENTER);
+        btnCast.setPadding(dp(16), dp(8), dp(16), dp(8));
+        btnCast.setOnClickListener(v -> ExternalPlayerHelper.show(this, movieTitle, movieUrl));
+        ImageView icCast = new ImageView(this);
+        icCast.setImageResource(R.drawable.ic_cast);
+        icCast.setColorFilter(Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);
+        btnCast.addView(icCast, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        TextView tvCastLbl = new TextView(this);
+        tvCastLbl.setText("Transmitir");
+        tvCastLbl.setTextColor(Color.parseColor("#C7D0E0"));
+        tvCastLbl.setTextSize(11.5f);
+        tvCastLbl.setPadding(0, dp(5), 0, 0);
+        btnCast.addView(tvCastLbl);
+        secRow.addView(btnCast, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         body.addView(secRow, srlp);
 
         // Abas minimalistas com sublinhado fino dourado (sem pílulas grandes!)

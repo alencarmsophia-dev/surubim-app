@@ -267,6 +267,13 @@ public class PlayerActivity extends AppCompatActivity {
 
         resizeModeIndex = ApiClient.prefs(this).getInt("pref_aspect", 0);
         applyAspect();
+        ImageButton btnCastTop = makeIconBtn(R.drawable.ic_cast, v -> {
+            if (player != null) player.pause();
+            ExternalPlayerHelper.show(this, currentTitle, currentUrl);
+            resetHudTimer();
+        });
+        addTopIcon(topBar, btnCastTop);
+
         btnAspect = makeIconBtn(R.drawable.ic_aspect, v -> {
             resizeModeIndex = (resizeModeIndex + 1) % 3;
             applyAspect();

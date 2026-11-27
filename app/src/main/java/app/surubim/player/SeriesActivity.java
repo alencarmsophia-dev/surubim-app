@@ -195,6 +195,16 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         btnFav.addView(tvFavLabel);
         actRow.addView(btnFav, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        ImageButton btnCast = new ImageButton(this);
+        btnCast.setImageResource(R.drawable.ic_cast);
+        btnCast.setColorFilter(Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);
+        btnCast.setBackgroundResource(R.drawable.bg_glass_btn);
+        btnCast.setScaleType(ImageView.ScaleType.CENTER);
+        btnCast.setOnClickListener(v -> castPrimaryEpisode());
+        LinearLayout.LayoutParams cslp = new LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.MATCH_PARENT);
+        cslp.leftMargin = dp(8);
+        actRow.addView(btnCast, cslp);
+
         infoCol.addView(actRow, arlp);
         heroRow.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         hero.addView(heroRow, new FrameLayout.LayoutParams(
@@ -540,6 +550,16 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         if (ep != null) launchEpisode(ep);
     }
 
+    private void castPrimaryEpisode() {
+        CatalogDb.Item ep = findResumeEpisode();
+        if (ep == null && !shownEpisodes.isEmpty()) ep = shownEpisodes.get(0);
+        if (ep == null && !allEpisodes.isEmpty()) ep = allEpisodes.get(0);
+        if (ep != null) {
+            String lbl = String.format("%s · T%02dE%02d", seriesName, Math.max(1, ep.season), Math.max(1, ep.episode));
+            ExternalPlayerHelper.show(this, lbl, ep.url);
+        }
+    }
+
     private void toggleFav() {
         new Thread(() -> {
             CatalogDb.Item tmp = new CatalogDb.Item();
@@ -771,6 +791,11 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             }
 
             h.itemView.setOnClickListener(v -> launchEpisode(ep));
+            h.itemView.setOnLongClickListener(v -> {
+                String lbl = String.format("%s · T%02dE%02d", seriesName, Math.max(1, ep.season), Math.max(1, ep.episode));
+                ExternalPlayerHelper.show(SeriesActivity.this, lbl, ep.url);
+                return true;
+            });
             h.dlBtn.setOnClickListener(v -> onEpisodeDownloadClick(ep));
         }
 

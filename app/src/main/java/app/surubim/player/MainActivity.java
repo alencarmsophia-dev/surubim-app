@@ -74,7 +74,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private LinearLayout homeRailsBox;
     private LinearLayout liveWrap, exploreWrap, downloadsWrap, searchOverlay;
     private FrameLayout startupCurtain;
-    private boolean startupCurtainDismissed = false;
+    private boolean startupCurtainDismissed = false, startupRailsReady = false, startupHeroReady = false;
+    private long startupShownAt = 0L;
 
     // Hero Banner HD (dual layer crossfade + swipe)
     private ImageView ivHeroBack, ivHeroFront;
@@ -302,9 +303,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         outer.addView(searchOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // 7. Cortina cinematográfica de abertura (esconde totalmente qualquer carregamento inicial)
+        startupShownAt = System.currentTimeMillis();
         startupCurtain = buildStartupCurtain();
         outer.addView(startupCurtain, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        handler.postDelayed(this::dismissStartupCurtain, 1800);
+        handler.postDelayed(this::dismissStartupCurtain, 7500);
 
         setContentView(outer);
     }
@@ -590,7 +592,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 heroItems.clear();
                 heroItems.addAll(heroes);
                 heroIdx = 0;
-                if (!heroItems.isEmpty()) bindHero(0); else dismissStartupCurtain();
+                startupRailsReady = true;
+                if (!heroItems.isEmpty()) bindHero(0); else { startupHeroReady = true; maybeDismissStartupCurtain(); }
 
                 homeRailsBox.removeAllViews();
                 if (!cont.isEmpty()) addPosterRail("Continuar assistindo", cont, false);
@@ -694,7 +697,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
                     if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
                     if (bmp != null) crossfadeHeroBitmap(bmp);
-                    dismissStartupCurtain();
+                    startupHeroReady = true;
+                    maybeDismissStartupCurtain();
                 });
             }
         });
@@ -1037,29 +1041,30 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.logo_mark);
         mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(96), dp(96));
+        mark.setAlpha(0f);
+        mark.setScaleX(0.92f);
+        mark.setScaleY(0.92f);
+        mark.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(480).start();
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(112), dp(112));
         elp.gravity = Gravity.CENTER_HORIZONTAL;
         box.addView(mark, elp);
-
-        TextView sub = new TextView(this);
-        sub.setText("Iniciando sua navegação...");
-        sub.setGravity(Gravity.CENTER);
-        sub.setTextColor(Color.parseColor("#9BA5B8"));
-        sub.setTextSize(12.5f);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.gravity = Gravity.CENTER_HORIZONTAL;
-        slp.topMargin = dp(10);
-        box.addView(sub, slp);
 
         f.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         f.setClickable(true);
         return f;
     }
 
+    private void maybeDismissStartupCurtain() {
+        if (!startupRailsReady || !startupHeroReady) return;
+        long elapsed = System.currentTimeMillis() - startupShownAt;
+        long waitMore = Math.max(0L, 1400L - elapsed);
+        handler.postDelayed(this::dismissStartupCurtain, waitMore);
+    }
+
     private void dismissStartupCurtain() {
         if (startupCurtainDismissed || startupCurtain == null) return;
         startupCurtainDismissed = true;
-        startupCurtain.animate().alpha(0f).setDuration(360).withEndAction(() -> startupCurtain.setVisibility(View.GONE)).start();
+        startupCurtain.animate().alpha(0f).setDuration(420).withEndAction(() -> startupCurtain.setVisibility(View.GONE)).start();
     }
 
     private LinearLayout buildExploreView() {
