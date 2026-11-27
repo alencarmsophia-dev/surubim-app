@@ -24,13 +24,75 @@ public class CloudSyncHelper {
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static long lastPushMs = 0L;
-    private static long lastPullMs = 0L;
-    private static volatile boolean hasPulledOnce = false;
+
+
+    public static String getLinkedTvCode(Context ctx) {
+        return ApiClient.prefs(ctx).getString("linked_tv_code", "").trim();
+    }
+
+    public static void setLinkedTvCode(Context ctx, String code) {
+        String c = code == null ? "" : code.replaceAll("[^0-9A-Za-z]", "").toUpperCase().trim();
+        ApiClient.prefs(ctx).edit().putString("linked_tv_code", c).apply();
+    }
+
+    public interface VerifyCallback {
+        void onResult(boolean ok, String message);
+    }
+
+    public static void verifyTvCodeAsync(final Context ctx, final String rawCode, final VerifyCallback cb) {
+        final String code = rawCode == null ? "" : rawCode.replaceAll("[^0-9A-Za-z]", "").toUpperCase().trim();
+        if (code.length() < 4) {
+            new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, "Digite o código de 6 dígitos da TV."));
+            return;
+        }
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                String tok = ApiClient.getToken(ctx);
+                if (tok == null || tok.isEmpty()) {
+                    new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, "Faça login novamente."));
+                    return;
+                }
+                JSONObject body = new JSONObject();
+                body.put("action", "tv_code_verify");
+                body.put("tv_code", code);
+                c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/sync").openConnection();
+                c.setRequestMethod("POST");
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(10000);
+                c.setDoOutput(true);
+                c.setRequestProperty("Authorization", "Bearer " + tok);
+                c.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                try (OutputStream os = c.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int codeHttp = c.getResponseCode();
+                InputStream is = (codeHttp >= 200 && codeHttp < 300) ? c.getInputStream() : c.getErrorStream();
+                String resp = "";
+                if (is != null) {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[2048]; int n;
+                    while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
+                    resp = baos.toString("UTF-8");
+                }
+                if (codeHttp >= 200 && codeHttp < 300) {
+                    setLinkedTvCode(ctx, code);
+                    new Handler(Looper.getMainLooper()).post(() -> cb.onResult(true, "TV vinculada! Código " + code + " salvo."));
+                } else {
+                    String err = "Código não encontrado na TV.";
+                    try { JSONObject j = new JSONObject(resp); if (j.has("error")) err = j.optString("error", err); } catch (Exception ignored) {}
+                    final String fErr = err;
+                    new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, fErr));
+                }
+            } catch (Exception e) {
+                new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, "Sem conexão com o servidor."));
+            } finally {
+                if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
+            }
+        }).start();
+    }
 
     public static void pullAsync(final Context ctx, final Runnable onUpdated) {
-        final long now = System.currentTimeMillis();
-        if (hasPulledOnce && now - lastPullMs < 20000L) return;
-        lastPullMs = now;
         final Context app = ctx.getApplicationContext();
         final String tok = ApiClient.prefs(app).getString("token", "");
         if (tok.isEmpty()) return;
@@ -49,7 +111,6 @@ public class CloudSyncHelper {
                 }
                 JSONObject j = new JSONObject(sb.toString());
                 JSONObject st = j.optJSONObject("state");
-                hasPulledOnce = true;
                 if (st != null && CatalogDb.get(app).importSyncJson(st)) {
                     if (onUpdated != null) MAIN.post(onUpdated);
                 }
@@ -59,16 +120,8 @@ public class CloudSyncHelper {
     }
 
     public static void pushAsync(final Context ctx) {
-        pushInternal(ctx, false);
-    }
-
-    public static void pushNowAsync(final Context ctx) {
-        pushInternal(ctx, true);
-    }
-
-    private static void pushInternal(final Context ctx, final boolean force) {
         final long now = System.currentTimeMillis();
-        if (!force && now - lastPushMs < 6000L) return;
+        if (now - lastPushMs < 6000L) return;
         lastPushMs = now;
         final Context app = ctx.getApplicationContext();
         final String tok = ApiClient.prefs(app).getString("token", "");
@@ -77,7 +130,6 @@ public class CloudSyncHelper {
             HttpURLConnection c = null;
             try {
                 JSONObject payload = CatalogDb.get(app).exportSyncJson();
-                payload.put("sync_replace", hasPulledOnce);
                 byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
                 c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/sync").openConnection();
                 c.setRequestMethod("POST");
@@ -112,6 +164,8 @@ public class CloudSyncHelper {
                 body.put("group", grp != null ? grp : "");
                 body.put("logo", logo != null ? logo : "");
                 body.put("series_name", seriesName != null ? seriesName : "");
+                String linkedCode = getLinkedTvCode(ctx);
+                if (!linkedCode.isEmpty()) body.put("tv_code", linkedCode);
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
 
                 CastResp resp = postCast(initialTok, bytes);
@@ -129,7 +183,7 @@ public class CloudSyncHelper {
                 final boolean ok = (resp.code == 200);
                 final String finalMsg;
                 if (ok) {
-                    finalMsg = "Enviado para sua TV — abrindo no Surubim TV...";
+                    finalMsg = "Enviado para sua TV — abra a tela inicial do Surubim na TV";
                 } else if (resp.error != null && !resp.error.isEmpty()) {
                     finalMsg = resp.error;
                 } else {

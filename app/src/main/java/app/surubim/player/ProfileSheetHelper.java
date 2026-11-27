@@ -124,6 +124,15 @@ public class ProfileSheetHelper {
         });
         addDivider(act, group);
 
+        String linkedTv = CloudSyncHelper.getLinkedTvCode(act);
+        String linkSub = linkedTv.isEmpty()
+                ? "Controlar TV de outra conta pelo código de 6 dígitos"
+                : ("TV vinculada  ·  Código " + linkedTv + " (toque para alterar)");
+        addRow(act, group, R.drawable.ic_cast, "Vincular TV de casa", linkSub, !linkedTv.isEmpty(), v -> {
+            dlg.dismiss();
+            showLinkTvDialog(act);
+        });
+        addDivider(act, group);
         addRow(act, group, R.drawable.ic_settings, "Configurações", "Reprodutor, controle parental e armazenamento", false, v -> {
             dlg.dismiss();
             Intent i = new Intent(act, SettingsActivity.class);
@@ -164,6 +173,39 @@ public class ProfileSheetHelper {
             dlg.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         dlg.show();
+    }
+
+
+    private static void showLinkTvDialog(Activity act) {
+        String cur = CloudSyncHelper.getLinkedTvCode(act);
+        android.widget.EditText inp = new android.widget.EditText(act);
+        inp.setHint("Ex: 482910");
+        inp.setText(cur);
+        inp.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        inp.setSingleLine(true);
+        android.widget.FrameLayout box = new android.widget.FrameLayout(act);
+        int pad = Math.round(20 * act.getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(inp);
+
+        androidx.appcompat.app.AlertDialog.Builder b = new androidx.appcompat.app.AlertDialog.Builder(act)
+                .setTitle("Vincular TV de casa")
+                .setMessage("Na Fire TV ou TV LG, abra Configurações → Vincular celular para ver o código de 6 dígitos da TV.")
+                .setView(box)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Vincular", (d, w) -> {
+                    String code = inp.getText().toString().trim();
+                    android.widget.Toast.makeText(act, "Verificando código da TV...", android.widget.Toast.LENGTH_SHORT).show();
+                    CloudSyncHelper.verifyTvCodeAsync(act, code, (ok, msg) ->
+                            android.widget.Toast.makeText(act, msg, android.widget.Toast.LENGTH_LONG).show());
+                });
+        if (!cur.isEmpty()) {
+            b.setNeutralButton("Desvincular", (d, w) -> {
+                CloudSyncHelper.setLinkedTvCode(act, "");
+                android.widget.Toast.makeText(act, "TV desvinculada. Voltando para a sua própria conta.", android.widget.Toast.LENGTH_SHORT).show();
+            });
+        }
+        b.show();
     }
 
     private static void addRow(Activity act, LinearLayout parent, int iconRes, String title, String sub, boolean gold, View.OnClickListener click) {
