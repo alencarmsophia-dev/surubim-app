@@ -92,6 +92,79 @@ public class CloudSyncHelper {
         }).start();
     }
 
+
+    public interface TvStatusCallback {
+        void onStatus(JSONObject status);
+    }
+
+    public static void fetchTvStatusAsync(final Context ctx, final TvStatusCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            HttpURLConnection c = null;
+            try {
+                String tok = ApiClient.prefs(app).getString("token", "");
+                if (tok.isEmpty()) { MAIN.post(() -> cb.onStatus(null)); return; }
+                String linked = getLinkedTvCode(app);
+                String q = linked.isEmpty() ? "" : ("&tv_code=" + java.net.URLEncoder.encode(linked, "UTF-8"));
+                c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/sync?action=tv_status" + q).openConnection();
+                c.setRequestMethod("GET");
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("Authorization", "Bearer " + tok);
+                if (c.getResponseCode() == 200) {
+                    java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                    try (java.io.InputStream is = c.getInputStream()) {
+                        byte[] buf = new byte[2048]; int n;
+                        while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
+                    }
+                    JSONObject j = new JSONObject(baos.toString("UTF-8"));
+                    final JSONObject st = j.optJSONObject("tv_status");
+                    MAIN.post(() -> cb.onStatus(st));
+                } else {
+                    MAIN.post(() -> cb.onStatus(null));
+                }
+            } catch (Exception e) {
+                MAIN.post(() -> cb.onStatus(null));
+            } finally {
+                if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    public static void sendTvControlAsync(final Context ctx, final String op, final long posMs, final long deltaMs, final CastCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            HttpURLConnection c = null;
+            try {
+                String tok = ApiClient.prefs(app).getString("token", "");
+                if (tok.isEmpty()) { if (cb != null) MAIN.post(() -> cb.onDone(false, "Faça login novamente.")); return; }
+                JSONObject body = new JSONObject();
+                body.put("action", "tv_control");
+                body.put("op", op);
+                body.put("pos_ms", Math.max(0L, posMs));
+                body.put("delta_ms", deltaMs);
+                String linked = getLinkedTvCode(app);
+                if (!linked.isEmpty()) body.put("tv_code", linked);
+                c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/sync").openConnection();
+                c.setRequestMethod("POST");
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setDoOutput(true);
+                c.setRequestProperty("Authorization", "Bearer " + tok);
+                c.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                try (OutputStream os = c.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                final boolean ok = (c.getResponseCode() >= 200 && c.getResponseCode() < 300);
+                if (cb != null) MAIN.post(() -> cb.onDone(ok, ok ? "Comando enviado para a TV" : "Não foi possível enviar o comando"));
+            } catch (Exception e) {
+                if (cb != null) MAIN.post(() -> cb.onDone(false, "Erro de conexão com a TV"));
+            } finally {
+                if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
+            }
+        });
+    }
+
     public static void pullAsync(final Context ctx, final Runnable onUpdated) {
         final Context app = ctx.getApplicationContext();
         final String tok = ApiClient.prefs(app).getString("token", "");
@@ -194,7 +267,15 @@ public class CloudSyncHelper {
                 } else {
                     finalMsg = "Não foi possível enviar para a TV (HTTP " + resp.code + ").";
                 }
-                if (cb != null) MAIN.post(() -> cb.onDone(ok, finalMsg));
+                MAIN.post(() -> {
+                    if (cb != null) cb.onDone(ok, finalMsg);
+                    if (ok && ctx instanceof android.app.Activity) {
+                        android.app.Activity a = (android.app.Activity) ctx;
+                        if (!a.isFinishing() && !a.isDestroyed()) {
+                            TvRemoteSheetHelper.show(a, title);
+                        }
+                    }
+                });
             } catch (Exception e) {
                 if (cb != null) MAIN.post(() -> cb.onDone(false, "Erro de conexão ao enviar para a TV."));
             }

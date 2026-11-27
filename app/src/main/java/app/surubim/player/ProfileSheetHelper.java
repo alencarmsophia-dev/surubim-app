@@ -128,6 +128,11 @@ public class ProfileSheetHelper {
         String linkSub = linkedTv.isEmpty()
                 ? "Controlar TV de outra conta pelo código de 6 dígitos"
                 : ("TV vinculada  ·  Código " + linkedTv + " (toque para alterar)");
+        addRow(act, group, R.drawable.ic_cast, "Controle remoto da TV", "Pausar, avançar e escolher o minuto exato na TV", true, v -> {
+            dlg.dismiss();
+            TvRemoteSheetHelper.show(act, null);
+        });
+        addDivider(act, group);
         addRow(act, group, R.drawable.ic_cast, "Vincular TV de casa", linkSub, !linkedTv.isEmpty(), v -> {
             dlg.dismiss();
             showLinkTvDialog(act);
