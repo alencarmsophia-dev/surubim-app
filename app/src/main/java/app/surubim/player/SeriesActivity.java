@@ -660,9 +660,14 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         return c;
     }
 
+    private static final Pattern CAT_PREFIX_RE = Pattern.compile("(?i)^(?:canais|canal|filmes|filme|s[eé]ries|s[eé]rie|tv|ao\\s+vivo)\\s*(?:[|\\-–—:•·/]+\\s*)+");
+
     private static String cleanGroup(String raw) {
         if (raw == null) return "";
         String c = LEAD_DOTS.matcher(raw).replaceFirst("").trim();
+        String stripped = CAT_PREFIX_RE.matcher(c).replaceFirst("").trim();
+        if (!stripped.isEmpty()) c = stripped;
+        c = LEAD_DOTS.matcher(c).replaceFirst("").trim();
         return c.isEmpty() ? raw.trim() : c;
     }
 

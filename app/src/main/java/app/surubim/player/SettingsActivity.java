@@ -28,6 +28,7 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -95,6 +96,9 @@ public class SettingsActivity extends AppCompatActivity {
         tvAccInfo.setPadding(0, dp(8), 0, 0);
         accCard.addView(tvAccInfo);
         col.addView(accCard);
+
+        col.addView(makeSec("CONECTAR SMART TV"));
+        addRow(col, "Ativar minha TV", "Digite o código de 6 dígitos da Fire TV ou TV LG", v -> showActivateTvDialog()).setText("Ativar");
 
         col.addView(makeSec("ATUALIZAÇÃO DO APLICATIVO"));
         valUpdate = addRow(col, "Atualizar aplicativo", "Verifica se há uma nova versão do Surubim", v -> checkAppUpdateNow());
@@ -196,15 +200,14 @@ public class SettingsActivity extends AppCompatActivity {
         SharedPreferences sp = ApiClient.prefs(this);
         String name = sp.getString("user_note", "").trim();
         String exp = formatExpiry(sp.getString("expires_at", ""));
-        String ver = "2.1";
+        String ver = "2.12";
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            ver = pi.versionName + " (build " + (Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode) + ")";
+            if (pi.versionName != null && !pi.versionName.isEmpty()) ver = pi.versionName;
         } catch (Exception ignored) {}
         tvAccInfo.setText("Usuário: " + sp.getString("username", "-")
                 + (name.isEmpty() ? "" : ("\nNome: " + name))
                 + "\nValidade: " + exp
-                + "\nCatálogo: " + sp.getString("pkg_name", "-") + " (v" + sp.getInt("version", 0) + ")"
                 + "\nVersão: v" + ver);
         valAspect.setText(ASPECT_LABELS[Math.max(0, Math.min(2, sp.getInt("pref_aspect", 0)))]);
         valBuffer.setText(BUFFER_LABELS[Math.max(0, Math.min(2, sp.getInt("pref_buffer", 0)))]);
@@ -327,6 +330,79 @@ public class SettingsActivity extends AppCompatActivity {
                     valUpdate.setText("Verificar");
                     Toast.makeText(this, "Não foi possível verificar atualizações agora.", Toast.LENGTH_SHORT).show();
                 });
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
+    }
+
+    private void showActivateTvDialog() {
+        final EditText et = new EditText(this);
+        et.setHint("000000");
+        et.setInputType(InputType.TYPE_CLASS_NUMBER);
+        et.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
+        et.setGravity(Gravity.CENTER);
+        et.setTextSize(22);
+        et.setLetterSpacing(0.25f);
+        et.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        et.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Ativar minha TV")
+                .setMessage("Informe o código de 6 dígitos exibido na tela da sua Fire TV ou TV LG:")
+                .setView(et)
+                .setPositiveButton("Ativar agora", (d, w) -> {
+                    String code = et.getText().toString().replaceAll("\\D", "").trim();
+                    if (code.length() != 6) {
+                        Toast.makeText(this, "Digite os 6 números exibidos na TV.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    approveTvCodeAsync(code);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void approveTvCodeAsync(final String code) {
+        final String tok = ApiClient.prefs(this).getString("token", "");
+        if (tok.isEmpty()) {
+            Toast.makeText(this, "Sessão expirada. Faça login novamente.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "Ativando TV...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                JSONObject body = new JSONObject();
+                body.put("action", "approve");
+                body.put("code", code);
+                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+
+                c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/qr").openConnection();
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("Authorization", "Bearer " + tok);
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                try (OutputStream os = c.getOutputStream()) { os.write(bytes); }
+
+                int status = c.getResponseCode();
+                java.io.InputStream is = (status >= 200 && status < 300) ? c.getInputStream() : c.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (is != null) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                        String line; while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                }
+                JSONObject res = sb.length() > 0 ? new JSONObject(sb.toString()) : new JSONObject();
+                final boolean ok = (status == 200 && res.optBoolean("ok", false));
+                final String msg = ok
+                        ? "TV ativada! Ela já vai entrar automaticamente na sua conta."
+                        : res.optString("error", "Código inválido ou expirado.");
+                runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Erro de conexão ao ativar a TV.", Toast.LENGTH_LONG).show());
             } finally {
                 if (c != null) c.disconnect();
             }
