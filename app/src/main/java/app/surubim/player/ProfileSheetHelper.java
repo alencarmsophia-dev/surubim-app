@@ -53,7 +53,7 @@ public class ProfileSheetHelper {
         sbg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         sbg.setStroke(dp(act, 1), Color.parseColor("#22FFFFFF"));
         sheet.setBackground(sbg);
-        sheet.setPadding(dp(act, 20), dp(12), dp(act, 20), dp(act, 24));
+        sheet.setPadding(dp(act, 20), dp(act, 12), dp(act, 20), dp(act, 24));
 
         // Alça superior minimalista
         View handle = new View(act);
@@ -108,7 +108,7 @@ public class ProfileSheetHelper {
         LinearLayout group = new LinearLayout(act);
         group.setOrientation(LinearLayout.VERTICAL);
         group.setBackgroundResource(R.drawable.bg_card);
-        group.setPadding(dp(act, 14), dp(4), dp(act, 14), dp(4));
+        group.setPadding(dp(act, 14), dp(act, 4), dp(act, 14), dp(act, 4));
 
         addRow(act, group, R.drawable.ic_profile, "Minha Conta", "Dados do acesso, validade e atualizações", false, v -> {
             dlg.dismiss();
