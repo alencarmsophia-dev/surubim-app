@@ -55,7 +55,7 @@ public class LoginActivity extends AppCompatActivity {
         brandRow.setOrientation(LinearLayout.HORIZONTAL);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.ic_brand_mark);
+        mark.setImageResource(R.drawable.logo_mark);
         brandRow.addView(mark, new LinearLayout.LayoutParams(dp(28), dp(28)));
         TextView brand = new TextView(this);
         brand.setText("SURUBIM");

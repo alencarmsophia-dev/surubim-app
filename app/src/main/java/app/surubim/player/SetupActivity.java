@@ -79,7 +79,7 @@ public class SetupActivity extends AppCompatActivity {
         FrameLayout emblem = new FrameLayout(this);
         emblem.setBackgroundResource(R.drawable.bg_emblem_ring);
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_brand_mark);
+        logo.setImageResource(R.drawable.logo_mark);
         emblem.addView(logo, new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER));
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(84), dp(84));
         elp.gravity = Gravity.CENTER_HORIZONTAL;

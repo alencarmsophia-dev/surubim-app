@@ -344,7 +344,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         topBar.setPadding(dp(18), dp(16), dp(18), dp(10));
 
         ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.ic_brand_mark);
+        mark.setImageResource(R.drawable.logo_mark);
         topBar.addView(mark, new LinearLayout.LayoutParams(dp(24), dp(24)));
 
         TextView brand = new TextView(this);
@@ -990,7 +990,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         FrameLayout emblem = new FrameLayout(this);
         emblem.setBackgroundResource(R.drawable.bg_emblem_ring);
         ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.ic_brand_mark);
+        mark.setImageResource(R.drawable.logo_mark);
         emblem.addView(mark, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(74), dp(74));
         elp.gravity = Gravity.CENTER_HORIZONTAL;
