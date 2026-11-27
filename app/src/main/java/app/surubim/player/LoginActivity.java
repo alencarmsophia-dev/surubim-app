@@ -3,6 +3,7 @@ package app.surubim.player;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.net.Uri;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.InputType;
@@ -21,6 +22,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.net.URLDecoder;
 
 public class LoginActivity extends AppCompatActivity {
     private EditText etUser, etPass;
@@ -32,9 +34,12 @@ public class LoginActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        String[] linkCreds = extractLinkCredentials(getIntent());
+        boolean hasLinkCreds = (linkCreds != null && (!linkCreds[0].isEmpty() || !linkCreds[1].isEmpty()));
+
         SharedPreferences sp = ApiClient.prefs(this);
-        if (!sp.getString("token", "").isEmpty() && !getIntent().getBooleanExtra("force_login", false)) {
-            boolean ready = ApiClient.prefs(this).getBoolean("catalog_ready", false);
+        if (!hasLinkCreds && !sp.getString("token", "").isEmpty() && !getIntent().getBooleanExtra("force_login", false)) {
+            boolean ready = sp.getBoolean("catalog_ready", false);
             startActivity(new Intent(this, ready ? MainActivity.class : SetupActivity.class));
             finish();
             return;
@@ -119,6 +124,58 @@ public class LoginActivity extends AppCompatActivity {
 
         setContentView(scroll);
         btnEnter.setOnClickListener(v -> doLogin());
+
+        if (hasLinkCreds) {
+            applyLinkCredentials(linkCreds);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String[] creds = extractLinkCredentials(intent);
+        if (creds != null && (!creds[0].isEmpty() || !creds[1].isEmpty())) {
+            applyLinkCredentials(creds);
+        }
+    }
+
+    private void applyLinkCredentials(String[] creds) {
+        if (creds[0] != null && !creds[0].isEmpty()) etUser.setText(creds[0]);
+        if (creds[1] != null && !creds[1].isEmpty()) etPass.setText(creds[1]);
+        if (!etUser.getText().toString().trim().isEmpty() && !etPass.getText().toString().isEmpty()) {
+            tvErr.setTextColor(Color.parseColor("#D9A441"));
+            tvErr.setText("Acesso preenchido pelo link — entrando...");
+            etUser.postDelayed(this::doLogin, 250);
+        }
+    }
+
+    private static String[] extractLinkCredentials(Intent intent) {
+        if (intent == null) return null;
+        Uri data = intent.getData();
+        if (data == null) return null;
+        String u = "", p = "";
+        try {
+            String qu = data.getQueryParameter("u");
+            String qp = data.getQueryParameter("p");
+            if (qu != null) u = qu.trim();
+            if (qp != null) p = qp.trim();
+        } catch (Exception ignored) {}
+        String frag = data.getEncodedFragment();
+        if ((u.isEmpty() || p.isEmpty()) && frag != null && !frag.isEmpty()) {
+            String cleanFrag = frag.startsWith("?") ? frag.substring(1) : frag;
+            for (String pair : cleanFrag.split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                String k = pair.substring(0, eq).trim();
+                String v = pair.substring(eq + 1);
+                try { v = URLDecoder.decode(v, "UTF-8"); } catch (Exception ignored) {}
+                if ("u".equalsIgnoreCase(k) && u.isEmpty()) u = v.trim();
+                else if ("p".equalsIgnoreCase(k) && p.isEmpty()) p = v.trim();
+            }
+        }
+        if (u.isEmpty() && p.isEmpty()) return null;
+        return new String[]{u, p};
     }
 
     private TextView makeLabel(String text) {
@@ -164,6 +221,7 @@ public class LoginActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     btnEnter.setEnabled(true);
                     pb.setVisibility(View.GONE);
+                    tvErr.setTextColor(Color.parseColor("#E06C6C"));
                     tvErr.setText(res.error != null ? res.error : "Usuário ou senha inválidos.");
                 });
                 return;
