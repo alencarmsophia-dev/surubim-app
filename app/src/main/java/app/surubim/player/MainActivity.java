@@ -129,6 +129,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private TextView tvDlStorage;
     private LinearLayout dlEmptyBox;
     private RecyclerView rvDownloads;
+    private TextView btnCleanDl;
     private DownloadsAdapter dlAdapter;
     private final List<CatalogDb.DownloadRecord> downloadList = new ArrayList<>();
 
@@ -162,7 +163,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         checkVersionAsync();
         checkMobileUpdateAsync();
         loadHomeContent();
-        new Thread(() -> { if (CatalogDb.get(this).purgeBlockedContentOnce(this)) runOnUiThread(this::loadHomeContent); }).start();
         CloudSyncHelper.pullAsync(this, this::loadHomeContent);
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
@@ -190,7 +190,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.postDelayed(heroTick, 6500);
         handler.removeCallbacks(noticePollTick);
         handler.postDelayed(noticePollTick, 90000);
-        CloudSyncHelper.pullAsync(this, this::loadHomeContent);
         if (activeTab == 4) refreshDownloads();
     }
 
@@ -820,6 +819,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         icP.setImageResource(R.drawable.ic_profile);
         pBtn.addView(icP, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
         pBtn.setOnClickListener(v -> ProfileSheetHelper.show(this));
+        btnCleanDl = new TextView(this);
+        btnCleanDl.setText("Limpar concluídos");
+        btnCleanDl.setTextColor(Color.parseColor("#D9A441"));
+        btnCleanDl.setTextSize(12);
+        btnCleanDl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnCleanDl.setPadding(dp(12), dp(7), dp(12), dp(7));
+        btnCleanDl.setBackgroundResource(R.drawable.bg_glass_btn);
+        btnCleanDl.setVisibility(View.GONE);
+        btnCleanDl.setOnClickListener(v -> confirmCleanCompletedDownloads());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.rightMargin = dp(10);
+        hdr.addView(btnCleanDl, clp);
+
         hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
         liveCatHubWrap.addView(hdr);
 
@@ -1306,11 +1318,44 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 downloadList.clear();
                 downloadList.addAll(list);
                 dlAdapter.notifyDataSetChanged();
-                tvDlStorage.setText(DownloadManagerHelper.formatBytes(bytes) + " usados no aparelho");
+                int completedCount = 0;
+                for (CatalogDb.DownloadRecord r : list) {
+                    if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) completedCount++;
+                }
+                String qtyTxt = list.isEmpty() ? "" : ("  ·  " + list.size() + (list.size() == 1 ? " vídeo" : " vídeos"));
+                tvDlStorage.setText(DownloadManagerHelper.formatBytes(bytes) + " usados no aparelho" + qtyTxt);
+                if (btnCleanDl != null) btnCleanDl.setVisibility(completedCount > 0 ? View.VISIBLE : View.GONE);
                 dlEmptyBox.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
                 rvDownloads.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
             });
         }).start();
+    }
+
+
+    private void confirmCleanCompletedDownloads() {
+        List<CatalogDb.DownloadRecord> done = new ArrayList<>();
+        long doneBytes = 0L;
+        for (CatalogDb.DownloadRecord r : downloadList) {
+            if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) {
+                done.add(r);
+                doneBytes += Math.max(0L, r.bytesDone);
+            }
+        }
+        if (done.isEmpty()) return;
+        String msg = "Remover " + done.size() + (done.size() == 1 ? " vídeo concluído" : " vídeos concluídos")
+                + " e liberar cerca de " + DownloadManagerHelper.formatBytes(doneBytes) + " do aparelho?";
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Liberar espaço")
+                .setMessage(msg)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Limpar", (d, w) -> {
+                    for (CatalogDb.DownloadRecord r : done) {
+                        DownloadManagerHelper.get(this).cancelOrDelete(r.url);
+                    }
+                    Toast.makeText(this, "Espaço liberado com sucesso", Toast.LENGTH_SHORT).show();
+                    refreshDownloads();
+                })
+                .show();
     }
 
     // ==================== 5. BUSCA GLOBAL (OVERLAY NO TOPO) ====================

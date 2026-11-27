@@ -74,7 +74,7 @@ public class PlayerActivity extends AppCompatActivity {
     private long scrubStartMs = 0L;
     private long pendingLiveScrubMs = -1L;
     private final Runnable liveScrubTask = () -> {
-        if (this.userSeeking && this.player != null && pendingLiveScrubMs >= 0 && (scrubPreview == null || !scrubPreview.isLocalMode())) {
+        if (this.userSeeking && player != null && pendingLiveScrubMs >= 0 && (scrubPreview == null || !scrubPreview.isLocalMode())) {
             player.setSeekParameters(SeekParameters.PREVIOUS_SYNC);
             player.seekTo(pendingLiveScrubMs);
             if (scrubPreview != null) scrubPreview.setOnlineHint("Prévia na tela");
@@ -98,7 +98,16 @@ public class PlayerActivity extends AppCompatActivity {
     private List<CatalogDb.Item> liveChannels, seriesEpisodes;
     private String[] qualLabels, qualUrls;
     private int qualIdx = 0;
-    private TextView btnQuality;
+    private TextView btnQuality, btnSleep;
+    private int sleepModeIdx = 0; // 0=Off, 1=30m, 2=60m, 3=90m, 4=Fim do ep.
+    private final String[] sleepLabels = {"Sleep", "30m", "60m", "90m", "Fim ep."};
+    private final long[] sleepDurationsMs = {0L, 30L * 60000L, 60L * 60000L, 90L * 60000L, 0L};
+    private final Runnable sleepExpireRunnable = () -> {
+        if (!isFinishing() && !isDestroyed()) {
+            Toast.makeText(PlayerActivity.this, "Sleep Timer concluído — reprodução encerrada", Toast.LENGTH_LONG).show();
+            finish();
+        }
+    };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideHudTask = this::hideHud;
@@ -377,6 +386,33 @@ public class PlayerActivity extends AppCompatActivity {
             LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
             qlp.leftMargin = dp(8);
             topBar.addView(btnQuality, qlp);
+
+        btnSleep = new TextView(this);
+        btnSleep.setText(sleepLabels[0]);
+        btnSleep.setGravity(Gravity.CENTER);
+        btnSleep.setTextColor(Color.parseColor("#CFD6E4"));
+        btnSleep.setTextSize(11.5f);
+        btnSleep.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        btnSleep.setBackgroundResource(R.drawable.bg_glass_btn);
+        btnSleep.setPadding(dp(11), 0, dp(11), 0);
+        btnSleep.setOnClickListener(v -> {
+            handler.removeCallbacks(sleepExpireRunnable);
+            sleepModeIdx = (sleepModeIdx + 1) % sleepLabels.length;
+            btnSleep.setText(sleepLabels[sleepModeIdx]);
+            btnSleep.setTextColor(sleepModeIdx == 0 ? Color.parseColor("#CFD6E4") : Color.parseColor("#D9A441"));
+            if (sleepDurationsMs[sleepModeIdx] > 0L) {
+                handler.postDelayed(sleepExpireRunnable, sleepDurationsMs[sleepModeIdx]);
+                Toast.makeText(this, "Sleep Timer: desliga em " + sleepLabels[sleepModeIdx], Toast.LENGTH_SHORT).show();
+            } else if (sleepModeIdx == 4) {
+                Toast.makeText(this, "Sleep Timer: encerra ao fim deste vídeo", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Sleep Timer desativado", Toast.LENGTH_SHORT).show();
+            }
+            resetHudTimer();
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        slp.leftMargin = dp(8);
+        topBar.addView(btnSleep, slp);
         }
         addTopIcon(topBar, btnCastTop);
 
@@ -812,6 +848,11 @@ public class PlayerActivity extends AppCompatActivity {
                         }
                         CloudSyncHelper.pushNowAsync(PlayerActivity.this);
                     }
+                    if (sleepModeIdx == 4) {
+                        Toast.makeText(PlayerActivity.this, "Sleep Timer: vídeo concluído", Toast.LENGTH_SHORT).show();
+                        finish();
+                        return;
+                    }
                     if (ApiClient.prefs(PlayerActivity.this).getBoolean("pref_auto_next", true)
                             && currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
                         playNextEp();
@@ -942,6 +983,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        handler.removeCallbacks(sleepExpireRunnable);
         handler.removeCallbacksAndMessages(null);
         if (scrubPreview != null) { scrubPreview.release(); scrubPreview = null; }
         savePos();
