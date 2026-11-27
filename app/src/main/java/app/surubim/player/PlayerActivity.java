@@ -1,6 +1,11 @@
 package app.surubim.player;
 
 import android.content.SharedPreferences;
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
@@ -70,15 +75,24 @@ public class PlayerActivity extends AppCompatActivity {
     private String currentUrl, currentTitle, currentGroup, currentLogo, seriesName;
     private String prevLiveUrl, prevLiveTitle, prevLiveLogo, prevLiveGroup;
     private int currentType, resizeModeIndex = 0, liveIndex = -1, epIndex = -1, retryCount = 0;
+    private long lastGoodPos = 0L;
+    private boolean stalledOrErrored = false;
+    private ConnectivityManager.NetworkCallback netCallback;
     private List<CatalogDb.Item> liveChannels, seriesEpisodes;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideHudTask = this::hideHud;
+    private final Runnable bufferingWatchdog = () -> {
+        if (player != null && !isFinishing() && !isDestroyed() && player.getPlaybackState() == Player.STATE_BUFFERING) {
+            triggerSmartReconnect("Conexão instável — reconectando...");
+        }
+    };
     private final Runnable progressTick = new Runnable() {
         @Override
         public void run() {
             if (hudVisible && player != null && currentType != 0 && !userSeeking) {
                 long pos = Math.max(0, player.getCurrentPosition());
+                if (pos > 3000) lastGoodPos = pos;
                 long dur = Math.max(0, player.getDuration());
                 if (dur > 0) {
                     seekBar.setMax((int) Math.min(Integer.MAX_VALUE, dur / 1000L));
@@ -569,49 +583,138 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void initPlayer() {
         int bp = ApiClient.prefs(this).getInt("pref_buffer", 0);
-        // Otimizado para início rápido no celular (800ms no perfil Rápido!)
-        int minB = bp == 2 ? 20000 : (bp == 1 ? 12000 : 8000);
-        int maxB = bp == 2 ? 45000 : (bp == 1 ? 30000 : 20000);
-        int playB = bp == 2 ? 2500 : (bp == 1 ? 1400 : 800);
-        int rebufB = bp == 2 ? 4500 : (bp == 1 ? 2800 : 1800);
-        int bufBytes = (bp == 2 ? 28 : (bp == 1 ? 20 : 14)) * 1024 * 1024;
+        // Buffer inteligente separado por tipo:
+        // - Filmes/Séries: início rápido (1.2s-2.6s) + reserva profunda de 30s a 90s adiante + 15s para trás
+        // - Ao Vivo: zapping rápido + colchão anti-oscilação (12s a 35s)
+        int minB, maxB, playB, rebufB, bufBytes, backB;
+        if (currentType == 0) {
+            minB = bp == 2 ? 22000 : (bp == 1 ? 16000 : 12000);
+            maxB = bp == 2 ? 45000 : (bp == 1 ? 38000 : 32000);
+            playB = bp == 2 ? 2800 : (bp == 1 ? 1800 : 1200);
+            rebufB = bp == 2 ? 5000 : (bp == 1 ? 3800 : 3000);
+            bufBytes = (bp == 2 ? 32 : 24) * 1024 * 1024;
+            backB = 0;
+        } else {
+            minB = bp == 2 ? 45000 : (bp == 1 ? 35000 : 30000);
+            maxB = bp == 2 ? 120000 : (bp == 1 ? 95000 : 80000);
+            playB = bp == 2 ? 2600 : (bp == 1 ? 1800 : 1200);
+            rebufB = bp == 2 ? 5500 : (bp == 1 ? 4200 : 3500);
+            bufBytes = (bp == 2 ? 80 : 64) * 1024 * 1024;
+            backB = 15000;
+        }
+
         DefaultLoadControl lc = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(minB, maxB, playB, rebufB)
+                .setBackBuffer(backB, true)
                 .setTargetBufferBytes(bufBytes)
-                .setPrioritizeTimeOverSizeThresholds(true)
+                .setPrioritizeTimeOverSizeThresholds(false)
                 .build();
+
         DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(8000).setReadTimeoutMs(14000)
-                .setUserAgent("Mozilla/5.0 (Linux; Android) Surubim/2.3");
-        player = new ExoPlayer.Builder(this).setLoadControl(lc)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, hf))).build();
+                .setConnectTimeoutMs(12000)
+                .setReadTimeoutMs(18000)
+                .setKeepPostFor302Redirects(true)
+                .setUserAgent("Mozilla/5.0 (Linux; Android) Surubim/2.7");
+
+        DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, hf))
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6));
+
+        DefaultRenderersFactory rf = new DefaultRenderersFactory(this)
+                .setEnableDecoderFallback(true);
+
+        player = new ExoPlayer.Builder(this, rf)
+                .setLoadControl(lc)
+                .setMediaSourceFactory(msf)
+                .build();
         playerView.setPlayer(player);
+
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_BUFFERING) pbBuffering.setVisibility(View.VISIBLE);
-                else if (state == Player.STATE_READY) { pbBuffering.setVisibility(View.GONE); retryCount = 0; updatePlayIcon(); }
-                else if (state == Player.STATE_ENDED) {
+                if (state == Player.STATE_BUFFERING) {
+                    pbBuffering.setVisibility(View.VISIBLE);
+                    handler.removeCallbacks(bufferingWatchdog);
+                    handler.postDelayed(bufferingWatchdog, 14000);
+                } else if (state == Player.STATE_READY) {
                     pbBuffering.setVisibility(View.GONE);
+                    handler.removeCallbacks(bufferingWatchdog);
+                    retryCount = 0;
+        stalledOrErrored = false;
+        lastGoodPos = 0L;
+                    stalledOrErrored = false;
+                    updatePlayIcon();
+                } else if (state == Player.STATE_ENDED) {
+                    pbBuffering.setVisibility(View.GONE);
+                    handler.removeCallbacks(bufferingWatchdog);
                     if (ApiClient.prefs(PlayerActivity.this).getBoolean("pref_auto_next", true)
                             && currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
                         playNextEp();
                     }
                 }
             }
+
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
-                if (retryCount < 2) {
-                    retryCount++;
-                    Toast.makeText(PlayerActivity.this, "Reconectando (" + retryCount + "/2)...", Toast.LENGTH_SHORT).show();
-                    handler.postDelayed(() -> { if (player != null) { player.prepare(); player.play(); } }, 1500);
-                } else {
-                    pbBuffering.setVisibility(View.GONE);
-                    Toast.makeText(PlayerActivity.this, "Não foi possível reproduzir este conteúdo.", Toast.LENGTH_LONG).show();
+                handler.removeCallbacks(bufferingWatchdog);
+                if (player != null && currentType != 0) {
+                    long cur = player.getCurrentPosition();
+                    if (cur > 3000) lastGoodPos = cur;
                 }
+                triggerSmartReconnect(null);
             }
         });
+
+        registerNetworkWatcher();
+    }
+
+    private void registerNetworkWatcher() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            netCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    handler.post(() -> {
+                        if (stalledOrErrored && player != null && !isFinishing() && !isDestroyed()) {
+                            retryCount = 0;
+        stalledOrErrored = false;
+        lastGoodPos = 0L;
+                            triggerSmartReconnect("Conexão restabelecida — retomando...");
+                        }
+                    });
+                }
+            };
+            cm.registerDefaultNetworkCallback(netCallback);
+        } catch (Exception ignored) {}
+    }
+
+    private void triggerSmartReconnect(String customMsg) {
+        if (player == null || currentUrl == null || isFinishing() || isDestroyed()) return;
+        stalledOrErrored = true;
+        if (retryCount < 6) {
+            retryCount++;
+            long delay = Math.min(5000L, 1000L * retryCount);
+            if (customMsg != null) {
+                Toast.makeText(this, customMsg, Toast.LENGTH_SHORT).show();
+            } else if (retryCount <= 3) {
+                Toast.makeText(this, "Oscilação de rede — reconectando (" + retryCount + "/6)...", Toast.LENGTH_SHORT).show();
+            }
+            pbBuffering.setVisibility(View.VISIBLE);
+            handler.postDelayed(() -> {
+                if (player == null || isFinishing() || isDestroyed()) return;
+                player.stop();
+                player.setMediaItem(MediaItem.fromUri(currentUrl));
+                player.prepare();
+                if (currentType != 0 && lastGoodPos > 3000) {
+                    player.seekTo(lastGoodPos);
+                }
+                player.play();
+            }, delay);
+        } else {
+            pbBuffering.setVisibility(View.GONE);
+            Toast.makeText(this, "Sinal indisponível no momento. Aguardando rede ou toque em Voltar.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void playUrl(String title, String url, String logo, String grp) {
@@ -619,6 +722,8 @@ public class PlayerActivity extends AppCompatActivity {
         currentTitle = title; currentUrl = url; currentLogo = logo;
         if (grp != null && !grp.isEmpty()) currentGroup = grp;
         retryCount = 0;
+        stalledOrErrored = false;
+        lastGoodPos = 0L;
         tvTitle.setText(title != null ? title : "");
         pbBuffering.setVisibility(View.VISIBLE);
 
@@ -660,6 +765,13 @@ public class PlayerActivity extends AppCompatActivity {
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
         savePos();
+        try {
+            if (netCallback != null) {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(netCallback);
+                netCallback = null;
+            }
+        } catch (Exception ignored) {}
         if (player != null) { player.release(); player = null; }
     }
 
