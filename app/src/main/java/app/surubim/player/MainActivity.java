@@ -163,7 +163,21 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         checkMobileUpdateAsync();
         loadHomeContent();
         CloudSyncHelper.pullAsync(this, this::loadHomeContent);
-        selectTab(0);
+        int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
+        selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.hasExtra("open_tab")) {
+            int tab = intent.getIntExtra("open_tab", 0);
+            if (tab >= 0 && tab <= 4) {
+                selectTab(tab);
+                if (tab == 4) refreshDownloads();
+            }
+        }
     }
 
     @Override

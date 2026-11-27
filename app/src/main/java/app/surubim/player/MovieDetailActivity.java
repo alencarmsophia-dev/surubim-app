@@ -577,6 +577,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             Toast.makeText(this, "Este formato de transmissão não suporta download direto.", Toast.LENGTH_LONG).show();
             return;
         }
+        DownloadManagerHelper.ensureNotificationPermission(this);
         dm.enqueue(1, movieTitle, movieUrl, movieLogo, movieGroup, "", 0, 0);
         Toast.makeText(this, "Download iniciado — acompanhe em Downloads", Toast.LENGTH_SHORT).show();
     }

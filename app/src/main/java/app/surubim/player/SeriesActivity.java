@@ -649,6 +649,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             Toast.makeText(this, "Este episódio não suporta download direto.", Toast.LENGTH_SHORT).show();
             return;
         }
+        DownloadManagerHelper.ensureNotificationPermission(this);
         dm.enqueue(2, epLabel, ep.url, seriesLogo, ep.grp, seriesName, ep.season, ep.episode);
         Toast.makeText(this, "Baixando " + epLabel, Toast.LENGTH_SHORT).show();
     }
