@@ -224,7 +224,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         btnCast.setOrientation(LinearLayout.VERTICAL);
         btnCast.setGravity(Gravity.CENTER);
         btnCast.setPadding(dp(16), dp(8), dp(16), dp(8));
-        btnCast.setOnClickListener(v -> ExternalPlayerHelper.show(this, movieTitle, movieUrl));
+        btnCast.setOnClickListener(v -> ExternalPlayerHelper.show(this, movieTitle, movieUrl, 1, movieGroup, movieLogo, ""));
         ImageView icCast = new ImageView(this);
         icCast.setImageResource(R.drawable.ic_cast);
         icCast.setColorFilter(Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);
@@ -573,6 +573,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             CatalogDb.Item tmp = new CatalogDb.Item();
             tmp.type = 1; tmp.name = movieTitle; tmp.url = movieUrl; tmp.logo = movieLogo; tmp.grp = movieGroup;
             boolean nowFav = CatalogDb.get(this).toggleFavorite(tmp);
+            CloudSyncHelper.pushAsync(this);
             runOnUiThread(() -> {
                 ivFavIcon.setImageResource(nowFav ? R.drawable.ic_check : R.drawable.ic_plus);
                 ivFavIcon.setColorFilter(nowFav ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);

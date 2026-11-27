@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 import android.database.sqlite.SQLiteStatement;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
@@ -885,5 +886,99 @@ public class CatalogDb extends SQLiteOpenHelper {
         r.bytesTotal = c.getLong(11);
         r.updatedAt = c.getLong(12);
         return r;
+    }
+
+    public JSONObject exportSyncJson() {
+        JSONObject out = new JSONObject();
+        JSONArray favs = new JSONArray();
+        JSONArray progs = new JSONArray();
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            try (Cursor c = db.rawQuery("SELECT item_key,type,name,url,logo,grp,added_at FROM favorites ORDER BY added_at DESC LIMIT 60", null)) {
+                while (c.moveToNext()) {
+                    JSONObject o = new JSONObject();
+                    o.put("k", c.getString(0));
+                    o.put("t", c.getInt(1));
+                    o.put("n", c.getString(2));
+                    o.put("u", c.getString(3));
+                    o.put("l", c.getString(4));
+                    o.put("g", c.getString(5));
+                    o.put("at", c.getLong(6));
+                    favs.put(o);
+                }
+            }
+            try (Cursor c = db.rawQuery("SELECT url,pos_ms,dur_ms,updated_at FROM progress WHERE pos_ms>5000 ORDER BY updated_at DESC LIMIT 30", null)) {
+                while (c.moveToNext()) {
+                    JSONObject o = new JSONObject();
+                    o.put("u", c.getString(0));
+                    o.put("pos", c.getLong(1));
+                    o.put("dur", c.getLong(2));
+                    o.put("at", c.getLong(3));
+                    progs.put(o);
+                }
+            }
+            out.put("favorites", favs);
+            out.put("progress", progs);
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public boolean importSyncJson(JSONObject state) {
+        if (state == null) return false;
+        boolean changed = false;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            JSONArray favs = state.optJSONArray("favorites");
+            if (favs != null && favs.length() > 0) {
+                for (int i = 0; i < favs.length(); i++) {
+                    JSONObject o = favs.optJSONObject(i);
+                    if (o == null) continue;
+                    String k = o.optString("k", "");
+                    String n = o.optString("n", "");
+                    if (k.isEmpty() || n.isEmpty()) continue;
+                    ContentValues cv = new ContentValues();
+                    cv.put("item_key", k);
+                    cv.put("type", o.optInt("t", 1));
+                    cv.put("name", n);
+                    cv.put("url", o.optString("u", ""));
+                    cv.put("logo", o.optString("l", ""));
+                    cv.put("grp", o.optString("g", ""));
+                    cv.put("added_at", o.optLong("at", System.currentTimeMillis()));
+                    db.insertWithOnConflict("favorites", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+                    changed = true;
+                }
+            }
+            JSONArray progs = state.optJSONArray("progress");
+            if (progs != null && progs.length() > 0) {
+                for (int i = 0; i < progs.length(); i++) {
+                    JSONObject o = progs.optJSONObject(i);
+                    if (o == null) continue;
+                    String u = o.optString("u", "");
+                    long pos = o.optLong("pos", 0);
+                    long dur = o.optLong("dur", 0);
+                    long at = o.optLong("at", 0);
+                    if (u.isEmpty() || pos <= 5000) continue;
+                    long localAt = 0;
+                    try (Cursor c = db.rawQuery("SELECT updated_at FROM progress WHERE url=? LIMIT 1", new String[]{u})) {
+                        if (c.moveToFirst()) localAt = c.getLong(0);
+                    }
+                    if (at > localAt) {
+                        ContentValues cv = new ContentValues();
+                        cv.put("url", u);
+                        cv.put("pos_ms", pos);
+                        cv.put("dur_ms", dur);
+                        cv.put("updated_at", at);
+                        db.insertWithOnConflict("progress", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                        changed = true;
+                    }
+                }
+            }
+            db.setTransactionSuccessful();
+        } catch (Exception ignored) {
+        } finally {
+            db.endTransaction();
+        }
+        return changed;
     }
 }

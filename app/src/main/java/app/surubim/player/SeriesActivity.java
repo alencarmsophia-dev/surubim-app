@@ -556,7 +556,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         if (ep == null && !allEpisodes.isEmpty()) ep = allEpisodes.get(0);
         if (ep != null) {
             String lbl = String.format("%s · T%02dE%02d", seriesName, Math.max(1, ep.season), Math.max(1, ep.episode));
-            ExternalPlayerHelper.show(this, lbl, ep.url);
+            ExternalPlayerHelper.show(this, lbl, ep.url, 2, ep.grp, seriesLogo, seriesName);
         }
     }
 
@@ -567,6 +567,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             tmp.logo = seriesLogo; tmp.grp = seriesGroup;
             tmp.url = allEpisodes.isEmpty() ? "" : allEpisodes.get(0).url;
             boolean nowFav = CatalogDb.get(this).toggleFavorite(tmp);
+            CloudSyncHelper.pushAsync(this);
             runOnUiThread(() -> {
                 ivFavIcon.setImageResource(nowFav ? R.drawable.ic_check : R.drawable.ic_plus);
                 ivFavIcon.setColorFilter(nowFav ? Color.parseColor("#D9A441") : Color.WHITE, PorterDuff.Mode.SRC_IN);
@@ -793,7 +794,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             h.itemView.setOnClickListener(v -> launchEpisode(ep));
             h.itemView.setOnLongClickListener(v -> {
                 String lbl = String.format("%s · T%02dE%02d", seriesName, Math.max(1, ep.season), Math.max(1, ep.episode));
-                ExternalPlayerHelper.show(SeriesActivity.this, lbl, ep.url);
+                ExternalPlayerHelper.show(SeriesActivity.this, lbl, ep.url, 2, ep.grp, seriesLogo, seriesName);
                 return true;
             });
             h.dlBtn.setOnClickListener(v -> onEpisodeDownloadClick(ep));

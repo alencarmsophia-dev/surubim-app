@@ -32,6 +32,11 @@ public class ExternalPlayerHelper {
     private static final String PKG_VLC = "org.videolan.vlc";
 
     public static void show(final Activity act, final String title, final String url) {
+        show(act, title, url, 1, "", "", "");
+    }
+
+    public static void show(final Activity act, final String title, final String url, final int type,
+                            final String grp, final String logo, final String seriesName) {
         if (act == null || act.isFinishing() || url == null || url.trim().isEmpty()) {
             if (act != null) Toast.makeText(act, "Link indisponível para este conteúdo.", Toast.LENGTH_SHORT).show();
             return;
@@ -63,7 +68,15 @@ public class ExternalPlayerHelper {
         sub.setPadding(0, dp(act, 4), 0, dp(act, 14));
         card.addView(sub);
 
-        addOption(act, card, R.drawable.ic_cast, "Web Video Caster", "Transmitir para TV, Chromecast ou DLNA", true, v -> {
+        addOption(act, card, R.drawable.ic_live, "Abrir na minha TV (Surubim)", "Envia direto para sua Fire TV ou TV LG logada", true, v -> {
+            dlg.dismiss();
+            Toast.makeText(act, "Enviando para sua TV...", Toast.LENGTH_SHORT).show();
+            CloudSyncHelper.sendToTvAsync(act, title, url, type, grp, logo, seriesName, (ok, msg) ->
+                    Toast.makeText(act, msg, Toast.LENGTH_LONG).show());
+        });
+        addDivider(act, card);
+
+        addOption(act, card, R.drawable.ic_cast, "Web Video Caster", "Transmitir para TV, Chromecast ou DLNA", false, v -> {
             dlg.dismiss();
             openInPackage(act, PKG_WVC, "Web Video Caster", title, url);
         });

@@ -79,6 +79,9 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean stalledOrErrored = false;
     private ConnectivityManager.NetworkCallback netCallback;
     private List<CatalogDb.Item> liveChannels, seriesEpisodes;
+    private String[] qualLabels, qualUrls;
+    private int qualIdx = 0;
+    private TextView btnQuality;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideHudTask = this::hideHud;
@@ -117,6 +120,8 @@ public class PlayerActivity extends AppCompatActivity {
         currentGroup = getIntent().getStringExtra("group");
         currentLogo = getIntent().getStringExtra("logo");
         seriesName = getIntent().getStringExtra("series_name");
+        qualLabels = getIntent().getStringArrayExtra("qual_labels");
+        qualUrls = getIntent().getStringArrayExtra("qual_urls");
 
         if (currentType == 0) {
             SharedPreferences sp = ApiClient.prefs(this);
@@ -269,9 +274,29 @@ public class PlayerActivity extends AppCompatActivity {
         applyAspect();
         ImageButton btnCastTop = makeIconBtn(R.drawable.ic_cast, v -> {
             if (player != null) player.pause();
-            ExternalPlayerHelper.show(this, currentTitle, currentUrl);
+            ExternalPlayerHelper.show(this, currentTitle, currentUrl, currentType, currentGroup, currentLogo, seriesName != null ? seriesName : "");
             resetHudTimer();
         });
+        if (currentType == 0 && qualLabels != null && qualUrls != null && qualLabels.length > 1) {
+            btnQuality = new TextView(this);
+            btnQuality.setText(qualLabels[0]);
+            btnQuality.setGravity(Gravity.CENTER);
+            btnQuality.setTextColor(Color.parseColor("#D9A441"));
+            btnQuality.setTextSize(11.5f);
+            btnQuality.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            btnQuality.setBackgroundResource(R.drawable.bg_glass_btn);
+            btnQuality.setPadding(dp(12), 0, dp(12), 0);
+            btnQuality.setOnClickListener(v -> {
+                qualIdx = (qualIdx + 1) % qualLabels.length;
+                btnQuality.setText(qualLabels[qualIdx]);
+                Toast.makeText(this, "Qualidade: " + qualLabels[qualIdx], Toast.LENGTH_SHORT).show();
+                playUrl(currentTitle, qualUrls[qualIdx], currentLogo, currentGroup);
+                resetHudTimer();
+            });
+            LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+            qlp.leftMargin = dp(8);
+            topBar.addView(btnQuality, qlp);
+        }
         addTopIcon(topBar, btnCastTop);
 
         btnAspect = makeIconBtn(R.drawable.ic_aspect, v -> {
@@ -752,7 +777,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (player != null && currentType != 0 && currentUrl != null) {
             long pos = player.getCurrentPosition();
             long dur = player.getDuration();
-            if (pos > 5000 && dur > 0) CatalogDb.get(this).saveProgress(currentUrl, pos, dur);
+            if (pos > 5000 && dur > 0) { CatalogDb.get(this).saveProgress(currentUrl, pos, dur); CloudSyncHelper.pushAsync(this); }
         }
     }
 

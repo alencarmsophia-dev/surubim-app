@@ -114,7 +114,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private LiveChannelAdapter liveChannelAdapter;
     private final List<CatalogDb.CategoryCount> liveCategories = new ArrayList<>();
     private final List<CatalogDb.Item> liveCategoryChannelsAll = new ArrayList<>();
-    private final List<CatalogDb.Item> liveCategoryChannelsShown = new ArrayList<>();
+    private final List<ChannelGrouper.GroupedChannel> liveCategoryChannelsShown = new ArrayList<>();
     private String currentLiveCategory = null;
 
     // Filmes / Séries — Carrosséis curados por gênero (sem botões de filtro, estilo streaming)
@@ -160,6 +160,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         checkVersionAsync();
         checkMobileUpdateAsync();
         loadHomeContent();
+        CloudSyncHelper.pullAsync(this, this::loadHomeContent);
         selectTab(0);
     }
 
@@ -637,6 +638,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         heroPlayBtn.setOnClickListener(v -> openItem(it));
         heroFavBtn.setOnClickListener(v -> new Thread(() -> {
             boolean nowFav = CatalogDb.get(this).toggleFavorite(it);
+            CloudSyncHelper.pushAsync(this);
             runOnUiThread(() -> {
                 updateHeroFavVisual(nowFav);
                 Toast.makeText(this, nowFav ? "Salvo na Minha Lista" : "Removido da Minha Lista", Toast.LENGTH_SHORT).show();
@@ -972,10 +974,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void applyLiveChannelFilter(String q) {
         String low = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        List<ChannelGrouper.GroupedChannel> grouped = ChannelGrouper.group(liveCategoryChannelsAll);
         liveCategoryChannelsShown.clear();
-        for (CatalogDb.Item it : liveCategoryChannelsAll) {
-            if (low.isEmpty() || (it.name != null && it.name.toLowerCase(Locale.ROOT).contains(low))) {
-                liveCategoryChannelsShown.add(it);
+        for (ChannelGrouper.GroupedChannel gc : grouped) {
+            if (low.isEmpty() || gc.displayName.toLowerCase(Locale.ROOT).contains(low)) {
+                liveCategoryChannelsShown.add(gc);
             }
         }
         liveChannelAdapter.notifyDataSetChanged();
@@ -1708,11 +1711,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
-            CatalogDb.Item it = liveCategoryChannelsShown.get(pos);
-            h.tvName.setText(it.name);
-            h.tvMono.setText(extractMonogram(it.name));
-            String q = detectQuality(it.name);
-            h.tvQual.setText(q.isEmpty() ? "AO VIVO" : ("AO VIVO  ·  " + q));
+            ChannelGrouper.GroupedChannel gc = liveCategoryChannelsShown.get(pos);
+            CatalogDb.Item it = gc.primary;
+            h.tvName.setText(gc.displayName);
+            h.tvMono.setText(extractMonogram(gc.displayName));
+            h.tvQual.setText("AO VIVO  ·  " + gc.summary);
 
             if (it.logo != null && it.logo.startsWith("http")) {
                 ImageLoader.get(MainActivity.this).load(it.logo, h.ivLogo);
@@ -1731,6 +1734,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
             h.ivFav.setOnClickListener(v -> new Thread(() -> {
                 boolean now = CatalogDb.get(MainActivity.this).toggleFavorite(it);
+                CloudSyncHelper.pushAsync(MainActivity.this);
                 runOnUiThread(() -> {
                     h.ivFav.setImageResource(now ? R.drawable.ic_star_filled : R.drawable.ic_star);
                     if (!now) h.ivFav.setColorFilter(Color.parseColor("#6D778B"), PorterDuff.Mode.SRC_IN);
@@ -1739,7 +1743,17 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 });
             }).start());
 
-            h.itemView.setOnClickListener(v -> openItem(it));
+            h.itemView.setOnClickListener(v -> {
+                Intent i = new Intent(MainActivity.this, PlayerActivity.class);
+                i.putExtra("title", gc.displayName);
+                i.putExtra("url", it.url);
+                i.putExtra("type", 0);
+                i.putExtra("group", it.grp);
+                i.putExtra("logo", it.logo);
+                i.putExtra("qual_labels", gc.qualLabels);
+                i.putExtra("qual_urls", gc.qualUrls);
+                startActivity(i);
+            });
         }
 
         @Override
