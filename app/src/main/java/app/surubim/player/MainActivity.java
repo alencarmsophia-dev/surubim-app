@@ -163,15 +163,34 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         checkVersionAsync();
         checkMobileUpdateAsync();
         loadHomeContent();
+        handlePairDeepLink(getIntent());
         CloudSyncHelper.pullAsync(this, this::loadHomeContent);
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
+    }
+
+
+    private void handlePairDeepLink(Intent intent) {
+        if (intent == null) return;
+        Uri uri = intent.getData();
+        if (uri == null) return;
+        if ("surubim".equals(uri.getScheme()) && "vincular".equals(uri.getHost())) {
+            String rawCode = uri.getQueryParameter("code");
+            final String code = rawCode == null ? "" : rawCode.replaceAll("[^0-9A-Za-z]", "").toUpperCase();
+            intent.setData(null);
+            handler.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    TvRemoteSheetHelper.autoLinkFromDeepLink(MainActivity.this, code);
+                }
+            }, 220);
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        handlePairDeepLink(intent);
         if (intent != null && intent.hasExtra("open_tab")) {
             int tab = intent.getIntExtra("open_tab", 0);
             if (tab >= 0 && tab <= 4) {
