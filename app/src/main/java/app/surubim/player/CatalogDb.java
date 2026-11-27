@@ -1032,7 +1032,7 @@ public class CatalogDb extends SQLiteOpenHelper {
      */
     public boolean purgeBlockedContentOnce(Context ctx) {
         if (ctx == null) return false;
-        if (ApiClient.prefs(ctx).getInt("catalog_clean_ver", 0) >= 1) return false;
+        if (ApiClient.prefs(ctx).getInt("catalog_clean_ver", 0) >= 2) return false;
         SQLiteDatabase db = getWritableDatabase();
         Map<String, Boolean> grpCache = new HashMap<>();
         List<Long> toDelete = new ArrayList<>();
@@ -1069,7 +1069,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             }
             try { rebuildSeriesIndex(db); } catch (Exception ignored) {}
         }
-        ApiClient.prefs(ctx).edit().putInt("catalog_clean_ver", 1).apply();
+        ApiClient.prefs(ctx).edit().putInt("catalog_clean_ver", 2).apply();
         return !toDelete.isEmpty();
     }
 }
