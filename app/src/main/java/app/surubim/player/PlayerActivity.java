@@ -647,8 +647,6 @@ public class PlayerActivity extends AppCompatActivity {
                     pbBuffering.setVisibility(View.GONE);
                     handler.removeCallbacks(bufferingWatchdog);
                     retryCount = 0;
-        stalledOrErrored = false;
-        lastGoodPos = 0L;
                     stalledOrErrored = false;
                     updatePlayIcon();
                 } else if (state == Player.STATE_ENDED) {
@@ -685,8 +683,6 @@ public class PlayerActivity extends AppCompatActivity {
                     handler.post(() -> {
                         if (stalledOrErrored && player != null && !isFinishing() && !isDestroyed()) {
                             retryCount = 0;
-        stalledOrErrored = false;
-        lastGoodPos = 0L;
                             triggerSmartReconnect("Conexão restabelecida — retomando...");
                         }
                     });

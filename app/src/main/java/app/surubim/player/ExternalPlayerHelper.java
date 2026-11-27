@@ -45,7 +45,7 @@ public class ExternalPlayerHelper {
         LinearLayout card = new LinearLayout(act);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.bg_glass_card);
-        card.setPadding(dp(act, 20), dp(20), dp(20), dp(14));
+        card.setPadding(dp(act, 20), dp(act, 20), dp(act, 20), dp(act, 14));
 
         TextView k = new TextView(act);
         k.setText("TRANSMITIR OU ASSISTIR EXTERNO");
@@ -60,7 +60,7 @@ public class ExternalPlayerHelper {
         sub.setTextColor(Color.parseColor("#B5BED0"));
         sub.setTextSize(13.5f);
         sub.setMaxLines(2);
-        sub.setPadding(0, dp(4), 0, dp(14));
+        sub.setPadding(0, dp(act, 4), 0, dp(act, 14));
         card.addView(sub);
 
         addOption(act, card, R.drawable.ic_cast, "Web Video Caster", "Transmitir para TV, Chromecast ou DLNA", true, v -> {
@@ -91,7 +91,7 @@ public class ExternalPlayerHelper {
         cancel.setGravity(Gravity.CENTER);
         cancel.setTextColor(Color.parseColor("#7D879C"));
         cancel.setTextSize(13);
-        cancel.setPadding(0, dp(14), 0, dp(6));
+        cancel.setPadding(0, dp(act, 14), 0, dp(act, 6));
         cancel.setOnClickListener(v -> dlg.dismiss());
         card.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
