@@ -162,6 +162,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         checkVersionAsync();
         checkMobileUpdateAsync();
         loadHomeContent();
+        new Thread(() -> { if (CatalogDb.get(this).purgeBlockedContentOnce(this)) runOnUiThread(this::loadHomeContent); }).start();
         CloudSyncHelper.pullAsync(this, this::loadHomeContent);
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);

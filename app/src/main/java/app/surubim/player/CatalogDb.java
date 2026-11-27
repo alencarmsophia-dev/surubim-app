@@ -173,6 +173,7 @@ public class CatalogDb extends SQLiteOpenHelper {
 
         int count = 0;
         int scanned = 0;
+        Map<String, Boolean> grpBlockedCache = new HashMap<>();
         long totalLen = expectedBytes > 0 ? expectedBytes : conn.getContentLengthLong();
         final long[] bytesRead = {0};
         final char targetChar = (char) ('0' + targetType);
@@ -220,6 +221,12 @@ public class CatalogDb extends SQLiteOpenHelper {
                     if (grp.isEmpty()) grp = "Geral";
                     String sName = a.optString(5, "");
                     if (type == 2 && sName.isEmpty()) sName = name;
+                    Boolean gb = grpBlockedCache.get(grp);
+                    if (gb == null) {
+                        gb = ContentFilter.isGroupBlocked(grp);
+                        grpBlockedCache.put(grp, gb);
+                    }
+                    if (gb || ContentFilter.isItemTextBlocked(name, sName)) continue;
                     int season = a.optInt(6, 0);
                     int episode = a.optInt(7, 0);
 
@@ -669,6 +676,7 @@ public class CatalogDb extends SQLiteOpenHelper {
         }
 
         int count = 0;
+        Map<String, Boolean> grpBlockedCache = new HashMap<>();
         long totalLen = expectedBytes > 0 ? expectedBytes : conn.getContentLengthLong();
         final long[] bytesRead = {0};
         long lastProgressMs = 0;
@@ -702,6 +710,12 @@ public class CatalogDb extends SQLiteOpenHelper {
                     if (grp.isEmpty()) grp = "Geral";
                     String sName = a.optString(5, "");
                     if (type == 2 && sName.isEmpty()) sName = name;
+                    Boolean gb = grpBlockedCache.get(grp);
+                    if (gb == null) {
+                        gb = ContentFilter.isGroupBlocked(grp);
+                        grpBlockedCache.put(grp, gb);
+                    }
+                    if (gb || ContentFilter.isItemTextBlocked(name, sName)) continue;
                     int season = a.optInt(6, 0);
                     int episode = a.optInt(7, 0);
 
@@ -1010,5 +1024,52 @@ public class CatalogDb extends SQLiteOpenHelper {
             db.endTransaction();
         }
         return changed;
+    }
+
+    /**
+     * Limpeza silenciosa única para bancos já importados antes da atualização,
+     * removendo legendados e adultos sem exigir novo download do catálogo.
+     */
+    public boolean purgeBlockedContentOnce(Context ctx) {
+        if (ctx == null) return false;
+        if (ApiClient.prefs(ctx).getInt("catalog_clean_ver", 0) >= 1) return false;
+        SQLiteDatabase db = getWritableDatabase();
+        Map<String, Boolean> grpCache = new HashMap<>();
+        List<Long> toDelete = new ArrayList<>();
+        try (Cursor c = db.rawQuery("SELECT id, name, grp, series_name FROM items", null)) {
+            while (c.moveToNext()) {
+                long id = c.getLong(0);
+                String name = c.getString(1);
+                String grp = c.getString(2);
+                String sName = c.getString(3);
+                Boolean gb = grpCache.get(grp);
+                if (gb == null) {
+                    gb = ContentFilter.isGroupBlocked(grp);
+                    grpCache.put(grp, gb);
+                }
+                if (gb || ContentFilter.isItemTextBlocked(name, sName)) {
+                    toDelete.add(id);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        if (!toDelete.isEmpty()) {
+            db.beginTransactionNonExclusive();
+            try {
+                SQLiteStatement del = db.compileStatement("DELETE FROM items WHERE id=?");
+                for (long id : toDelete) {
+                    del.bindLong(1, id);
+                    del.executeUpdateDelete();
+                }
+                del.close();
+                db.setTransactionSuccessful();
+            } catch (Exception ignored) {
+            } finally {
+                db.endTransaction();
+            }
+            try { rebuildSeriesIndex(db); } catch (Exception ignored) {}
+        }
+        ApiClient.prefs(ctx).edit().putInt("catalog_clean_ver", 1).apply();
+        return !toDelete.isEmpty();
     }
 }
