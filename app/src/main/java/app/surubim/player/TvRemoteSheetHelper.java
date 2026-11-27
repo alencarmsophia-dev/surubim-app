@@ -14,7 +14,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.google.android.material.bottomsheet.BottomSheetDialog;
+import android.app.Dialog;
+import android.view.Window;
+import android.view.WindowManager;
 
 import org.json.JSONObject;
 
@@ -33,7 +35,8 @@ public class TvRemoteSheetHelper {
         final float d = act.getResources().getDisplayMetrics().density;
         final Handler handler = new Handler(Looper.getMainLooper());
 
-        final BottomSheetDialog dlg = new BottomSheetDialog(act);
+        final Dialog dlg = new Dialog(act);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(d, 20), dp(d, 14), dp(d, 20), dp(d, 26));
@@ -248,6 +251,11 @@ public class TvRemoteSheetHelper {
             handler.removeCallbacks(statusPoll);
         });
         dlg.setContentView(root);
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dlg.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+            dlg.getWindow().setGravity(Gravity.BOTTOM);
+        }
         dlg.show();
         handler.post(statusPoll);
         handler.postDelayed(localTick, 1000L);
