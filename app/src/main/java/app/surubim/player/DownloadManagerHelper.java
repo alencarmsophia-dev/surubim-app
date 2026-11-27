@@ -1,11 +1,15 @@
 package app.surubim.player;
 
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 
+import androidx.core.content.ContextCompat;
+
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -20,12 +24,13 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Gerenciador nativo de downloads offline (100% armazenamento privado do app):
- * - Zero permissões extras (sem WRITE_EXTERNAL_STORAGE, 100% limpo no Play Protect)
- * - Fila dedicada em background com progresso ao vivo, cancelamento e remoção
- * - Reprodução offline nativa via Uri.fromFile() no ExoPlayer
+ * Gerenciador nativo de downloads offline em segundo plano (v2.14):
+ * - Roda protegido pelo DownloadService (Foreground Service dataSync) -> não para ao minimizar ou bloquear a tela
+ * - Buffer otimizado de 256 KB + gravação bufferizada para maior velocidade
+ * - 100% armazenamento privado do app (Play Protect limpo)
  */
 public class DownloadManagerHelper {
     public interface Listener {
@@ -40,6 +45,7 @@ public class DownloadManagerHelper {
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
     private final Set<String> cancelledUrls = Collections.synchronizedSet(new HashSet<>());
     private final Set<String> activeUrls = Collections.synchronizedSet(new HashSet<>());
+    private final AtomicInteger pendingCount = new AtomicInteger(0);
 
     public static synchronized DownloadManagerHelper get(Context ctx) {
         if (instance == null) instance = new DownloadManagerHelper(ctx.getApplicationContext());
@@ -63,8 +69,7 @@ public class DownloadManagerHelper {
 
     public boolean isHlsStream(String url) {
         if (url == null) return false;
-        String low = url.toLowerCase(Locale.ROOT);
-        return low.contains(".m3u8");
+        return url.toLowerCase(Locale.ROOT).contains(".m3u8");
     }
 
     public String getCompletedPlayableUri(String url) {
@@ -84,6 +89,7 @@ public class DownloadManagerHelper {
         if (activeUrls.contains(url)) return;
         cancelledUrls.remove(url);
         activeUrls.add(url);
+        pendingCount.incrementAndGet();
 
         String ext = guessExtension(url);
         File target = new File(dlDir, md5(url) + ext);
@@ -103,6 +109,7 @@ public class DownloadManagerHelper {
         rec.bytesTotal = 0;
         CatalogDb.get(appCtx).upsertDownload(rec);
         notifyListeners(rec);
+        updateForegroundService(rec.title, "Na fila de download...", -1);
 
         queue.execute(() -> runDownload(rec, target));
     }
@@ -117,18 +124,18 @@ public class DownloadManagerHelper {
             rec.status = CatalogDb.DownloadRecord.STATUS_DOWNLOADING;
             CatalogDb.get(appCtx).upsertDownload(rec);
             notifyListeners(rec);
+            updateForegroundService(rec.title, "Conectando...", -1);
 
             conn = openWithRedirects(rec.url, 5);
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                throw new Exception("HTTP " + code);
-            }
+            if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
             long total = conn.getContentLengthLong();
             if (total > 0) rec.bytesTotal = total;
 
             long lastNotify = 0L;
-            try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(target)) {
-                byte[] buf = new byte[65536];
+            try (InputStream in = conn.getInputStream();
+                 BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(target), 262144)) {
+                byte[] buf = new byte[262144];
                 int n;
                 long done = 0;
                 while ((n = in.read(buf)) > 0) {
@@ -140,12 +147,18 @@ public class DownloadManagerHelper {
                     done += n;
                     rec.bytesDone = done;
                     long now = System.currentTimeMillis();
-                    if (now - lastNotify >= 450) {
+                    if (now - lastNotify >= 750) {
                         lastNotify = now;
                         CatalogDb.get(appCtx).upsertDownload(rec);
                         notifyListeners(rec);
+                        int pct = rec.getPercent();
+                        String sub = rec.bytesTotal > 0
+                                ? (pct + "% · " + formatBytes(rec.bytesDone) + " / " + formatBytes(rec.bytesTotal))
+                                : ("Baixando · " + formatBytes(rec.bytesDone));
+                        updateForegroundService(rec.title, sub, rec.bytesTotal > 0 ? pct : -1);
                     }
                 }
+                out.flush();
             }
             if (rec.bytesTotal <= 0) rec.bytesTotal = target.length();
             rec.bytesDone = target.length();
@@ -164,7 +177,30 @@ public class DownloadManagerHelper {
         } finally {
             activeUrls.remove(rec.url);
             if (conn != null) conn.disconnect();
+            if (pendingCount.decrementAndGet() <= 0) {
+                pendingCount.set(0);
+                stopForegroundService();
+            }
         }
+    }
+
+    private void updateForegroundService(String title, String sub, int pct) {
+        try {
+            Intent i = new Intent(appCtx, DownloadService.class);
+            i.setAction(DownloadService.ACTION_UPDATE);
+            i.putExtra("title", title);
+            i.putExtra("sub", sub);
+            i.putExtra("pct", pct);
+            ContextCompat.startForegroundService(appCtx, i);
+        } catch (Exception ignored) {}
+    }
+
+    private void stopForegroundService() {
+        try {
+            Intent i = new Intent(appCtx, DownloadService.class);
+            i.setAction(DownloadService.ACTION_STOP);
+            appCtx.startService(i);
+        } catch (Exception ignored) {}
     }
 
     private void cleanupCancelled(CatalogDb.DownloadRecord rec, File target) {
@@ -176,9 +212,7 @@ public class DownloadManagerHelper {
 
     public void cancelOrDelete(String url) {
         if (url == null || url.isEmpty()) return;
-        if (activeUrls.contains(url)) {
-            cancelledUrls.add(url);
-        }
+        if (activeUrls.contains(url)) cancelledUrls.add(url);
         CatalogDb.DownloadRecord rec = CatalogDb.get(appCtx).getDownload(url);
         if (rec != null && rec.localPath != null && !rec.localPath.isEmpty()) {
             File f = new File(rec.localPath);
@@ -216,8 +250,9 @@ public class DownloadManagerHelper {
             HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
-            c.setReadTimeout(25000);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Surubim/2.2");
+            c.setReadTimeout(30000);
+            c.setRequestProperty("Accept-Encoding", "identity");
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Surubim/2.14");
             int code = c.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = c.getHeaderField("Location");
