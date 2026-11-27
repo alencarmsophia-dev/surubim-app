@@ -12,6 +12,11 @@ import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.util.Rational;
+import android.os.Build;
+import android.content.res.Configuration;
+import android.content.pm.PackageManager;
+import android.app.PictureInPictureParams;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -98,7 +103,8 @@ public class PlayerActivity extends AppCompatActivity {
     private List<CatalogDb.Item> liveChannels, seriesEpisodes;
     private String[] qualLabels, qualUrls;
     private int qualIdx = 0;
-    private TextView btnQuality, btnSleep;
+    private TextView btnQuality, btnSleep, btnPip;
+    private boolean wasInPipMode = false;
     private int sleepModeIdx = 0; // 0=Off, 1=30m, 2=60m, 3=90m, 4=Fim do ep.
     private final String[] sleepLabels = {"Sleep", "30m", "60m", "90m", "Fim ep."};
     private final long[] sleepDurationsMs = {0L, 30L * 60000L, 60L * 60000L, 90L * 60000L, 0L};
@@ -413,6 +419,21 @@ public class PlayerActivity extends AppCompatActivity {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
         slp.leftMargin = dp(8);
         topBar.addView(btnSleep, slp);
+
+        if (Build.VERSION.SDK_INT >= 26 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            btnPip = new TextView(this);
+            btnPip.setText("PiP");
+            btnPip.setGravity(Gravity.CENTER);
+            btnPip.setTextColor(Color.parseColor("#CFD6E4"));
+            btnPip.setTextSize(11.5f);
+            btnPip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            btnPip.setBackgroundResource(R.drawable.bg_glass_btn);
+            btnPip.setPadding(dp(11), 0, dp(11), 0);
+            btnPip.setOnClickListener(v -> enterPipMode());
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+            plp.leftMargin = dp(8);
+            topBar.addView(btnPip, plp);
+        }
         }
         addTopIcon(topBar, btnCastTop);
 
@@ -901,8 +922,8 @@ public class PlayerActivity extends AppCompatActivity {
             long delay = Math.min(5000L, 1000L * retryCount);
             if (customMsg != null) {
                 Toast.makeText(this, customMsg, Toast.LENGTH_SHORT).show();
-            } else if (retryCount <= 3) {
-                Toast.makeText(this, "Oscilação de rede — reconectando (" + retryCount + "/6)...", Toast.LENGTH_SHORT).show();
+            } else if (currentType != 0 && retryCount <= 2) {
+                Toast.makeText(this, "Oscilação de rede — reconectando...", Toast.LENGTH_SHORT).show();
             }
             pbBuffering.setVisibility(View.VISIBLE);
             handler.postDelayed(() -> {
@@ -973,11 +994,63 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
+    private void enterPipMode() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+        try {
+            if (hudDim != null) hudDim.setVisibility(View.GONE);
+            if (topBar != null) topBar.setVisibility(View.GONE);
+            if (centerControls != null) centerControls.setVisibility(View.GONE);
+            if (bottomHud != null) bottomHud.setVisibility(View.GONE);
+            if (channelDrawer != null) channelDrawer.setVisibility(View.GONE);
+            if (nextEpPill != null) nextEpPill.setVisibility(View.GONE);
+            if (btnUnlockWrap != null) btnUnlockWrap.setVisibility(View.GONE);
+            PictureInPictureParams params = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9))
+                    .build();
+            enterPictureInPictureMode(params);
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= 26 && player != null && player.isPlaying() && !isFinishing()) {
+            enterPipMode();
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        wasInPipMode = isInPictureInPictureMode;
+        if (isInPictureInPictureMode) {
+            if (hudDim != null) hudDim.setVisibility(View.GONE);
+            if (topBar != null) topBar.setVisibility(View.GONE);
+            if (centerControls != null) centerControls.setVisibility(View.GONE);
+            if (bottomHud != null) bottomHud.setVisibility(View.GONE);
+            if (channelDrawer != null) channelDrawer.setVisibility(View.GONE);
+            if (nextEpPill != null) nextEpPill.setVisibility(View.GONE);
+            if (btnUnlockWrap != null) btnUnlockWrap.setVisibility(View.GONE);
+        }
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
         savePos();
+        boolean inPip = (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode());
+        if (!inPip && player != null) player.pause();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        savePos();
         if (player != null) player.pause();
+        if (wasInPipMode && !isFinishing()) {
+            finish();
+        }
     }
 
     @Override
