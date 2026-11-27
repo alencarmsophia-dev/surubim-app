@@ -153,6 +153,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setFormat(PixelFormat.RGBA_8888);
+        savePendingPairDeepLink(getIntent());
         if (!ApiClient.prefs(this).getBoolean("catalog_ready", false)) {
             startActivity(new Intent(this, SetupActivity.class));
             finish();
@@ -170,19 +171,29 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
 
-    private void handlePairDeepLink(Intent intent) {
+    private void savePendingPairDeepLink(Intent intent) {
         if (intent == null) return;
         Uri uri = intent.getData();
-        if (uri == null) return;
-        if ("surubim".equals(uri.getScheme()) && "vincular".equals(uri.getHost())) {
+        if (uri != null && "surubim".equals(uri.getScheme()) && "vincular".equals(uri.getHost())) {
             String rawCode = uri.getQueryParameter("code");
-            final String code = rawCode == null ? "" : rawCode.replaceAll("[^0-9A-Za-z]", "").toUpperCase();
+            String code = rawCode == null ? "" : rawCode.replaceAll("[^0-9A-Za-z]", "").toUpperCase();
+            if (!code.isEmpty()) {
+                ApiClient.prefs(this).edit().putString("pending_tv_code", code).apply();
+            }
             intent.setData(null);
+        }
+    }
+
+    private void handlePairDeepLink(Intent intent) {
+        savePendingPairDeepLink(intent);
+        final String pending = ApiClient.prefs(this).getString("pending_tv_code", "").trim();
+        if (!pending.isEmpty()) {
+            ApiClient.prefs(this).edit().remove("pending_tv_code").apply();
             handler.postDelayed(() -> {
                 if (!isFinishing() && !isDestroyed()) {
-                    TvRemoteSheetHelper.autoLinkFromDeepLink(MainActivity.this, code);
+                    TvRemoteSheetHelper.autoLinkFromDeepLink(MainActivity.this, pending);
                 }
-            }, 220);
+            }, 250);
         }
     }
 
@@ -207,7 +218,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.removeCallbacks(heroTick);
         handler.removeCallbacks(noticePollTick);
         handler.postDelayed(heroTick, 6500);
-        handler.removeCallbacks(noticePollTick);
         handler.postDelayed(noticePollTick, 90000);
         if (activeTab == 4) refreshDownloads();
     }
