@@ -75,49 +75,20 @@ public class SetupActivity extends AppCompatActivity {
         root.setGravity(Gravity.CENTER);
         root.setPadding(dp(28), dp(36), dp(28), dp(36));
 
-        // Emblema circular centralizado com halo suave
-        FrameLayout emblem = new FrameLayout(this);
-        emblem.setBackgroundResource(R.drawable.bg_emblem_ring);
+        // Símbolo dourado S flutuante (sem moldura redonda, sem fundo preto, sem texto)
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.logo_mark);
-        emblem.addView(logo, new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(84), dp(84));
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(104), dp(104));
         elp.gravity = Gravity.CENTER_HORIZONTAL;
-        root.addView(emblem, elp);
+        elp.bottomMargin = dp(28);
+        root.addView(logo, elp);
 
-        pulseAnim = ObjectAnimator.ofFloat(emblem, "alpha", 1f, 0.72f);
-        pulseAnim.setDuration(1400);
+        pulseAnim = ObjectAnimator.ofFloat(logo, "alpha", 1f, 0.76f);
+        pulseAnim.setDuration(1500);
         pulseAnim.setRepeatMode(ValueAnimator.REVERSE);
         pulseAnim.setRepeatCount(ValueAnimator.INFINITE);
         pulseAnim.start();
-
-        // Marca SURUBIM centralizada
-        TextView brand = new TextView(this);
-        brand.setText("SURUBIM");
-        brand.setGravity(Gravity.CENTER);
-        brand.setTextColor(Color.parseColor("#F5F7FA"));
-        brand.setTextSize(24);
-        brand.setLetterSpacing(0.32f);
-        brand.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.gravity = Gravity.CENTER_HORIZONTAL;
-        blp.topMargin = dp(18);
-        root.addView(brand, blp);
-
-        TextView tag = new TextView(this);
-        tag.setText("EXPERIÊNCIA CINEMA");
-        tag.setGravity(Gravity.CENTER);
-        tag.setTextColor(Color.parseColor("#D9A441"));
-        tag.setTextSize(10);
-        tag.setLetterSpacing(0.26f);
-        tag.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.gravity = Gravity.CENTER_HORIZONTAL;
-        tlp.topMargin = dp(4);
-        tlp.bottomMargin = dp(28);
-        root.addView(tag, tlp);
 
         // Card de etapas de preparação
         LinearLayout card = new LinearLayout(this);

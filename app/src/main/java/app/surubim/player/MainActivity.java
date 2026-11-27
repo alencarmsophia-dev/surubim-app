@@ -78,7 +78,15 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // Hero Banner HD (dual layer crossfade + swipe)
     private ImageView ivHeroBack, ivHeroFront;
-    private TextView tvHeroKicker, tvHeroTitle, tvHeroMeta, tvHeroOver, tvHomeNotice, tvHeroFavLabel;
+    private TextView tvHeroKicker, tvHeroTitle, tvHeroMeta, tvHeroOver, tvHomeNotice, tvHeroFavLabel, tvLiveNoticeText;
+    private LinearLayout liveNoticeBar;
+    private String currentNoticeId = "";
+    private final Runnable noticePollTick = new Runnable() {
+        @Override public void run() {
+            checkVersionAsync();
+            handler.postDelayed(this, 90000);
+        }
+    };
     private ImageView ivHeroFavIcon;
     private LinearLayout heroPlayBtn, heroFavBtn, heroDots;
     private final List<CatalogDb.Item> heroItems = new ArrayList<>();
@@ -159,7 +167,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         super.onResume();
         DownloadManagerHelper.get(this).addListener(this);
         handler.removeCallbacks(heroTick);
+        handler.removeCallbacks(noticePollTick);
         handler.postDelayed(heroTick, 6500);
+        handler.removeCallbacks(noticePollTick);
+        handler.postDelayed(noticePollTick, 90000);
         if (activeTab == 4) refreshDownloads();
     }
 
@@ -168,6 +179,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         super.onPause();
         DownloadManagerHelper.get(this).removeListener(this);
         handler.removeCallbacks(heroTick);
+        handler.removeCallbacks(noticePollTick);
     }
 
     @Override
@@ -345,16 +357,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.logo_mark);
-        topBar.addView(mark, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        topBar.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
-        TextView brand = new TextView(this);
-        brand.setText("SURUBIM");
-        brand.setTextColor(Color.WHITE);
-        brand.setTextSize(15);
-        brand.setLetterSpacing(0.24f);
-        brand.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.setPadding(dp(8), 0, 0, 0);
-        topBar.addView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        View topSpacer = new View(this);
+        topBar.addView(topSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
         FrameLayout searchBtn = makeTopCircleBtn(R.drawable.ic_search, v -> openSearchOverlay());
         LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(38), dp(38));
@@ -485,6 +492,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                             : (heroIdx - 1 + heroItems.size()) % heroItems.size();
                     bindHero(heroIdx);
                     handler.removeCallbacks(heroTick);
+        handler.removeCallbacks(noticePollTick);
                     handler.postDelayed(heroTick, 6500);
                     heroSwiping = false;
                     return true;
@@ -495,6 +503,44 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         });
 
         col.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(445)));
+
+        // Banner de Avisos ao Vivo enviados pelo Painel Admin
+        liveNoticeBar = new LinearLayout(this);
+        liveNoticeBar.setOrientation(LinearLayout.HORIZONTAL);
+        liveNoticeBar.setGravity(Gravity.CENTER_VERTICAL);
+        liveNoticeBar.setBackgroundResource(R.drawable.bg_glass_card);
+        liveNoticeBar.setPadding(dp(14), dp(12), dp(10), dp(12));
+        liveNoticeBar.setVisibility(View.GONE);
+
+        ImageView icInfo = new ImageView(this);
+        icInfo.setImageResource(R.drawable.ic_info);
+        icInfo.setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams iilp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        iilp.rightMargin = dp(10);
+        liveNoticeBar.addView(icInfo, iilp);
+
+        tvLiveNoticeText = new TextView(this);
+        tvLiveNoticeText.setTextColor(Color.parseColor("#F5F7FA"));
+        tvLiveNoticeText.setTextSize(13);
+        tvLiveNoticeText.setLineSpacing(dp(2), 1f);
+        liveNoticeBar.addView(tvLiveNoticeText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageButton closeNtc = new ImageButton(this);
+        closeNtc.setImageResource(R.drawable.ic_close);
+        closeNtc.setColorFilter(Color.parseColor("#8A94A8"), PorterDuff.Mode.SRC_IN);
+        closeNtc.setBackgroundColor(Color.TRANSPARENT);
+        closeNtc.setScaleType(ImageView.ScaleType.CENTER);
+        closeNtc.setOnClickListener(v -> {
+            liveNoticeBar.setVisibility(View.GONE);
+            if (!currentNoticeId.isEmpty()) {
+                ApiClient.prefs(this).edit().putString("notice_seen_id", currentNoticeId).apply();
+            }
+        });
+        liveNoticeBar.addView(closeNtc, new LinearLayout.LayoutParams(dp(32), dp(32)));
+
+        LinearLayout.LayoutParams lnlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lnlp.setMargins(dp(16), dp(8), dp(16), dp(6));
+        col.addView(liveNoticeBar, lnlp);
 
         // Aviso discreto de atualização
         tvHomeNotice = new TextView(this);
@@ -612,6 +658,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 heroIdx = target;
                 bindHero(target);
                 handler.removeCallbacks(heroTick);
+        handler.removeCallbacks(noticePollTick);
                 handler.postDelayed(heroTick, 6500);
             });
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(i == idx ? dp(24) : dp(7), dp(5));
@@ -987,26 +1034,12 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
 
-        FrameLayout emblem = new FrameLayout(this);
-        emblem.setBackgroundResource(R.drawable.bg_emblem_ring);
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.logo_mark);
-        emblem.addView(mark, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(74), dp(74));
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(96), dp(96));
         elp.gravity = Gravity.CENTER_HORIZONTAL;
-        box.addView(emblem, elp);
-
-        TextView brand = new TextView(this);
-        brand.setText("SURUBIM");
-        brand.setGravity(Gravity.CENTER);
-        brand.setTextColor(Color.WHITE);
-        brand.setTextSize(21);
-        brand.setLetterSpacing(0.30f);
-        brand.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.gravity = Gravity.CENTER_HORIZONTAL;
-        blp.topMargin = dp(16);
-        box.addView(brand, blp);
+        box.addView(mark, elp);
 
         TextView sub = new TextView(this);
         sub.setText("Iniciando sua navegação...");
@@ -1466,6 +1499,20 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                             });
                         });
                     }
+                    final String noticeText = r.json.optString("notice", "").trim();
+                    final String noticeId = r.json.optString("notice_id", "").trim();
+                    final String seenId = sp.getString("notice_seen_id", "");
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed() || liveNoticeBar == null) return;
+                        if (noticeText.isEmpty() || noticeId.isEmpty()) {
+                            currentNoticeId = "";
+                            liveNoticeBar.setVisibility(View.GONE);
+                        } else if (!noticeId.equals(seenId)) {
+                            currentNoticeId = noticeId;
+                            tvLiveNoticeText.setText(noticeText);
+                            liveNoticeBar.setVisibility(View.VISIBLE);
+                        }
+                    });
                 }
             } catch (Exception ignored) {}
         }).start();
