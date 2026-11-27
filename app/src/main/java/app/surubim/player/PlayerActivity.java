@@ -2,6 +2,7 @@ package app.surubim.player;
 
 import android.content.SharedPreferences;
 import android.content.Context;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
@@ -71,7 +72,12 @@ public class PlayerActivity extends AppCompatActivity {
     private RecyclerView rvDrawer;
     private DrawerAdapter drawerAdapter;
 
-    private boolean hudVisible = false, screenLocked = false, userSeeking = false;
+    private boolean hudVisible = false, screenLocked = false, userSeeking = false, startFromZero = false;
+    private LinearLayout gestureHud;
+    private TextView tvGestureLabel;
+    private ProgressBar pbGesture;
+    private float gStartX = 0f, gStartY = 0f, gInitBright = 0.5f;
+    private int gMode = 0, gInitVol = 0, gMaxVol = 15; // 0=none, 1=bright, 2=vol
     private String currentUrl, currentTitle, currentGroup, currentLogo, seriesName;
     private String prevLiveUrl, prevLiveTitle, prevLiveLogo, prevLiveGroup;
     private int currentType, resizeModeIndex = 0, liveIndex = -1, epIndex = -1, retryCount = 0;
@@ -120,6 +126,7 @@ public class PlayerActivity extends AppCompatActivity {
         currentGroup = getIntent().getStringExtra("group");
         currentLogo = getIntent().getStringExtra("logo");
         seriesName = getIntent().getStringExtra("series_name");
+        startFromZero = getIntent().getBooleanExtra("start_from_zero", false);
         qualLabels = getIntent().getStringArrayExtra("qual_labels");
         qualUrls = getIntent().getStringArrayExtra("qual_urls");
 
@@ -173,7 +180,48 @@ public class PlayerActivity extends AppCompatActivity {
                 return true;
             }
         });
+        final AudioManager audioMgr = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (audioMgr != null) gMaxVol = Math.max(1, audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+
         tapLayer.setOnTouchListener((v, ev) -> {
+            if (!screenLocked) {
+                int act = ev.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    gStartX = ev.getX();
+                    gStartY = ev.getY();
+                    gMode = 0;
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    gInitBright = lp.screenBrightness >= 0f ? lp.screenBrightness : 0.5f;
+                    if (audioMgr != null) gInitVol = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC);
+                } else if (act == MotionEvent.ACTION_MOVE) {
+                    float dx = ev.getX() - gStartX;
+                    float dy = gStartY - ev.getY(); // para cima = positivo
+                    if (gMode == 0 && Math.abs(dy) > dp(18) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                        gMode = (gStartX < tapLayer.getWidth() * 0.5f) ? 1 : 2;
+                    }
+                    if (gMode == 1) {
+                        float delta = dy / Math.max(dp(180), tapLayer.getHeight() * 0.55f);
+                        float nb = Math.max(0.05f, Math.min(1.0f, gInitBright + delta));
+                        WindowManager.LayoutParams lp = getWindow().getAttributes();
+                        lp.screenBrightness = nb;
+                        getWindow().setAttributes(lp);
+                        showGestureOverlay("Brilho", Math.round(nb * 100));
+                        return true;
+                    } else if (gMode == 2 && audioMgr != null) {
+                        float delta = dy / Math.max(dp(180), tapLayer.getHeight() * 0.55f);
+                        int nv = Math.max(0, Math.min(gMaxVol, gInitVol + Math.round(delta * gMaxVol)));
+                        audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, nv, 0);
+                        showGestureOverlay("Volume", Math.round((nv * 100f) / gMaxVol));
+                        return true;
+                    }
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    if (gMode != 0) {
+                        gMode = 0;
+                        hideGestureOverlayDelayed();
+                        return true;
+                    }
+                }
+            }
             gd.onTouchEvent(ev);
             return true;
         });
@@ -201,6 +249,28 @@ public class PlayerActivity extends AppCompatActivity {
         tvSeekHint.setPadding(dp(18), dp(8), dp(18), dp(8));
         tvSeekHint.setVisibility(View.GONE);
         root.addView(tvSeekHint, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // Indicador elegante de Brilho / Volume
+        gestureHud = new LinearLayout(this);
+        gestureHud.setOrientation(LinearLayout.VERTICAL);
+        gestureHud.setGravity(Gravity.CENTER);
+        gestureHud.setBackgroundResource(R.drawable.bg_glass_card);
+        gestureHud.setPadding(dp(22), dp(14), dp(22), dp(14));
+        gestureHud.setVisibility(View.GONE);
+        tvGestureLabel = new TextView(this);
+        tvGestureLabel.setTextColor(Color.WHITE);
+        tvGestureLabel.setTextSize(13.5f);
+        tvGestureLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvGestureLabel.setGravity(Gravity.CENTER);
+        gestureHud.addView(tvGestureLabel);
+        pbGesture = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pbGesture.setMax(100);
+        pbGesture.getProgressDrawable().setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams pglp = new LinearLayout.LayoutParams(dp(140), dp(5));
+        pglp.topMargin = dp(8);
+        gestureHud.addView(pbGesture, pglp);
+        root.addView(gestureHud, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         // Botão minimalista de desbloquear tela (quando bloqueada)
@@ -504,6 +574,22 @@ public class PlayerActivity extends AppCompatActivity {
         return b;
     }
 
+    private void showGestureOverlay(String label, int pct) {
+        if (gestureHud == null) return;
+        gestureHud.animate().cancel();
+        gestureHud.setAlpha(1f);
+        gestureHud.setVisibility(View.VISIBLE);
+        tvGestureLabel.setText(label + "  " + pct + "%");
+        pbGesture.setProgress(Math.max(0, Math.min(100, pct)));
+    }
+
+    private void hideGestureOverlayDelayed() {
+        if (gestureHud == null) return;
+        gestureHud.animate().cancel();
+        gestureHud.animate().alpha(0f).setStartDelay(550).setDuration(260)
+                .withEndAction(() -> gestureHud.setVisibility(View.GONE)).start();
+    }
+
     private void showSeekFeedback(String txt) {
         tvSeekHint.setText(txt);
         tvSeekHint.setAlpha(1f);
@@ -677,6 +763,14 @@ public class PlayerActivity extends AppCompatActivity {
                 } else if (state == Player.STATE_ENDED) {
                     pbBuffering.setVisibility(View.GONE);
                     handler.removeCallbacks(bufferingWatchdog);
+                    if (currentType != 0 && currentUrl != null) {
+                        CatalogDb.get(PlayerActivity.this).clearProgress(currentUrl);
+                        if (currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
+                            CatalogDb.Item next = seriesEpisodes.get(epIndex + 1);
+                            CatalogDb.get(PlayerActivity.this).saveProgress(next.url, 6000L, 0L);
+                        }
+                        CloudSyncHelper.pushAsync(PlayerActivity.this);
+                    }
                     if (ApiClient.prefs(PlayerActivity.this).getBoolean("pref_auto_next", true)
                             && currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
                         playNextEp();
@@ -767,8 +861,13 @@ public class PlayerActivity extends AppCompatActivity {
         player.setMediaItem(MediaItem.fromUri(url));
         player.prepare();
         if (currentType != 0) {
-            long saved = CatalogDb.get(this).getProgress(url);
-            if (saved > 10000) player.seekTo(saved);
+            if (startFromZero) {
+                startFromZero = false;
+                CatalogDb.get(this).clearProgress(url);
+            } else {
+                long saved = CatalogDb.get(this).getProgress(url);
+                if (saved > 10000) player.seekTo(saved);
+            }
         }
         player.play();
     }

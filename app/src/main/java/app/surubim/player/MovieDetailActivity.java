@@ -40,7 +40,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
     private String movieTitle = "Filme", movieUrl = "", movieLogo = "", movieGroup = "";
     private FrameLayout entryCurtain;
     private ImageView ivBackdrop, ivPoster, ivDlIcon, ivFavIcon;
-    private TextView tvMeta, tvOverview, tvCast, tvInfoGroup, tvPlayLabel, tvDlLabel, tvFavLabel;
+    private TextView tvMeta, tvOverview, tvCast, tvInfoGroup, tvPlayLabel, tvDlLabel, tvFavLabel, tvRestart;
     private TextView tabSobreTxt, tabSimTxt;
     private View tabSobreLine, tabSimLine;
     private LinearLayout paneSobre, paneSimilar;
@@ -172,6 +172,17 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         tvPlayLabel.setPadding(dp(8), 0, 0, 0);
         btnPlay.addView(tvPlayLabel);
         body.addView(btnPlay, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+
+        // Botão discreto "Recomeçar do início" (só aparece quando o filme já tem progresso salvo)
+        tvRestart = new TextView(this);
+        tvRestart.setText("Recomeçar do início");
+        tvRestart.setGravity(Gravity.CENTER);
+        tvRestart.setTextColor(Color.parseColor("#9BA5B8"));
+        tvRestart.setTextSize(12.5f);
+        tvRestart.setPadding(0, dp(10), 0, dp(2));
+        tvRestart.setVisibility(View.GONE);
+        tvRestart.setOnClickListener(v -> launchPlayer(true));
+        body.addView(tvRestart, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Ações secundárias minimalistas (ícone + rótulo leve, sem blocos pesados)
         LinearLayout secRow = new LinearLayout(this);
@@ -497,8 +508,10 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
                 boolean offlineReady = dl != null && dl.status == CatalogDb.DownloadRecord.STATUS_COMPLETED;
                 if (saved > 10000) {
                     tvPlayLabel.setText(offlineReady ? ("Continuar offline (" + (saved / 60000) + " min)") : ("Continuar (" + (saved / 60000) + " min)"));
+                    tvRestart.setVisibility(View.VISIBLE);
                 } else {
                     tvPlayLabel.setText(offlineReady ? "Assistir offline" : "Assistir filme");
+                    tvRestart.setVisibility(View.GONE);
                 }
                 ivFavIcon.setImageResource(fav ? R.drawable.ic_check : R.drawable.ic_plus);
                 ivFavIcon.setColorFilter(fav ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);
@@ -585,6 +598,10 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
     }
 
     private void launchPlayer() {
+        launchPlayer(false);
+    }
+
+    private void launchPlayer(boolean restart) {
         String localUri = DownloadManagerHelper.get(this).getCompletedPlayableUri(movieUrl);
         Intent i = new Intent(this, PlayerActivity.class);
         i.putExtra("title", movieTitle);
@@ -592,6 +609,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         i.putExtra("type", 1);
         i.putExtra("group", movieGroup);
         i.putExtra("logo", movieLogo);
+        if (restart) i.putExtra("start_from_zero", true);
         startActivity(i);
     }
 

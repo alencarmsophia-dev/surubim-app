@@ -490,12 +490,24 @@ public class CatalogDb extends SQLiteOpenHelper {
 
     public void saveProgress(String url, long posMs, long durMs) {
         if (url == null || url.isEmpty()) return;
+        // Limpeza inteligente: >= 92% concluído remove automaticamente do "Continuar assistindo"
+        if (durMs > 60000L && posMs >= (durMs * 92L) / 100L) {
+            clearProgress(url);
+            return;
+        }
         ContentValues cv = new ContentValues();
         cv.put("url", url);
         cv.put("pos_ms", posMs);
         cv.put("dur_ms", durMs);
         cv.put("updated_at", System.currentTimeMillis());
         getWritableDatabase().insertWithOnConflict("progress", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public void clearProgress(String url) {
+        if (url == null || url.isEmpty()) return;
+        try {
+            getWritableDatabase().delete("progress", "url=?", new String[]{url});
+        } catch (Exception ignored) {}
     }
 
     public long getProgress(String url) {
