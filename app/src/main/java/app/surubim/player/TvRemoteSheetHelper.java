@@ -1,91 +1,282 @@
 package app.surubim.player;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import android.app.Dialog;
-import android.view.Window;
-import android.view.WindowManager;
 
 import org.json.JSONObject;
 
 import java.util.Locale;
 
 /**
- * Controle Remoto Cinema da TV (v2.23):
- * - Controla a Fire TV ou LG webOS vinculada sem abrir segunda conexão de vídeo
- * - Mostra estado ao vivo (Reproduzindo/Pausado), barra de minutagem e botão "Ir para este minuto"
- * - Só consulta /api/sync?action=tv_status enquanto o painel estiver aberto na tela
+ * Conexão TV unificada (v2.24):
+ * 1) showHub(act): vinculação guiada por código de 6 dígitos -> Controle da TV + guia rápido
+ * 2) showSendPreview(act, ...): prévia de minutagem ANTES de enviar para a TV + botão "Enviar e iniciar na TV"
+ * 3) show(act, title): controle remoto ao vivo (reproduzindo/pausado, barra, confirmar minuto, -15s/+15s, encerrar)
+ * Usa apenas android.app.Dialog nativo (zero dependência Material, zero segunda conexão de vídeo).
  */
 public class TvRemoteSheetHelper {
+
+    public static void showHub(final Activity act) {
+        if (act == null || act.isFinishing() || act.isDestroyed()) return;
+        String linked = CloudSyncHelper.getLinkedTvCode(act);
+        if (linked.isEmpty()) showLinkSetup(act);
+        else show(act, null);
+    }
+
+    private static void showLinkSetup(final Activity act) {
+        final float d = act.getResources().getDisplayMetrics().density;
+        final Dialog dlg = makeBottomDialog(act);
+        LinearLayout root = makeRoot(act, d);
+
+        TextView ey = makeEyebrow(act, "CONEXÃO TV  ·  PASSO 1 DE 2");
+        root.addView(ey);
+
+        TextView ttl = makeTitle(act, d, "Conectar seu celular à TV");
+        root.addView(ttl);
+
+        TextView desc = new TextView(act);
+        desc.setText("Na Fire TV ou TV LG, abra o Surubim e toque em \"Conectar Celular\" no topo da tela inicial para ver o código de 6 dígitos.");
+        desc.setTextColor(Color.parseColor("#9BA5B8"));
+        desc.setTextSize(13.5f);
+        desc.setLineSpacing(dp(d, 3), 1f);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.bottomMargin = dp(d, 16);
+        root.addView(desc, dlp);
+
+        final EditText inp = new EditText(act);
+        inp.setHint("Digite o código de 6 dígitos (ex: 482910)");
+        inp.setHintTextColor(Color.parseColor("#6E788E"));
+        inp.setTextColor(Color.WHITE);
+        inp.setTextSize(17f);
+        inp.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        inp.setGravity(Gravity.CENTER);
+        inp.setInputType(InputType.TYPE_CLASS_NUMBER);
+        inp.setSingleLine(true);
+        GradientDrawable ibg = new GradientDrawable();
+        ibg.setColor(Color.parseColor("#111726"));
+        ibg.setCornerRadius(dp(d, 12));
+        ibg.setStroke(dp(d, 1), Color.parseColor("#33FFFFFF"));
+        inp.setBackground(ibg);
+        inp.setPadding(dp(d, 16), dp(d, 14), dp(d, 16), dp(d, 14));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.bottomMargin = dp(d, 14);
+        root.addView(inp, ilp);
+
+        final TextView btnConnect = makePill(act, d, "Conectar à TV", true);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 48));
+        clp.bottomMargin = dp(d, 10);
+        root.addView(btnConnect, clp);
+
+        TextView btnCancel = makePill(act, d, "Agora não", false);
+        root.addView(btnCancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 42)));
+
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        btnConnect.setOnClickListener(v -> {
+            String code = inp.getText().toString().trim();
+            btnConnect.setText("Verificando código...");
+            btnConnect.setEnabled(false);
+            CloudSyncHelper.verifyTvCodeAsync(act, code, (ok, msg) -> {
+                Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                if (ok) {
+                    dlg.dismiss();
+                    show(act, null);
+                } else {
+                    btnConnect.setText("Conectar à TV");
+                    btnConnect.setEnabled(true);
+                }
+            });
+        });
+
+        attachAndShow(dlg, root);
+    }
+
+    /**
+     * Prévia de minutagem ANTES de mandar o filme ou episódio para a TV:
+     * O usuário escolhe o minuto inicial desejado e confirma em "Enviar e iniciar na TV".
+     */
+    public static void showSendPreview(final Activity act, final String title, final String url, final int type,
+                                       final String grp, final String logo, final String seriesName,
+                                       final CloudSyncHelper.CastCallback cb) {
+        if (act == null || act.isFinishing() || act.isDestroyed()) return;
+        final float d = act.getResources().getDisplayMetrics().density;
+        final Dialog dlg = makeBottomDialog(act);
+        LinearLayout root = makeRoot(act, d);
+
+        String linked = CloudSyncHelper.getLinkedTvCode(act);
+        root.addView(makeEyebrow(act, linked.isEmpty() ? "ENVIAR PARA A TV" : ("ENVIAR PARA TV CONECTADA  ·  " + linked)));
+        root.addView(makeTitle(act, d, (title != null && !title.isEmpty()) ? title : "Enviar vídeo"));
+
+        // Progresso salvo localmente (se existir) + duração estimada limpa (sem abrir 2ª conexão!)
+        long savedMs = 0L;
+        try {
+            long p = CatalogDb.get(act).getProgress(url);
+            if (p > 5000L) savedMs = p;
+        } catch (Exception ignored) {}
+        final long maxMs = Math.max(savedMs + 30 * 60000L, (type == 2) ? (60L * 60000L) : (150L * 60000L));
+        final long[] chosenMs = { savedMs };
+
+        TextView sub = new TextView(act);
+        sub.setText("Escolha o minuto em que o vídeo deve iniciar na TV e confirme abaixo.");
+        sub.setTextColor(Color.parseColor("#9BA5B8"));
+        sub.setTextSize(13f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.bottomMargin = dp(d, 14);
+        root.addView(sub, subLp);
+
+        final TextView tvChosen = new TextView(act);
+        tvChosen.setText(chosenMs[0] > 0 ? ("Iniciar na TV em " + fmtTime(chosenMs[0])) : "Iniciar do começo (00:00)");
+        tvChosen.setTextColor(Color.parseColor("#D9A441"));
+        tvChosen.setTextSize(15f);
+        tvChosen.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvChosen.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.addView(tvChosen);
+
+        final SeekBar sb = new SeekBar(act);
+        sb.setMax((int) (maxMs / 1000L));
+        sb.setProgress((int) (chosenMs[0] / 1000L));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(d, 8);
+        slp.bottomMargin = dp(d, 10);
+        root.addView(sb, slp);
+
+        // Atalhos rápidos de minutagem
+        LinearLayout chips = new LinearLayout(act);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        String[] chipLabels = {"00:00", "+15m", "+30m", "+1h"};
+        long[] chipDeltas = {0L, 15 * 60000L, 30 * 60000L, 60 * 60000L};
+        for (int i = 0; i < chipLabels.length; i++) {
+            final int idx = i;
+            TextView ch = makePill(act, d, chipLabels[i], false);
+            ch.setTextSize(12f);
+            ch.setOnClickListener(v -> {
+                if (idx == 0) chosenMs[0] = 0L;
+                else chosenMs[0] = Math.min(maxMs, chosenMs[0] + chipDeltas[idx]);
+                sb.setProgress((int) (chosenMs[0] / 1000L));
+                tvChosen.setText(chosenMs[0] > 0 ? ("Iniciar na TV em " + fmtTime(chosenMs[0])) : "Iniciar do começo (00:00)");
+            });
+            LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(0, dp(d, 36), 1f);
+            if (i > 0) chLp.leftMargin = dp(d, 8);
+            chips.addView(ch, chLp);
+        }
+        LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipsLp.bottomMargin = dp(d, 16);
+        root.addView(chips, chipsLp);
+
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser) {
+                    chosenMs[0] = progress * 1000L;
+                    tvChosen.setText(chosenMs[0] > 0 ? ("Iniciar na TV em " + fmtTime(chosenMs[0])) : "Iniciar do começo (00:00)");
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
+        final TextView btnSend = makePill(act, d, "Enviar e iniciar na TV", true);
+        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 48));
+        sendLp.bottomMargin = dp(d, 10);
+        root.addView(btnSend, sendLp);
+
+        TextView btnCancel = makePill(act, d, "Cancelar", false);
+        root.addView(btnCancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 42)));
+
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        btnSend.setOnClickListener(v -> {
+            dlg.dismiss();
+            CloudSyncHelper.dispatchCastNowAsync(act, title, url, type, grp, logo, seriesName, chosenMs[0], cb);
+        });
+
+        attachAndShow(dlg, root);
+    }
 
     public static void show(final Activity act, final String initialTitle) {
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
         final float d = act.getResources().getDisplayMetrics().density;
         final Handler handler = new Handler(Looper.getMainLooper());
+        final Dialog dlg = makeBottomDialog(act);
+        LinearLayout root = makeRoot(act, d);
 
-        final Dialog dlg = new Dialog(act);
-        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout root = new LinearLayout(act);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(d, 20), dp(d, 14), dp(d, 20), dp(d, 26));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#0C111B"));
-        bg.setCornerRadii(new float[]{dp(d, 22), dp(d, 22), dp(d, 22), dp(d, 22), 0, 0, 0, 0});
-        bg.setStroke(dp(d, 1), Color.parseColor("#1FFFFFFF"));
-        root.setBackground(bg);
+        // Header row: status badge + "Trocar TV" pill
+        LinearLayout topRow = new LinearLayout(act);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Handle
-        View handle = new View(act);
-        GradientDrawable hbg = new GradientDrawable();
-        hbg.setColor(Color.parseColor("#33FFFFFF"));
-        hbg.setCornerRadius(dp(d, 4));
-        handle.setBackground(hbg);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(d, 38), dp(d, 4));
-        hlp.gravity = Gravity.CENTER_HORIZONTAL;
-        hlp.bottomMargin = dp(d, 14);
-        root.addView(handle, hlp);
+        final String linked = CloudSyncHelper.getLinkedTvCode(act);
+        final TextView tvStatus = makeEyebrow(act, linked.isEmpty() ? "CONEXÃO TV  ·  MESMA CONTA" : ("TV CONECTADA  ·  CÓDIGO " + linked));
+        topRow.addView(tvStatus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Status badge + Title
-        final TextView tvStatus = new TextView(act);
-        String linked = CloudSyncHelper.getLinkedTvCode(act);
-        tvStatus.setText(linked.isEmpty() ? "CONTROLE DA TV  ·  CONECTANDO" : ("TV VINCULADA (" + linked + ")  ·  CONECTANDO"));
-        tvStatus.setTextColor(Color.parseColor("#D9A441"));
-        tvStatus.setTextSize(10.5f);
-        tvStatus.setTypeface(Typeface.DEFAULT_BOLD);
-        tvStatus.setLetterSpacing(0.12f);
-        root.addView(tvStatus);
+        TextView btnSwitch = makePill(act, d, linked.isEmpty() ? "Vincular código" : "Trocar TV", false);
+        btnSwitch.setTextSize(11.5f);
+        btnSwitch.setPadding(dp(d, 12), 0, dp(d, 12), 0);
+        btnSwitch.setOnClickListener(v -> {
+            dlg.dismiss();
+            if (linked.isEmpty()) {
+                showLinkSetup(act);
+            } else {
+                new androidx.appcompat.app.AlertDialog.Builder(act)
+                        .setTitle("TV conectada (" + linked + ")")
+                        .setMessage("Deseja trocar o código da TV ou desvincular este celular?")
+                        .setPositiveButton("Trocar código", (d1, w1) -> showLinkSetup(act))
+                        .setNeutralButton("Desvincular", (d1, w1) -> {
+                            CloudSyncHelper.setLinkedTvCode(act, "");
+                            Toast.makeText(act, "TV desvinculada", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("Cancelar", null)
+                        .show();
+            }
+        });
+        topRow.addView(btnSwitch, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 30)));
+        root.addView(topRow);
 
-        final TextView tvTitle = new TextView(act);
-        tvTitle.setText((initialTitle != null && !initialTitle.isEmpty()) ? initialTitle : "Aguardando reprodução na TV...");
-        tvTitle.setTextColor(Color.parseColor("#F8FAFC"));
-        tvTitle.setTextSize(18f);
-        tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvTitle.setMaxLines(2);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = dp(d, 4);
-        tlp.bottomMargin = dp(d, 16);
-        root.addView(tvTitle, tlp);
+        final TextView tvTitle = makeTitle(act, d, (initialTitle != null && !initialTitle.isEmpty()) ? initialTitle : "Pronto para controlar sua TV");
+        root.addView(tvTitle);
 
-        // Preview time pill + SeekBar
+        // Guia explicativo compacto (aparece quando nada está tocando na TV ainda)
+        final TextView tvGuide = new TextView(act);
+        tvGuide.setText("1. Escolha qualquer filme, série ou canal no app\n2. Toque no ícone de TV para escolher o minuto e enviar\n3. Volte aqui em Perfil → Conexão TV para pausar ou avançar");
+        tvGuide.setTextColor(Color.parseColor("#9BA5B8"));
+        tvGuide.setTextSize(13f);
+        tvGuide.setLineSpacing(dp(d, 4), 1f);
+        GradientDrawable gbg = new GradientDrawable();
+        gbg.setColor(Color.parseColor("#0A0F1A"));
+        gbg.setCornerRadius(dp(d, 12));
+        gbg.setStroke(dp(d, 1), Color.parseColor("#18FFFFFF"));
+        tvGuide.setBackground(gbg);
+        tvGuide.setPadding(dp(d, 14), dp(d, 12), dp(d, 14), dp(d, 12));
+        LinearLayout.LayoutParams gdlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gdlp.bottomMargin = dp(d, 14);
+        tvGuide.setVisibility(initialTitle == null ? View.VISIBLE : View.GONE);
+        root.addView(tvGuide, gdlp);
+
+        // Painel de controle ativo
+        final LinearLayout ctrlWrap = new LinearLayout(act);
+        ctrlWrap.setOrientation(LinearLayout.VERTICAL);
+
         final TextView tvTime = new TextView(act);
         tvTime.setText("00:00 / 00:00");
         tvTime.setTextColor(Color.parseColor("#C4CDDE"));
         tvTime.setTextSize(13f);
         tvTime.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tvTime.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.addView(tvTime);
+        ctrlWrap.addView(tvTime);
 
         final SeekBar seekBar = new SeekBar(act);
         seekBar.setMax(100);
@@ -93,24 +284,20 @@ public class TvRemoteSheetHelper {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = dp(d, 8);
         slp.bottomMargin = dp(d, 10);
-        root.addView(seekBar, slp);
+        ctrlWrap.addView(seekBar, slp);
 
-        // Gold "Confirmar minuto" button (shown when user scrubs to a target minute!)
         final TextView btnGoMinute = makePill(act, d, "Ir para este minuto", true);
         btnGoMinute.setVisibility(View.GONE);
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 44));
         glp.bottomMargin = dp(d, 14);
-        root.addView(btnGoMinute, glp);
+        ctrlWrap.addView(btnGoMinute, glp);
 
-        // Transport Controls Row: -15s | Pausar/Continuar | +15s
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-
         final TextView btnRew = makePill(act, d, "-15s", false);
         final TextView btnPlay = makePill(act, d, "Pausar", true);
         final TextView btnFwd = makePill(act, d, "+15s", false);
-
         LinearLayout.LayoutParams lpSide = new LinearLayout.LayoutParams(0, dp(d, 46), 1f);
         LinearLayout.LayoutParams lpMid = new LinearLayout.LayoutParams(0, dp(d, 46), 1.4f);
         lpMid.leftMargin = dp(d, 10);
@@ -118,19 +305,17 @@ public class TvRemoteSheetHelper {
         row.addView(btnRew, lpSide);
         row.addView(btnPlay, lpMid);
         row.addView(btnFwd, lpSide);
-        root.addView(row);
+        ctrlWrap.addView(row);
 
-        // Stop on TV button
         final TextView btnStop = makePill(act, d, "Encerrar reprodução na TV", false);
         btnStop.setTextColor(Color.parseColor("#F0766E"));
         LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 42));
         stlp.topMargin = dp(d, 12);
-        root.addView(btnStop, stlp);
+        ctrlWrap.addView(btnStop, stlp);
+        root.addView(ctrlWrap);
 
-        // State holders
-        final long[] state = {0L, 0L, 0L}; // [0]=posMs, [1]=durMs, [2]=pendingTargetMs (-1 if none)
-        state[2] = -1L;
-        final boolean[] flags = {false, true, false}; // [0]=playing, [1]=paused, [2]=dragging
+        final long[] state = {0L, 0L, -1L};
+        final boolean[] flags = {false, true, false};
 
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -192,7 +377,6 @@ public class TvRemoteSheetHelper {
             dlg.dismiss();
         });
 
-        // Local 1s smooth clock tick (zero network cost!)
         final Runnable localTick = new Runnable() {
             @Override
             public void run() {
@@ -206,7 +390,6 @@ public class TvRemoteSheetHelper {
             }
         };
 
-        // Lightweight status poll every 6s ONLY while sheet is open
         final Runnable statusPoll = new Runnable() {
             @Override
             public void run() {
@@ -216,6 +399,8 @@ public class TvRemoteSheetHelper {
                     if (st != null && st.optBoolean("playing", false)) {
                         flags[0] = true;
                         flags[1] = st.optBoolean("paused", false);
+                        tvGuide.setVisibility(View.GONE);
+                        ctrlWrap.setVisibility(View.VISIBLE);
                         String ttl = st.optString("title", "");
                         if (!ttl.isEmpty()) tvTitle.setText(ttl);
                         tvStatus.setText(flags[1] ? "PAUSADO NA TV" : "REPRODUZINDO NA TV");
@@ -239,7 +424,8 @@ public class TvRemoteSheetHelper {
                         }
                     } else {
                         flags[0] = false;
-                        tvStatus.setText("AGUARDANDO VÍDEO NA TV");
+                        tvGuide.setVisibility(View.VISIBLE);
+                        ctrlWrap.setVisibility(initialTitle != null ? View.VISIBLE : View.GONE);
                     }
                 });
                 handler.postDelayed(this, 6000L);
@@ -250,6 +436,18 @@ public class TvRemoteSheetHelper {
             handler.removeCallbacks(localTick);
             handler.removeCallbacks(statusPoll);
         });
+        attachAndShow(dlg, root);
+        handler.post(statusPoll);
+        handler.postDelayed(localTick, 1000L);
+    }
+
+    private static Dialog makeBottomDialog(Activity act) {
+        Dialog dlg = new Dialog(act);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        return dlg;
+    }
+
+    private static void attachAndShow(Dialog dlg, View root) {
         dlg.setContentView(root);
         if (dlg.getWindow() != null) {
             dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
@@ -257,8 +455,52 @@ public class TvRemoteSheetHelper {
             dlg.getWindow().setGravity(Gravity.BOTTOM);
         }
         dlg.show();
-        handler.post(statusPoll);
-        handler.postDelayed(localTick, 1000L);
+    }
+
+    private static LinearLayout makeRoot(Activity act, float d) {
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(d, 20), dp(d, 14), dp(d, 20), dp(d, 26));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#0C111B"));
+        bg.setCornerRadii(new float[]{dp(d, 22), dp(d, 22), dp(d, 22), dp(d, 22), 0, 0, 0, 0});
+        bg.setStroke(dp(d, 1), Color.parseColor("#1FFFFFFF"));
+        root.setBackground(bg);
+
+        View handle = new View(act);
+        GradientDrawable hbg = new GradientDrawable();
+        hbg.setColor(Color.parseColor("#33FFFFFF"));
+        hbg.setCornerRadius(dp(d, 4));
+        handle.setBackground(hbg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(d, 38), dp(d, 4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = dp(d, 14);
+        root.addView(handle, hlp);
+        return root;
+    }
+
+    private static TextView makeEyebrow(Activity act, String txt) {
+        TextView tv = new TextView(act);
+        tv.setText(txt);
+        tv.setTextColor(Color.parseColor("#D9A441"));
+        tv.setTextSize(10.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setLetterSpacing(0.12f);
+        return tv;
+    }
+
+    private static TextView makeTitle(Activity act, float d, String txt) {
+        TextView tv = new TextView(act);
+        tv.setText(txt);
+        tv.setTextColor(Color.parseColor("#F8FAFC"));
+        tv.setTextSize(18.5f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setMaxLines(2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(d, 4);
+        lp.bottomMargin = dp(d, 14);
+        tv.setLayoutParams(lp);
+        return tv;
     }
 
     private static TextView makePill(Activity act, float d, String text, boolean gold) {

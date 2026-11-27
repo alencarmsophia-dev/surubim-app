@@ -225,6 +225,19 @@ public class CloudSyncHelper {
 
     public static void sendToTvAsync(final Context ctx, final String title, final String url, final int type,
                                      final String grp, final String logo, final String seriesName, final CastCallback cb) {
+        if (type != 0 && ctx instanceof android.app.Activity) {
+            android.app.Activity a = (android.app.Activity) ctx;
+            if (!a.isFinishing() && !a.isDestroyed()) {
+                MAIN.post(() -> TvRemoteSheetHelper.showSendPreview(a, title, url, type, grp, logo, seriesName, cb));
+                return;
+            }
+        }
+        dispatchCastNowAsync(ctx, title, url, type, grp, logo, seriesName, 0L, cb);
+    }
+
+    public static void dispatchCastNowAsync(final Context ctx, final String title, final String url, final int type,
+                                            final String grp, final String logo, final String seriesName,
+                                            final long startMs, final CastCallback cb) {
         final Context app = ctx.getApplicationContext();
         String tok = ApiClient.prefs(app).getString("token", "");
         if (tok.isEmpty()) {
@@ -242,6 +255,7 @@ public class CloudSyncHelper {
                 body.put("group", grp != null ? grp : "");
                 body.put("logo", logo != null ? logo : "");
                 body.put("series_name", seriesName != null ? seriesName : "");
+                if (startMs > 0L) body.put("start_ms", startMs);
                 String linkedCode = getLinkedTvCode(ctx);
                 if (!linkedCode.isEmpty()) body.put("tv_code", linkedCode);
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
@@ -261,7 +275,7 @@ public class CloudSyncHelper {
                 final boolean ok = (resp.code == 200);
                 final String finalMsg;
                 if (ok) {
-                    finalMsg = "Enviado para sua TV — abra a tela inicial do Surubim na TV";
+                    finalMsg = "Enviado para sua TV";
                 } else if (resp.error != null && !resp.error.isEmpty()) {
                     finalMsg = resp.error;
                 } else {
