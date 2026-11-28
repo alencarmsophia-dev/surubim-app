@@ -20,6 +20,14 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.text.Normalizer;
+import android.widget.EditText;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.EditorInfo;
+import android.text.TextWatcher;
+import android.text.Editable;
+import android.graphics.PorterDuff;
+import android.content.Context;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -129,6 +137,46 @@ public class SportsHubHelper {
         tabDiv.setBackgroundColor(Color.parseColor("#18FFFFFF"));
         mainCol.addView(tabDiv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 1)));
 
+        // 2b) Mini Busca estruturada para Jogos de Hoje (time, campeonato, canal ou horário)
+        final String[] todayQuery = {""};
+        final LinearLayout miniSearchWrap = new LinearLayout(act);
+        miniSearchWrap.setOrientation(LinearLayout.HORIZONTAL);
+        miniSearchWrap.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable msBg = new GradientDrawable();
+        msBg.setColor(Color.parseColor("#0D1322"));
+        msBg.setCornerRadius(dp(d, 14));
+        msBg.setStroke(dp(d, 1), Color.parseColor("#24FFFFFF"));
+        miniSearchWrap.setBackground(msBg);
+        miniSearchWrap.setPadding(dp(d, 12), 0, dp(d, 10), 0);
+
+        ImageView icMs = new ImageView(act);
+        icMs.setImageResource(R.drawable.ic_search);
+        icMs.setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+        miniSearchWrap.addView(icMs, new LinearLayout.LayoutParams(dp(d, 16), dp(d, 16)));
+
+        final EditText etTodaySearch = new EditText(act);
+        etTodaySearch.setHint("Buscar time, campeonato, canal ou horário...");
+        etTodaySearch.setHintTextColor(Color.parseColor("#6E788E"));
+        etTodaySearch.setTextColor(Color.WHITE);
+        etTodaySearch.setTextSize(13f);
+        etTodaySearch.setBackground(null);
+        etTodaySearch.setSingleLine(true);
+        etTodaySearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        etTodaySearch.setPadding(dp(d, 10), 0, dp(d, 6), 0);
+        miniSearchWrap.addView(etTodaySearch, new LinearLayout.LayoutParams(0, dp(d, 40), 1f));
+
+        final TextView btnClearMs = new TextView(act);
+        btnClearMs.setText("×");
+        btnClearMs.setTextColor(Color.parseColor("#9BA5B8"));
+        btnClearMs.setTextSize(18f);
+        btnClearMs.setGravity(Gravity.CENTER);
+        btnClearMs.setVisibility(View.GONE);
+        miniSearchWrap.addView(btnClearMs, new LinearLayout.LayoutParams(dp(d, 30), dp(d, 30)));
+
+        LinearLayout.LayoutParams mslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mslp.setMargins(dp(d, 16), dp(d, 12), dp(d, 16), dp(d, 2));
+        mainCol.addView(miniSearchWrap, mslp);
+
         // 3) Conteúdo rolável
         final ScrollView scroll = new ScrollView(act);
         scroll.setVerticalScrollBarEnabled(false);
@@ -190,8 +238,13 @@ public class SportsHubHelper {
             scroll.scrollTo(0, 0);
             SportsGuideHelper.GuideData data = holder[0];
 
+            miniSearchWrap.setVisibility(curTab[0] == 0 ? View.VISIBLE : View.GONE);
+            if (curTab[0] != 0) hideDlgKeyboard(act, etTodaySearch);
             if (curTab[0] == 0) {
-                renderTodayTab(act, d, contentBox, data, m -> openMatchChannels(dlg, listener, m));
+                renderTodayTab(act, d, contentBox, data, todayQuery[0], m -> {
+                    hideDlgKeyboard(act, etTodaySearch);
+                    openMatchChannels(dlg, listener, m);
+                });
             } else if (curTab[0] == 1) {
                 if (openLeague[0] != null) {
                     renderLeagueDetail(act, d, contentBox, openLeague[0],
@@ -220,6 +273,31 @@ public class SportsHubHelper {
         t0.setOnClickListener(v -> { curTab[0] = 0; openLeague[0] = null; renderFn[0].run(); });
         t1.setOnClickListener(v -> { curTab[0] = 1; openLeague[0] = null; renderFn[0].run(); });
         t2.setOnClickListener(v -> { curTab[0] = 2; renderFn[0].run(); });
+
+        etTodaySearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                todayQuery[0] = s == null ? "" : s.toString();
+                btnClearMs.setVisibility(todayQuery[0].trim().isEmpty() ? View.GONE : View.VISIBLE);
+                if (curTab[0] == 0) renderFn[0].run();
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        etTodaySearch.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                hideDlgKeyboard(act, etTodaySearch);
+                return true;
+            }
+            return false;
+        });
+        btnClearMs.setOnClickListener(v -> {
+            etTodaySearch.setText("");
+            hideDlgKeyboard(act, etTodaySearch);
+        });
+        scroll.setOnTouchListener((v, ev) -> {
+            if (etTodaySearch.hasFocus()) hideDlgKeyboard(act, etTodaySearch);
+            return false;
+        });
 
         dlg.setContentView(root);
         if (dlg.getWindow() != null) {
@@ -274,11 +352,73 @@ public class SportsHubHelper {
         listener.onOpenSportsChannels(kws, "Canais para " + m.home + " × " + m.away);
     }
 
-    private static void renderTodayTab(Activity act, float d, LinearLayout box, SportsGuideHelper.GuideData data, MatchClick onMatch) {
+    private static String norm(String s) {
+        if (s == null) return "";
+        String n = Normalizer.normalize(s, Normalizer.Form.NFD);
+        return n.replaceAll("\\p{InCombiningDiacriticalMarks}+", "").toLowerCase(Locale.ROOT).trim();
+    }
+
+    private static boolean matchesQuery(SportsGuideHelper.Match m, String qNorm) {
+        if (qNorm.isEmpty()) return true;
+        StringBuilder hay = new StringBuilder();
+        hay.append(norm(m.home)).append(' ')
+           .append(norm(m.away)).append(' ')
+           .append(norm(m.league)).append(' ')
+           .append(norm(m.leagueFull)).append(' ')
+           .append(norm(m.timeBrt)).append(' ')
+           .append(norm(m.dateBrt)).append(' ')
+           .append(norm(m.clock)).append(' ')
+           .append(norm(m.venue)).append(' ')
+           .append(norm(m.channelsText())).append(' ');
+        if ("live".equals(m.status)) hay.append("ao vivo ");
+        String full = hay.toString();
+        for (String tok : qNorm.split("\\s+")) {
+            if (!tok.isEmpty() && !full.contains(tok)) return false;
+        }
+        return true;
+    }
+
+    private static void hideDlgKeyboard(Activity act, EditText et) {
+        try {
+            if (et != null) {
+                et.clearFocus();
+                InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(et.getWindowToken(), 0);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static void renderTodayTab(Activity act, float d, LinearLayout box, SportsGuideHelper.GuideData data, String rawQuery, MatchClick onMatch) {
+        String qNorm = norm(rawQuery);
         List<SportsGuideHelper.Match> live = new ArrayList<>();
         List<SportsGuideHelper.Match> other = new ArrayList<>();
         for (SportsGuideHelper.Match m : data.matches) {
+            if (!matchesQuery(m, qNorm)) continue;
             if ("live".equals(m.status)) live.add(m); else other.add(m);
+        }
+
+        if (!qNorm.isEmpty()) {
+            int total = live.size() + other.size();
+            if (total == 0) {
+                // Se não achou nos de hoje, procura também nos próximos da semana!
+                List<SportsGuideHelper.Match> weekHits = new ArrayList<>();
+                for (SportsGuideHelper.League lg : data.leagues) {
+                    for (SportsGuideHelper.Match m : lg.upcoming) {
+                        if (matchesQuery(m, qNorm)) weekHits.add(m);
+                    }
+                }
+                if (!weekHits.isEmpty()) {
+                    box.addView(makeSectionLabel(act, d, weekHits.size() + (weekHits.size() == 1 ? " JOGO ENCONTRADO NA SEMANA" : " JOGOS ENCONTRADOS NA SEMANA"), "#D9A441"));
+                    for (SportsGuideHelper.Match m : weekHits) box.addView(makeScoreboardCard(act, d, m, true, onMatch));
+                    return;
+                }
+                box.addView(makeEmptyState(act, d, "Nenhum jogo encontrado para \"" + rawQuery.trim() + "\"", "Tente buscar por outro time, campeonato, canal (ex.: Premiere, ESPN) ou horário (ex.: 21:30)."));
+                return;
+            }
+            box.addView(makeSectionLabel(act, d, total + (total == 1 ? " JOGO ENCONTRADO" : " JOGOS ENCONTRADOS"), "#E8BE68"));
+            for (SportsGuideHelper.Match m : live) box.addView(makeScoreboardCard(act, d, m, false, onMatch));
+            for (SportsGuideHelper.Match m : other) box.addView(makeScoreboardCard(act, d, m, false, onMatch));
+            return;
         }
 
         if (!live.isEmpty()) {
@@ -290,7 +430,6 @@ public class SportsHubHelper {
             for (SportsGuideHelper.Match m : other) box.addView(makeScoreboardCard(act, d, m, false, onMatch));
         }
 
-        // Fallback inteligente: se hoje não houver jogos nas ligas principais, exibe os próximos da semana!
         if (live.isEmpty() && other.isEmpty()) {
             List<SportsGuideHelper.Match> week = new ArrayList<>();
             for (SportsGuideHelper.League lg : data.leagues) {

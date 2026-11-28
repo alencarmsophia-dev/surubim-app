@@ -2094,27 +2094,27 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     // ==================== ADAPTERS ====================
 
     // 1. Adapter do Hub de Categorias Ao Vivo (2 colunas, logo vetorial original + degradê próprio)
-    private static int resolveLiveCategoryImage(String rawName) {
+    private static int resolveLiveCategoryLogo(String rawName) {
         String s = rawName == null ? "" : rawName.toLowerCase(Locale.ROOT);
-        if (s.contains("film") || s.contains("séri") || s.contains("seri")) return R.drawable.cat_filmes;
-        if (s.contains("24h") || s.contains("24 hora")) return R.drawable.cat_24h;
-        if (s.contains("abert") || s.contains("notíci") || s.contains("notici")) return R.drawable.cat_noticias;
-        if (s.contains("infantil") || s.contains("kids")) return R.drawable.cat_infantil;
-        if (s.contains("doc") || s.contains("varied")) return R.drawable.cat_docs;
-        if (s.contains("relig")) return R.drawable.cat_religiosos;
-        return 0;
+        if (s.contains("film") || s.contains("séri") || s.contains("seri")) return R.drawable.logo_cat_filmes;
+        if (s.contains("24h") || s.contains("24 hora")) return R.drawable.logo_cat_24h;
+        if (s.contains("abert") || s.contains("notíci") || s.contains("notici")) return R.drawable.logo_cat_noticias;
+        if (s.contains("infantil") || s.contains("kids")) return R.drawable.logo_cat_infantil;
+        if (s.contains("doc") || s.contains("varied")) return R.drawable.logo_cat_docs;
+        if (s.contains("relig")) return R.drawable.logo_cat_religiosos;
+        return R.drawable.logo_cat_outros;
     }
 
     private class LiveCategoryAdapter extends RecyclerView.Adapter<LiveCategoryAdapter.VH> {
         class VH extends RecyclerView.ViewHolder {
             FrameLayout card;
-            ImageView ivBg;
-            View scrim;
+            ImageView ivLogo, ivWatermark;
+            FrameLayout badgeWrap;
             TextView tvName, tvCount;
-            VH(View v, FrameLayout card, ImageView ivBg, View scrim, TextView tvName, TextView tvCount) {
+            VH(View v, FrameLayout card, ImageView ivLogo, ImageView ivWatermark, FrameLayout badgeWrap, TextView tvName, TextView tvCount) {
                 super(v);
-                this.card = card; this.ivBg = ivBg; this.scrim = scrim;
-                this.tvName = tvName; this.tvCount = tvCount;
+                this.card = card; this.ivLogo = ivLogo; this.ivWatermark = ivWatermark;
+                this.badgeWrap = badgeWrap; this.tvName = tvName; this.tvCount = tvCount;
             }
         }
 
@@ -2122,25 +2122,31 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         @Override
         public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             FrameLayout card = new FrameLayout(MainActivity.this);
-            RecyclerView.LayoutParams clp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(118));
+            RecyclerView.LayoutParams clp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112));
             clp.setMargins(dp(5), dp(5), dp(5), dp(5));
             card.setLayoutParams(clp);
-            GradientDrawable clipBg = new GradientDrawable();
-            clipBg.setCornerRadius(dp(16));
-            card.setBackground(clipBg);
             card.setClipToOutline(true);
 
-            ImageView ivBg = new ImageView(MainActivity.this);
-            ivBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            card.addView(ivBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            // Marca d'água vetorial ultrassutil no canto superior direito (acabamento minimalista de luxo)
+            ImageView ivWatermark = new ImageView(MainActivity.this);
+            ivWatermark.setAlpha(0.085f);
+            ivWatermark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.TOP | Gravity.END);
+            wlp.setMargins(0, dp(-8), dp(-8), 0);
+            card.addView(ivWatermark, wlp);
 
-            View scrim = new View(MainActivity.this);
-            card.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            LinearLayout content = new LinearLayout(MainActivity.this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(dp(14), dp(14), dp(14), dp(13));
 
-            LinearLayout info = new LinearLayout(MainActivity.this);
-            info.setOrientation(LinearLayout.VERTICAL);
-            info.setGravity(Gravity.BOTTOM);
-            info.setPadding(dp(13), dp(12), dp(13), dp(12));
+            FrameLayout badgeWrap = new FrameLayout(MainActivity.this);
+            ImageView ivLogo = new ImageView(MainActivity.this);
+            ivLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            badgeWrap.addView(ivLogo, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+            content.addView(badgeWrap, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+            View sp = new View(MainActivity.this);
+            content.addView(sp, new LinearLayout.LayoutParams(1, 0, 1f));
 
             TextView tvName = new TextView(MainActivity.this);
             tvName.setTextColor(Color.WHITE);
@@ -2148,44 +2154,41 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             tvName.setMaxLines(1);
             tvName.setEllipsize(TextUtils.TruncateAt.END);
             tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            info.addView(tvName);
+            content.addView(tvName);
 
             TextView tvCount = new TextView(MainActivity.this);
             tvCount.setTextSize(11.5f);
-            tvCount.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tvCount.setTextColor(Color.parseColor("#9BA5B8"));
             tvCount.setPadding(0, dp(2), 0, 0);
-            info.addView(tvCount);
+            content.addView(tvCount);
 
-            card.addView(info, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            return new VH(card, card, ivBg, scrim, tvName, tvCount);
+            card.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            return new VH(card, card, ivLogo, ivWatermark, badgeWrap, tvName, tvCount);
         }
 
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
             CatalogDb.CategoryCount cc = liveCategories.get(pos);
-            CatStyle st = resolveLiveCategoryStyle(cc.name);
-            int imgRes = resolveLiveCategoryImage(cc.name);
+            int logoRes = resolveLiveCategoryLogo(cc.name);
 
-            if (imgRes != 0) {
-                h.ivBg.setImageResource(imgRes);
-                h.ivBg.setVisibility(View.VISIBLE);
-                GradientDrawable sc = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{Color.parseColor("#26060911"), Color.parseColor("#B8060911"), Color.parseColor("#F0060911")});
-                sc.setCornerRadius(dp(16));
-                sc.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
-                h.scrim.setBackground(sc);
-            } else {
-                h.ivBg.setVisibility(View.GONE);
-                GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                        new int[]{st.bgStart, st.bgEnd});
-                bg.setCornerRadius(dp(16));
-                bg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"));
-                h.scrim.setBackground(bg);
-            }
+            GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#131A2B"), Color.parseColor("#0A0F1A")});
+            bg.setCornerRadius(dp(16));
+            bg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
+            h.card.setBackground(bg);
+
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(Color.parseColor("#1ED9A441"));
+            badgeBg.setCornerRadius(dp(12));
+            badgeBg.setStroke(dp(1), Color.parseColor("#44D9A441"));
+            h.badgeWrap.setBackground(badgeBg);
+
+            h.ivLogo.setImageResource(logoRes);
+            h.ivWatermark.setImageResource(logoRes);
 
             h.tvName.setText(cleanGroup(cc.name));
             h.tvCount.setText(cc.count + (cc.count == 1 ? " canal" : " canais"));
-            h.tvCount.setTextColor(Color.parseColor("#E8BE68"));
+            h.tvCount.setTextColor(Color.parseColor("#D9A441"));
             h.itemView.setOnClickListener(v -> openLiveCategory(cc.name));
         }
 
