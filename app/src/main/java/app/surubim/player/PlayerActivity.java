@@ -36,6 +36,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
@@ -145,6 +146,17 @@ public class PlayerActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (screenLocked) {
+                    Toast.makeText(PlayerActivity.this, "Tela bloqueada — toque no cadeado para desbloquear", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+            }
+        });
 
         currentTitle = getIntent().getStringExtra("title");
         currentUrl = getIntent().getStringExtra("url");
@@ -650,9 +662,14 @@ public class PlayerActivity extends AppCompatActivity {
     private ImageButton makeIconBtn(int resId, View.OnClickListener click) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(resId);
-        b.setBackgroundResource(R.drawable.bg_player_icon_btn);
+        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setColorFilter(Color.parseColor("#F5F7FB"), PorterDuff.Mode.SRC_IN);
         b.setScaleType(ImageView.ScaleType.CENTER);
-        b.setOnClickListener(click);
+        b.setOnClickListener(v -> {
+            v.animate().scaleX(0.86f).scaleY(0.86f).setDuration(75)
+                    .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(110).start()).start();
+            if (click != null) click.onClick(v);
+        });
         return b;
     }
 

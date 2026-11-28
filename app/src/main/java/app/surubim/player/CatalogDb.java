@@ -545,6 +545,7 @@ public class CatalogDb extends SQLiteOpenHelper {
     }
 
 
+    private static final Pattern TAG_BRACKET_RE = Pattern.compile("(?i)\\s*\\[(?:cinema|4k|uhd|fhd|hd|sd|cam|ts|hdcam|dub|dublado|leg|legendado|dual|nacional|l)\\]\\s*");
     private static final Pattern YEAR_BRACKET_RE = Pattern.compile("\\s*[\\(\\[\\{\"'\u00ab]\\s*20[0-3]\\d\\s*[\\)\\]\\}\"'\u00bb]\\s*");
     private static final Pattern YEAR_SLASH_RE   = Pattern.compile("\\s*/\\s*20[0-3]\\d\\s*/?\\s*");
     private static final Pattern YEAR_TAIL_SEP   = Pattern.compile("\\s*[-\\u2013\\u2014|\\u2022\\u00b7]\\s*20[0-3]\\d\\s*$");
@@ -556,7 +557,8 @@ public class CatalogDb extends SQLiteOpenHelper {
         if (raw == null) return "";
         String orig = raw.trim();
         if (orig.isEmpty()) return "";
-        String s = YEAR_BRACKET_RE.matcher(orig).replaceAll(" ");
+        String s = TAG_BRACKET_RE.matcher(orig).replaceAll(" ");
+        s = YEAR_BRACKET_RE.matcher(s).replaceAll(" ");
         s = YEAR_SLASH_RE.matcher(s).replaceAll(" ");
         s = YEAR_TAIL_SEP.matcher(s).replaceAll("");
         s = YEAR_TAIL_SP.matcher(s).replaceAll("");

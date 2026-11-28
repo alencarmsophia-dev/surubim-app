@@ -483,6 +483,10 @@ public class SetupMiniGameView extends View {
                         if (fireTimer <= 0f) {
                             if (Math.abs(dx) > Math.abs(dy)) ball.vx = -ball.vx;
                             else ball.vy = -ball.vy;
+                            float minVy = 72f * dp;
+                            if (Math.abs(ball.vy) < minVy) {
+                                ball.vy = (ball.vy >= 0f ? 1f : -1f) * minVy;
+                            }
                         }
                         b.hp = fireTimer > 0f ? 0 : (b.hp - 1);
                         b.hitFlash = 1f;
@@ -618,6 +622,11 @@ public class SetupMiniGameView extends View {
 
         if (!launched) {
             canvas.drawText("Deslize o dedo para jogar enquanto preparamos tudo", viewW * 0.5f, viewH * 0.68f, hintPaint);
+        }
+
+        if (resetFlash > 0.02f) {
+            paddleGlowPaint.setColor(Color.argb((int) (55 * resetFlash), 217, 164, 65));
+            canvas.drawRoundRect(bounds, rad, rad, paddleGlowPaint);
         }
 
         canvas.restore();

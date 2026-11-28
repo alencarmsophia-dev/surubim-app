@@ -57,4 +57,4 @@ jobs:
           git config user.name "$AUTHOR_NAME"
           git config user.email "$AUTHOR_EMAIL"
           git add public/Surubim.apk public/app-version.json
-          git diff --cached --quiet || (git commit -m "Auto-publish Surubim Android v${VER_NAME} (build ${VER_CODE})" && git push)
+          git diff --cached --quiet || (git commit -m "Auto-publish Surubim Android v${VER_NAME} (build ${VER_CODE})" && (git pull --rebase origin main && git push || (sleep 3 && git pull --rebase origin main && git push)))
