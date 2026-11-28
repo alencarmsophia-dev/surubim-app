@@ -668,7 +668,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 if (!favs.isEmpty()) addPosterRail("Minha Lista", favs, false);
                 if (!movies.isEmpty()) addPosterRail("Filmes em Destaque", movies, false);
                 if (!series.isEmpty()) addPosterRail("Séries em Destaque", series, false);
-                if (!live.isEmpty()) addLiveHomeRail("Canais Ao Vivo", live);
                 addTodayGamesHomeRail();
             });
         }).start();
@@ -828,7 +827,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         SportsGuideHelper.fetchTodayMatchesAsync(matches -> {
             if (isFinishing() || isDestroyed() || homeRailsBox == null || matches == null || matches.isEmpty()) return;
 
+            // Garante que nunca duplique a faixa "Jogos de Hoje" na Home
+            for (int ci = homeRailsBox.getChildCount() - 1; ci >= 0; ci--) {
+                View existing = homeRailsBox.getChildAt(ci);
+                if ("home_today_games_rail".equals(existing.getTag())) {
+                    homeRailsBox.removeViewAt(ci);
+                }
+            }
+
             LinearLayout sec = new LinearLayout(this);
+            sec.setTag("home_today_games_rail");
             sec.setOrientation(LinearLayout.VERTICAL);
             sec.setPadding(0, dp(18), 0, dp(10));
 

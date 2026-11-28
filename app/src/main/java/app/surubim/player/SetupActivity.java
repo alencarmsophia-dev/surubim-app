@@ -192,7 +192,7 @@ public class SetupActivity extends AppCompatActivity {
         ghlp.bottomMargin = dp(8);
 
         TextView tvGameTitle = new TextView(this);
-        tvGameTitle.setText("PULSO DOURADO");
+        tvGameTitle.setText("IMPACTO DOURADO");
         tvGameTitle.setTextColor(Color.parseColor("#D9A441"));
         tvGameTitle.setTextSize(10.5f);
         tvGameTitle.setLetterSpacing(0.14f);
@@ -207,13 +207,11 @@ public class SetupActivity extends AppCompatActivity {
         root.addView(gameHeader, ghlp);
 
         miniGame = new SetupMiniGameView(this);
-        miniGame.setScoreListener((sc, best, combo) -> {
-            String txt = "Pontos " + sc + "  ·  Recorde " + best;
-            if (combo > 1) txt = combo + "x  ·  " + txt;
-            tvGameScore.setText(txt);
+        miniGame.setScoreListener((sc, best, wave) -> {
+            tvGameScore.setText("Fase " + wave + "  ·  " + sc + " pts  ·  Rec " + best);
         });
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(176));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(224));
         root.addView(miniGame, glp);
 
         btnRetry = new Button(this);
