@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
@@ -213,7 +214,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     JSONArray a = new JSONArray(line);
                     int type = a.optInt(0, 1);
                     if (type != targetType) continue;
-                    String name = a.optString(1, "");
+                    String name = (type == 0) ? a.optString(1, "") : stripYear2000(a.optString(1, ""));
                     String url = a.optString(2, "");
                     if (name.isEmpty() || url.isEmpty()) continue;
                     String logo = a.optString(3, "");
@@ -543,11 +544,33 @@ public class CatalogDb extends SQLiteOpenHelper {
         return it.type == 2 ? ("S:" + it.seriesName) : ("U:" + it.url);
     }
 
+
+    private static final Pattern YEAR_BRACKET_RE = Pattern.compile("\\s*[\\(\\[\\{\"'\u00ab]\\s*20[0-3]\\d\\s*[\\)\\]\\}\"'\u00bb]\\s*");
+    private static final Pattern YEAR_SLASH_RE   = Pattern.compile("\\s*/\\s*20[0-3]\\d\\s*/?\\s*");
+    private static final Pattern YEAR_TAIL_SEP   = Pattern.compile("\\s*[-\\u2013\\u2014|\\u2022\\u00b7]\\s*20[0-3]\\d\\s*$");
+    private static final Pattern YEAR_TAIL_SP    = Pattern.compile("\\s+20[0-3]\\d\\s*$");
+    private static final Pattern TRAIL_SEP_RE    = Pattern.compile("\\s*[-\\u2013\\u2014/|\\u2022\\u00b7]+\\s*$");
+    private static final Pattern MULTI_SP_RE     = Pattern.compile("\\s{2,}");
+
+    public static String stripYear2000(String raw) {
+        if (raw == null) return "";
+        String orig = raw.trim();
+        if (orig.isEmpty()) return "";
+        String s = YEAR_BRACKET_RE.matcher(orig).replaceAll(" ");
+        s = YEAR_SLASH_RE.matcher(s).replaceAll(" ");
+        s = YEAR_TAIL_SEP.matcher(s).replaceAll("");
+        s = YEAR_TAIL_SP.matcher(s).replaceAll("");
+        s = TRAIL_SEP_RE.matcher(s).replaceAll("");
+        s = MULTI_SP_RE.matcher(s).replaceAll(" ").trim();
+        return s.isEmpty() ? orig : s;
+    }
+
     private Item fromCursor(Cursor c) {
         Item it = new Item();
         it.id = c.getLong(0);
         it.type = c.getInt(1);
-        it.name = c.getString(2);
+        String _rawName = c.getString(2);
+        it.name = (it.type == 0) ? _rawName : stripYear2000(_rawName);
         it.url = c.getString(3);
         it.logo = c.getString(4);
         it.grp = c.getString(5);
@@ -702,7 +725,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                 try {
                     JSONArray a = new JSONArray(line);
                     int type = a.optInt(0, 1);
-                    String name = a.optString(1, "");
+                    String name = (type == 0) ? a.optString(1, "") : stripYear2000(a.optString(1, ""));
                     String url = a.optString(2, "");
                     if (name.isEmpty() || url.isEmpty()) continue;
                     String logo = a.optString(3, "");
