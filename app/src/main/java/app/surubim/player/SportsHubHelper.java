@@ -20,17 +20,19 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * Central de Esportes Premium (v2.29):
- * - Cortina de entrada elegante (~2.1s) aguardando /api/esportes para nunca piscar tela vazia
- * - Banner Hero com jogadores e estádio
- * - 3 abas sofisticadas: Jogos de Hoje | Campeonatos (tabela grande com logos + jogos pendentes) | Canais
+ * Central de Esportes v2.30 — Design Editorial Moderno:
+ * - Cortina de abertura com a Logo S oficial do Surubim (R.drawable.logo_mark) sobre o fundo esportivo
+ * - Abas editoriais sublinhadas em dourado: Hoje | Campeonatos | Canais
+ * - Grade 2 colunas de Campeonatos com cor temática, logo oficial em medalhão de alto contraste e próximo jogo
+ * - Agenda detalhada por campeonato agrupada por dia (quando, onde/estádio e canais)
  */
 public class SportsHubHelper {
 
@@ -48,23 +50,22 @@ public class SportsHubHelper {
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#060911"));
 
-        // ===== CONTEÚDO PRINCIPAL (começa oculto até a API + 2s concluírem) =====
+        // ===== CONTEÚDO PRINCIPAL =====
         final LinearLayout mainCol = new LinearLayout(act);
         mainCol.setOrientation(LinearLayout.VERTICAL);
         mainCol.setAlpha(0f);
 
-        // 1) Banner Hero com jogadores
+        // 1) Hero compacto e editorial
         FrameLayout hero = new FrameLayout(act);
         ImageView ivHero = new ImageView(act);
         ivHero.setImageResource(R.drawable.banner_esportes);
         ivHero.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        hero.addView(ivHero, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 192)));
+        hero.addView(ivHero, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 168)));
 
         View scrim = new View(act);
-        GradientDrawable scBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.parseColor("#44060911"), Color.parseColor("#CC060911"), Color.parseColor("#FF060911")});
-        scrim.setBackground(scBg);
-        hero.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 192)));
+        scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#55060911"), Color.parseColor("#CC060911"), Color.parseColor("#FF060911")}));
+        hero.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 168)));
 
         ImageButton btnBack = new ImageButton(act);
         btnBack.setImageResource(R.drawable.ic_back);
@@ -72,94 +73,109 @@ public class SportsHubHelper {
         btnBack.setScaleType(ImageView.ScaleType.CENTER);
         btnBack.setOnClickListener(v -> dlg.dismiss());
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(d, 38), dp(d, 38), Gravity.TOP | Gravity.START);
-        blp.setMargins(dp(d, 16), dp(d, 18), 0, 0);
+        blp.setMargins(dp(d, 16), dp(d, 16), 0, 0);
         hero.addView(btnBack, blp);
 
-        LinearLayout heroMeta = new LinearLayout(act);
-        heroMeta.setOrientation(LinearLayout.VERTICAL);
-        TextView hEy = new TextView(act);
-        hEy.setText("CENTRAL DE ESPORTES");
-        hEy.setTextColor(Color.parseColor("#D9A441"));
-        hEy.setTextSize(10.5f);
-        hEy.setLetterSpacing(0.18f);
-        hEy.setTypeface(Typeface.DEFAULT_BOLD);
-        heroMeta.addView(hEy);
+        final TextView livePill = new TextView(act);
+        livePill.setText("AGENDA ESPORTIVA");
+        livePill.setTextColor(Color.parseColor("#E8BE68"));
+        livePill.setTextSize(10.5f);
+        livePill.setTypeface(Typeface.DEFAULT_BOLD);
+        livePill.setLetterSpacing(0.10f);
+        livePill.setPadding(dp(d, 12), dp(d, 6), dp(d, 12), dp(d, 6));
+        final GradientDrawable lpBg = new GradientDrawable();
+        lpBg.setColor(Color.parseColor("#B30B101B"));
+        lpBg.setCornerRadius(dp(d, 16));
+        lpBg.setStroke(dp(d, 1), Color.parseColor("#55D9A441"));
+        livePill.setBackground(lpBg);
+        FrameLayout.LayoutParams lplp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        lplp.setMargins(0, dp(d, 20), dp(d, 16), 0);
+        hero.addView(livePill, lplp);
 
+        LinearLayout heroFoot = new LinearLayout(act);
+        heroFoot.setOrientation(LinearLayout.VERTICAL);
         TextView hTtl = new TextView(act);
-        hTtl.setText("Jogos, Campeonatos e Canais");
+        hTtl.setText("Esportes");
         hTtl.setTextColor(Color.WHITE);
-        hTtl.setTextSize(22f);
+        hTtl.setTextSize(26f);
         hTtl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        heroMeta.addView(hTtl);
+        heroFoot.addView(hTtl);
 
         final TextView hSub = new TextView(act);
-        hSub.setText("Agenda esportiva atualizada em tempo real");
-        hSub.setTextColor(Color.parseColor("#A5B0C4"));
+        hSub.setText("Acompanhe placares ao vivo, campeonatos e canais");
+        hSub.setTextColor(Color.parseColor("#9BA5B8"));
         hSub.setTextSize(12.5f);
-        heroMeta.addView(hSub);
+        heroFoot.addView(hSub);
 
-        FrameLayout.LayoutParams hmlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        hmlp.setMargins(dp(d, 16), 0, dp(d, 16), dp(d, 12));
-        hero.addView(heroMeta, hmlp);
-        mainCol.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 192)));
+        FrameLayout.LayoutParams hflp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        hflp.setMargins(dp(d, 18), 0, dp(d, 18), dp(d, 10));
+        hero.addView(heroFoot, hflp);
+        mainCol.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 168)));
 
-        // 2) Barra de 3 Abas elegantes: Jogos de Hoje | Campeonatos | Canais Ao Vivo
-        LinearLayout tabBar = new LinearLayout(act);
-        tabBar.setOrientation(LinearLayout.HORIZONTAL);
-        tabBar.setPadding(dp(d, 16), dp(d, 4), dp(d, 16), dp(d, 12));
-        final TextView tabToday = makeTabPill(act, d, "Jogos de Hoje", true);
-        final TextView tabLeagues = makeTabPill(act, d, "Campeonatos", false);
-        final TextView tabChannels = makeTabPill(act, d, "Canais", false);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(d, 38), 1f);
-        LinearLayout.LayoutParams tlpM = new LinearLayout.LayoutParams(0, dp(d, 38), 1f);
-        tlpM.leftMargin = dp(d, 8);
-        tabBar.addView(tabToday, tlp);
-        tabBar.addView(tabLeagues, tlpM);
-        tabBar.addView(tabChannels, tlpM);
-        mainCol.addView(tabBar);
+        // 2) Abas editoriais modernas com indicador dourado sublinhado
+        LinearLayout tabWrap = new LinearLayout(act);
+        tabWrap.setOrientation(LinearLayout.HORIZONTAL);
+        tabWrap.setPadding(dp(d, 18), dp(d, 2), dp(d, 18), 0);
 
-        // 3) Área rolável do conteúdo das abas
+        final LinearLayout t0 = makeUnderlineTab(act, d, "Hoje");
+        final LinearLayout t1 = makeUnderlineTab(act, d, "Campeonatos");
+        final LinearLayout t2 = makeUnderlineTab(act, d, "Canais");
+        tabWrap.addView(t0, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabWrap.addView(t1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabWrap.addView(t2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mainCol.addView(tabWrap);
+
+        View tabDiv = new View(act);
+        tabDiv.setBackgroundColor(Color.parseColor("#18FFFFFF"));
+        mainCol.addView(tabDiv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 1)));
+
+        // 3) Conteúdo rolável
         final ScrollView scroll = new ScrollView(act);
         scroll.setVerticalScrollBarEnabled(false);
         final LinearLayout contentBox = new LinearLayout(act);
         contentBox.setOrientation(LinearLayout.VERTICAL);
-        contentBox.setPadding(dp(d, 16), dp(d, 2), dp(d, 16), dp(d, 28));
+        contentBox.setPadding(dp(d, 16), dp(d, 14), dp(d, 16), dp(d, 28));
         scroll.addView(contentBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         mainCol.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         root.addView(mainCol, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ===== CORTINA DE CARREGAMENTO ELEGANTE (2.1s mínimo para carregar tudo antes de revelar) =====
+        // ===== CORTINA DE ABERTURA CINEMA (Logo S oficial + fundo esportivo, ZERO texto cortado) =====
         final FrameLayout curtain = new FrameLayout(act);
-        curtain.setBackgroundColor(Color.parseColor("#060911"));
+        curtain.setBackgroundColor(Color.parseColor("#05070C"));
+
         ImageView cBg = new ImageView(act);
         cBg.setImageResource(R.drawable.banner_esportes);
         cBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        cBg.setAlpha(0.24f);
+        cBg.setAlpha(0.32f);
         curtain.addView(cBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout cBox = new LinearLayout(act);
-        cBox.setOrientation(LinearLayout.VERTICAL);
-        cBox.setGravity(Gravity.CENTER);
+        View cVig = new View(act);
+        cVig.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#9905070C"), Color.parseColor("#5505070C"), Color.parseColor("#E605070C")}));
+        curtain.addView(cVig, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout cCenter = new LinearLayout(act);
+        cCenter.setOrientation(LinearLayout.VERTICAL);
+        cCenter.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        ImageView ivLogoS = new ImageView(act);
+        ivLogoS.setImageResource(R.drawable.logo_mark);
+        ivLogoS.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        ivLogoS.setAlpha(0f);
+        ivLogoS.setScaleX(0.88f);
+        ivLogoS.setScaleY(0.88f);
+        cCenter.addView(ivLogoS, new LinearLayout.LayoutParams(dp(d, 92), dp(d, 92)));
+
         ProgressBar pb = new ProgressBar(act);
-        cBox.addView(pb, new LinearLayout.LayoutParams(dp(d, 36), dp(d, 36)));
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(dp(d, 26), dp(d, 26));
+        pblp.topMargin = dp(d, 22);
+        cCenter.addView(pb, pblp);
 
-        TextView cTtl = new TextView(act);
-        cTtl.setText("Central de Esportes");
-        cTtl.setTextColor(Color.WHITE);
-        cTtl.setTextSize(19f);
-        cTtl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        cTtl.setPadding(0, dp(d, 14), 0, dp(d, 4));
-        cBox.addView(cTtl);
-
-        TextView cSub = new TextView(act);
-        cSub.setText("Carregando jogos de hoje e campeonatos...");
-        cSub.setTextColor(Color.parseColor("#D9A441"));
-        cSub.setTextSize(12.5f);
-        cBox.addView(cSub);
-
-        curtain.addView(cBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        curtain.addView(cCenter, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         root.addView(curtain, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ivLogoS.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(480).start();
 
         final SportsGuideHelper.GuideData[] holder = {new SportsGuideHelper.GuideData()};
         final int[] curTab = {initialTab};
@@ -167,186 +183,43 @@ public class SportsHubHelper {
 
         final Runnable[] renderFn = new Runnable[1];
         renderFn[0] = () -> {
-            styleTabPill(tabToday, d, curTab[0] == 0);
-            styleTabPill(tabLeagues, d, curTab[0] == 1);
-            styleTabPill(tabChannels, d, curTab[0] == 2);
+            setUnderlineTabState(t0, curTab[0] == 0);
+            setUnderlineTabState(t1, curTab[0] == 1);
+            setUnderlineTabState(t2, curTab[0] == 2);
             contentBox.removeAllViews();
             scroll.scrollTo(0, 0);
             SportsGuideHelper.GuideData data = holder[0];
 
             if (curTab[0] == 0) {
-                // ABA 1: JOGOS DE HOJE
-                if (data.matches.isEmpty()) {
-                    contentBox.addView(makeEmptyState(act, d, "Nenhum jogo principal agendado para hoje", "Veja a aba Campeonatos para consultar as próximas rodadas ou abra os Canais Ao Vivo."));
-                } else {
-                    for (SportsGuideHelper.Match m : data.matches) {
-                        contentBox.addView(makeRichMatchCard(act, d, m, false, () -> {
-                            dlg.dismiss();
-                            if (listener != null) {
-                                List<String> kws = new ArrayList<>();
-                                if (m.home != null && m.home.length() >= 4) kws.add(m.home.toLowerCase(Locale.ROOT));
-                                if (m.away != null && m.away.length() >= 4) kws.add(m.away.toLowerCase(Locale.ROOT));
-                                for (String cn : m.channels) kws.add(cn.toLowerCase(Locale.ROOT));
-                                listener.onOpenSportsChannels(kws, "Canais para " + m.home + " × " + m.away);
-                            }
-                        }));
-                    }
-                }
+                renderTodayTab(act, d, contentBox, data, m -> openMatchChannels(dlg, listener, m));
             } else if (curTab[0] == 1) {
-                // ABA 2: CAMPEONATOS (Tabela grande com logos -> clique abre jogos pendentes com quando e onde)
                 if (openLeague[0] != null) {
-                    final SportsGuideHelper.League lg = openLeague[0];
-                    LinearLayout backRow = new LinearLayout(act);
-                    backRow.setOrientation(LinearLayout.HORIZONTAL);
-                    backRow.setGravity(Gravity.CENTER_VERTICAL);
-                    backRow.setPadding(0, 0, 0, dp(d, 14));
-                    TextView bBackLg = makeActionPill(act, d, "‹ Todos os campeonatos", false);
-                    bBackLg.setPadding(dp(d, 14), 0, dp(d, 14), 0);
-                    bBackLg.setOnClickListener(v -> { openLeague[0] = null; renderFn[0].run(); });
-                    backRow.addView(bBackLg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 34)));
-                    contentBox.addView(backRow);
-
-                    // Cabeçalho sofisticado do campeonato selecionado
-                    LinearLayout lgHdr = new LinearLayout(act);
-                    lgHdr.setOrientation(LinearLayout.HORIZONTAL);
-                    lgHdr.setGravity(Gravity.CENTER_VERTICAL);
-                    lgHdr.setPadding(dp(d, 14), dp(d, 14), dp(d, 14), dp(d, 14));
-                    GradientDrawable lhBg = new GradientDrawable();
-                    lhBg.setColor(Color.parseColor("#0E1525"));
-                    lhBg.setCornerRadius(dp(d, 16));
-                    lhBg.setStroke(dp(d, 1), Color.parseColor("#44D9A441"));
-                    lgHdr.setBackground(lhBg);
-
-                    FrameLayout logoWrap = makeLogoCircle(act, d, lg.logo, lg.shortName, 48);
-                    LinearLayout.LayoutParams lwl = new LinearLayout.LayoutParams(dp(d, 48), dp(d, 48));
-                    lwl.rightMargin = dp(d, 14);
-                    lgHdr.addView(logoWrap, lwl);
-
-                    LinearLayout lhCol = new LinearLayout(act);
-                    lhCol.setOrientation(LinearLayout.VERTICAL);
-                    TextView lt = new TextView(act);
-                    lt.setText(lg.name);
-                    lt.setTextColor(Color.WHITE);
-                    lt.setTextSize(16.5f);
-                    lt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    lhCol.addView(lt);
-                    TextView ls = new TextView(act);
-                    ls.setText("Onde assistir: " + lg.channelsText());
-                    ls.setTextColor(Color.parseColor("#E8BE68"));
-                    ls.setTextSize(12f);
-                    lhCol.addView(ls);
-                    lgHdr.addView(lhCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                    LinearLayout.LayoutParams lhlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lhlp.bottomMargin = dp(d, 14);
-                    contentBox.addView(lgHdr, lhlp);
-
-                    TextView sec = new TextView(act);
-                    sec.setText("PRÓXIMOS JOGOS E RODADAS PENDENTES");
-                    sec.setTextColor(Color.parseColor("#9BA5B8"));
-                    sec.setTextSize(10.5f);
-                    sec.setLetterSpacing(0.14f);
-                    sec.setTypeface(Typeface.DEFAULT_BOLD);
-                    sec.setPadding(dp(d, 2), 0, 0, dp(d, 10));
-                    contentBox.addView(sec);
-
-                    if (lg.upcoming.isEmpty()) {
-                        contentBox.addView(makeEmptyState(act, d, "Sem jogos agendados nos próximos 7 dias", "Assim que a próxima rodada abrir, os confrontos aparecerão aqui com data, horário e estádio."));
-                    } else {
-                        for (SportsGuideHelper.Match m : lg.upcoming) {
-                            contentBox.addView(makeRichMatchCard(act, d, m, true, () -> {
+                    renderLeagueDetail(act, d, contentBox, openLeague[0],
+                            () -> { openLeague[0] = null; renderFn[0].run(); },
+                            m -> openMatchChannels(dlg, listener, m),
+                            lg -> {
                                 dlg.dismiss();
                                 if (listener != null) {
                                     List<String> kws = new ArrayList<>();
-                                    if (m.home != null && m.home.length() >= 4) kws.add(m.home.toLowerCase(Locale.ROOT));
-                                    if (m.away != null && m.away.length() >= 4) kws.add(m.away.toLowerCase(Locale.ROOT));
-                                    for (String cn : m.channels) kws.add(cn.toLowerCase(Locale.ROOT));
-                                    listener.onOpenSportsChannels(kws, "Canais para " + m.home + " × " + m.away);
+                                    for (String cn : lg.channels) kws.add(cn.toLowerCase(Locale.ROOT));
+                                    listener.onOpenSportsChannels(kws, "Canais de " + lg.shortName);
                                 }
-                            }));
-                        }
-                    }
+                            });
                 } else {
-                    // Tabela grande e sofisticada de Campeonatos Principais
-                    TextView tblHead = new TextView(act);
-                    tblHead.setText("PRINCIPAIS CAMPEONATOS  ·  TOQUE PARA VER OS JOGOS");
-                    tblHead.setTextColor(Color.parseColor("#D9A441"));
-                    tblHead.setTextSize(10.5f);
-                    tblHead.setLetterSpacing(0.14f);
-                    tblHead.setTypeface(Typeface.DEFAULT_BOLD);
-                    tblHead.setPadding(dp(d, 2), 0, 0, dp(d, 10));
-                    contentBox.addView(tblHead);
-
-                    for (final SportsGuideHelper.League lg : data.leagues) {
-                        LinearLayout row = new LinearLayout(act);
-                        row.setOrientation(LinearLayout.HORIZONTAL);
-                        row.setGravity(Gravity.CENTER_VERTICAL);
-                        row.setPadding(dp(d, 14), dp(d, 14), dp(d, 14), dp(d, 14));
-                        GradientDrawable rbg = new GradientDrawable();
-                        rbg.setColor(Color.parseColor(lg.liveCount > 0 ? "#0F1E1A" : "#0D1321"));
-                        rbg.setCornerRadius(dp(d, 14));
-                        rbg.setStroke(dp(d, 1), Color.parseColor(lg.liveCount > 0 ? "#5534D399" : "#22FFFFFF"));
-                        row.setBackground(rbg);
-
-                        FrameLayout logoW = makeLogoCircle(act, d, lg.logo, lg.shortName, 46);
-                        LinearLayout.LayoutParams lwp = new LinearLayout.LayoutParams(dp(d, 46), dp(d, 46));
-                        lwp.rightMargin = dp(d, 14);
-                        row.addView(logoW, lwp);
-
-                        LinearLayout col = new LinearLayout(act);
-                        col.setOrientation(LinearLayout.VERTICAL);
-                        TextView nm = new TextView(act);
-                        nm.setText(lg.name);
-                        nm.setTextColor(Color.WHITE);
-                        nm.setTextSize(15f);
-                        nm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                        col.addView(nm);
-
-                        TextView meta = new TextView(act);
-                        String statusStr = lg.liveCount > 0
-                                ? (lg.liveCount + " ao vivo agora  ·  " + lg.upcomingCount + " na semana")
-                                : (lg.upcomingCount > 0 ? (lg.upcomingCount + " jogos pendentes na semana") : "Sem jogos nos próximos 7 dias");
-                        meta.setText(statusStr);
-                        meta.setTextColor(Color.parseColor(lg.liveCount > 0 ? "#34D399" : "#95A0B5"));
-                        meta.setTextSize(12f);
-                        meta.setPadding(0, dp(d, 2), 0, dp(d, 2));
-                        col.addView(meta);
-
-                        TextView chs = new TextView(act);
-                        chs.setText(lg.channelsText());
-                        chs.setTextColor(Color.parseColor("#D9A441"));
-                        chs.setTextSize(11.5f);
-                        col.addView(chs);
-
-                        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                        TextView arr = new TextView(act);
-                        arr.setText("›");
-                        arr.setTextColor(Color.parseColor("#D9A441"));
-                        arr.setTextSize(22f);
-                        arr.setPadding(dp(d, 8), 0, 0, 0);
-                        row.addView(arr);
-
-                        row.setOnClickListener(v -> {
-                            openLeague[0] = lg;
-                            renderFn[0].run();
-                        });
-
-                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        rlp.bottomMargin = dp(d, 10);
-                        contentBox.addView(row, rlp);
-                    }
+                    renderLeaguesGrid(act, d, contentBox, data.leagues, lg -> {
+                        openLeague[0] = lg;
+                        renderFn[0].run();
+                    });
                 }
             } else {
-                // ABA 3: CANAIS AO VIVO (atalho direto para a lista completa de canais de Esportes)
                 dlg.dismiss();
                 if (listener != null) listener.onOpenSportsChannels(null, null);
             }
         };
 
-        tabToday.setOnClickListener(v -> { curTab[0] = 0; openLeague[0] = null; renderFn[0].run(); });
-        tabLeagues.setOnClickListener(v -> { curTab[0] = 1; openLeague[0] = null; renderFn[0].run(); });
-        tabChannels.setOnClickListener(v -> { curTab[0] = 2; renderFn[0].run(); });
+        t0.setOnClickListener(v -> { curTab[0] = 0; openLeague[0] = null; renderFn[0].run(); });
+        t1.setOnClickListener(v -> { curTab[0] = 1; openLeague[0] = null; renderFn[0].run(); });
+        t2.setOnClickListener(v -> { curTab[0] = 2; renderFn[0].run(); });
 
         dlg.setContentView(root);
         if (dlg.getWindow() != null) {
@@ -354,7 +227,6 @@ public class SportsHubHelper {
         }
         dlg.show();
 
-        // Sincroniza: aguarda API responder E pelo menos 2.1s de cortina (sem nunca travar além de 3.2s)
         final boolean[] apiDone = {false};
         final boolean[] minTimeDone = {false};
         final boolean[] revealed = {false};
@@ -365,16 +237,22 @@ public class SportsHubHelper {
             revealed[0] = true;
             int liveTotal = 0;
             for (SportsGuideHelper.Match m : holder[0].matches) if ("live".equals(m.status)) liveTotal++;
-            hSub.setText(liveTotal > 0
-                    ? (liveTotal + (liveTotal == 1 ? " jogo ao vivo agora" : " jogos ao vivo agora") + "  ·  " + holder[0].matches.size() + " jogos hoje")
-                    : (holder[0].matches.size() + " jogos hoje  ·  " + holder[0].leagues.size() + " campeonatos"));
+            if (liveTotal > 0) {
+                livePill.setText("●  " + liveTotal + " AO VIVO");
+                livePill.setTextColor(Color.parseColor("#34D399"));
+                lpBg.setStroke(dp(d, 1), Color.parseColor("#8834D399"));
+            } else {
+                livePill.setText(holder[0].matches.size() > 0 ? (holder[0].matches.size() + " JOGOS HOJE") : "PRÓXIMAS RODADAS");
+            }
+            TextView tvT0 = (TextView) t0.getChildAt(0);
+            tvT0.setText(holder[0].matches.isEmpty() ? "Hoje" : ("Hoje (" + holder[0].matches.size() + ")"));
             renderFn[0].run();
             mainCol.animate().alpha(1f).setDuration(260).start();
-            curtain.animate().alpha(0f).setDuration(280).withEndAction(() -> curtain.setVisibility(View.GONE)).start();
+            curtain.animate().alpha(0f).setDuration(300).withEndAction(() -> curtain.setVisibility(View.GONE)).start();
         };
 
-        h.postDelayed(() -> { minTimeDone[0] = true; tryReveal.run(); }, 2100L);
-        h.postDelayed(() -> { apiDone[0] = true; minTimeDone[0] = true; tryReveal.run(); }, 3400L);
+        h.postDelayed(() -> { minTimeDone[0] = true; tryReveal.run(); }, 2000L);
+        h.postDelayed(() -> { apiDone[0] = true; minTimeDone[0] = true; tryReveal.run(); }, 7200L);
 
         SportsGuideHelper.fetchFullGuideAsync(data -> {
             if (data != null) holder[0] = data;
@@ -383,128 +261,360 @@ public class SportsHubHelper {
         });
     }
 
-    private static LinearLayout makeRichMatchCard(Activity act, float d, SportsGuideHelper.Match m, boolean showDate, Runnable onWatch) {
+    private interface MatchClick { void onClick(SportsGuideHelper.Match m); }
+    private interface LeagueClick { void onClick(SportsGuideHelper.League lg); }
+
+    private static void openMatchChannels(Dialog dlg, ChannelActionListener listener, SportsGuideHelper.Match m) {
+        dlg.dismiss();
+        if (listener == null) return;
+        List<String> kws = new ArrayList<>();
+        if (m.home != null && m.home.length() >= 4) kws.add(m.home.toLowerCase(Locale.ROOT));
+        if (m.away != null && m.away.length() >= 4) kws.add(m.away.toLowerCase(Locale.ROOT));
+        for (String cn : m.channels) kws.add(cn.toLowerCase(Locale.ROOT));
+        listener.onOpenSportsChannels(kws, "Canais para " + m.home + " × " + m.away);
+    }
+
+    private static void renderTodayTab(Activity act, float d, LinearLayout box, SportsGuideHelper.GuideData data, MatchClick onMatch) {
+        List<SportsGuideHelper.Match> live = new ArrayList<>();
+        List<SportsGuideHelper.Match> other = new ArrayList<>();
+        for (SportsGuideHelper.Match m : data.matches) {
+            if ("live".equals(m.status)) live.add(m); else other.add(m);
+        }
+
+        if (!live.isEmpty()) {
+            box.addView(makeSectionLabel(act, d, "AO VIVO AGORA", "#34D399"));
+            for (SportsGuideHelper.Match m : live) box.addView(makeScoreboardCard(act, d, m, false, onMatch));
+        }
+        if (!other.isEmpty()) {
+            box.addView(makeSectionLabel(act, d, "PROGRAMAÇÃO DE HOJE", "#D9A441"));
+            for (SportsGuideHelper.Match m : other) box.addView(makeScoreboardCard(act, d, m, false, onMatch));
+        }
+
+        // Fallback inteligente: se hoje não houver jogos nas ligas principais, exibe os próximos da semana!
+        if (live.isEmpty() && other.isEmpty()) {
+            List<SportsGuideHelper.Match> week = new ArrayList<>();
+            for (SportsGuideHelper.League lg : data.leagues) {
+                for (int i = 0; i < Math.min(3, lg.upcoming.size()); i++) week.add(lg.upcoming.get(i));
+            }
+            if (!week.isEmpty()) {
+                box.addView(makeSectionLabel(act, d, "PRÓXIMOS JOGOS DA SEMANA", "#D9A441"));
+                for (SportsGuideHelper.Match m : week) box.addView(makeScoreboardCard(act, d, m, true, onMatch));
+            } else {
+                box.addView(makeEmptyState(act, d, "Sem jogos ao vivo no momento", "Explore a aba Campeonatos ou vá direto para Canais para assistir à programação esportiva 24h."));
+            }
+        }
+    }
+
+    private static void renderLeaguesGrid(Activity act, float d, LinearLayout box, List<SportsGuideHelper.League> leagues, LeagueClick onLeague) {
+        if (leagues == null || leagues.isEmpty()) {
+            box.addView(makeEmptyState(act, d, "Campeonatos indisponíveis agora", "Verifique sua conexão e tente novamente em instantes."));
+            return;
+        }
+        box.addView(makeSectionLabel(act, d, "CAMPEONATOS PRINCIPAIS", "#D9A441"));
+
+        for (int i = 0; i < leagues.size(); i += 2) {
+            LinearLayout row = new LinearLayout(act);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(d, 10);
+
+            View leftCard = makeLeagueGridCard(act, d, leagues.get(i), onLeague);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, dp(d, 152), 1f);
+            llp.rightMargin = dp(d, 5);
+            row.addView(leftCard, llp);
+
+            if (i + 1 < leagues.size()) {
+                View rightCard = makeLeagueGridCard(act, d, leagues.get(i + 1), onLeague);
+                LinearLayout.LayoutParams rglp = new LinearLayout.LayoutParams(0, dp(d, 152), 1f);
+                rglp.leftMargin = dp(d, 5);
+                row.addView(rightCard, rglp);
+            } else {
+                View spacer = new View(act);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(d, 152), 1f);
+                slp.leftMargin = dp(d, 5);
+                row.addView(spacer, slp);
+            }
+            box.addView(row, rlp);
+        }
+    }
+
+    private static LinearLayout makeLeagueGridCard(Activity act, float d, final SportsGuideHelper.League lg, final LeagueClick onLeague) {
+        int accent = Color.parseColor("#D9A441");
+        try { if (lg.color != null && lg.color.startsWith("#")) accent = Color.parseColor(lg.color); } catch (Exception ignored) {}
+        int tintTop = Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent));
+
+        LinearLayout card = new LinearLayout(act);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(d, 13), dp(d, 13), dp(d, 13), dp(d, 12));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{tintTop, Color.parseColor("#0C111E")});
+        bg.setCornerRadius(dp(d, 16));
+        bg.setStroke(dp(d, 1), lg.liveCount > 0 ? Color.parseColor("#7734D399") : Color.parseColor("#24FFFFFF"));
+        card.setBackground(bg);
+
+        // Top row: Logo oficial em medalhão claro (alto contraste) + pill de status
+        LinearLayout top = new LinearLayout(act);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        FrameLayout logoBadge = makeLeagueLogoMedallion(act, d, lg.logo, lg.shortName, 40);
+        top.addView(logoBadge, new LinearLayout.LayoutParams(dp(d, 40), dp(d, 40)));
+
+        View sp = new View(act);
+        top.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        TextView pill = new TextView(act);
+        if (lg.liveCount > 0) {
+            pill.setText("● " + lg.liveCount + " VIVO");
+            pill.setTextColor(Color.parseColor("#34D399"));
+        } else if (lg.upcomingCount > 0) {
+            pill.setText(lg.upcomingCount + " jogos");
+            pill.setTextColor(Color.parseColor("#E8BE68"));
+        } else {
+            pill.setText("Agenda");
+            pill.setTextColor(Color.parseColor("#8A94A8"));
+        }
+        pill.setTextSize(10f);
+        pill.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.setPadding(dp(d, 8), dp(d, 4), dp(d, 8), dp(d, 4));
+        GradientDrawable pbg = new GradientDrawable();
+        pbg.setColor(Color.parseColor("#99060911"));
+        pbg.setCornerRadius(dp(d, 10));
+        pill.setBackground(pbg);
+        top.addView(pill);
+        card.addView(top);
+
+        View vsp = new View(act);
+        card.addView(vsp, new LinearLayout.LayoutParams(1, 0, 1f));
+
+        TextView nm = new TextView(act);
+        nm.setText(lg.shortName != null && !lg.shortName.isEmpty() ? lg.shortName : lg.name);
+        nm.setTextColor(Color.WHITE);
+        nm.setTextSize(14.5f);
+        nm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        nm.setMaxLines(1);
+        nm.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(nm);
+
+        TextView preview = new TextView(act);
+        if (!lg.upcoming.isEmpty()) {
+            SportsGuideHelper.Match nxt = lg.upcoming.get(0);
+            String pTxt = "live".equals(nxt.status)
+                    ? (nxt.home + " " + nxt.homeScore + "×" + nxt.awayScore + " " + nxt.away)
+                    : (nxt.dateBrt + " " + nxt.timeBrt + " · " + nxt.home + " × " + nxt.away);
+            preview.setText(pTxt);
+            preview.setTextColor(Color.parseColor("#CBD5E1"));
+        } else {
+            preview.setText(lg.channelsText());
+            preview.setTextColor(Color.parseColor("#8F9AB0"));
+        }
+        preview.setTextSize(11f);
+        preview.setMaxLines(1);
+        preview.setEllipsize(TextUtils.TruncateAt.END);
+        preview.setPadding(0, dp(d, 3), 0, 0);
+        card.addView(preview);
+
+        card.setOnClickListener(v -> { if (onLeague != null) onLeague.onClick(lg); });
+        return card;
+    }
+
+    private static void renderLeagueDetail(Activity act, float d, LinearLayout box, final SportsGuideHelper.League lg,
+                                           Runnable onBack, MatchClick onMatch, LeagueClick onWatchLeague) {
+        LinearLayout bar = new LinearLayout(act);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, 0, 0, dp(d, 14));
+
+        TextView btnBack = makeSmallPill(act, d, "‹ Campeonatos", false);
+        btnBack.setOnClickListener(v -> onBack.run());
+        bar.addView(btnBack, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 34)));
+
+        View sp = new View(act);
+        bar.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        TextView btnCh = makeSmallPill(act, d, "Canais da liga ›", true);
+        btnCh.setOnClickListener(v -> onWatchLeague.onClick(lg));
+        bar.addView(btnCh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 34)));
+        box.addView(bar);
+
+        // Header sofisticado do campeonato
+        LinearLayout hdr = new LinearLayout(act);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(dp(d, 14), dp(d, 14), dp(d, 14), dp(d, 14));
+        GradientDrawable hbg = new GradientDrawable();
+        hbg.setColor(Color.parseColor("#0D1424"));
+        hbg.setCornerRadius(dp(d, 16));
+        hbg.setStroke(dp(d, 1), Color.parseColor("#44D9A441"));
+        hdr.setBackground(hbg);
+
+        FrameLayout logoW = makeLeagueLogoMedallion(act, d, lg.logo, lg.shortName, 48);
+        LinearLayout.LayoutParams lwlp = new LinearLayout.LayoutParams(dp(d, 48), dp(d, 48));
+        lwlp.rightMargin = dp(d, 14);
+        hdr.addView(logoW, lwlp);
+
+        LinearLayout hcol = new LinearLayout(act);
+        hcol.setOrientation(LinearLayout.VERTICAL);
+        TextView hnm = new TextView(act);
+        hnm.setText(lg.name);
+        hnm.setTextColor(Color.WHITE);
+        hnm.setTextSize(17f);
+        hnm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        hcol.addView(hnm);
+
+        TextView hch = new TextView(act);
+        hch.setText("Transmissão: " + lg.channelsText());
+        hch.setTextColor(Color.parseColor("#E8BE68"));
+        hch.setTextSize(12f);
+        hcol.addView(hch);
+        hdr.addView(hcol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.bottomMargin = dp(d, 16);
+        box.addView(hdr, hlp);
+
+        if (lg.upcoming.isEmpty()) {
+            box.addView(makeEmptyState(act, d, "Sem partidas pendentes nos próximos 7 dias", "Toque em \"Canais da liga\" acima para assistir reprises, programas esportivos e canais ao vivo."));
+            return;
+        }
+
+        // Agrupar jogos pendentes por data (ex: "27/11", "28/11", ...)
+        Map<String, List<SportsGuideHelper.Match>> byDate = new LinkedHashMap<>();
+        for (SportsGuideHelper.Match m : lg.upcoming) {
+            String key = "live".equals(m.status) ? "AO VIVO AGORA" : ("DIA " + (m.dateBrt.isEmpty() ? "EM BREVE" : m.dateBrt));
+            if (!byDate.containsKey(key)) byDate.put(key, new ArrayList<>());
+            byDate.get(key).add(m);
+        }
+        for (Map.Entry<String, List<SportsGuideHelper.Match>> en : byDate.entrySet()) {
+            boolean isLiveGrp = "AO VIVO AGORA".equals(en.getKey());
+            box.addView(makeSectionLabel(act, d, en.getKey(), isLiveGrp ? "#34D399" : "#9BA5B8"));
+            for (SportsGuideHelper.Match m : en.getValue()) {
+                box.addView(makeScoreboardCard(act, d, m, false, onMatch));
+            }
+        }
+    }
+
+    private static LinearLayout makeScoreboardCard(Activity act, float d, final SportsGuideHelper.Match m, boolean showDate, final MatchClick onMatch) {
         boolean isLive = "live".equals(m.status);
         LinearLayout card = new LinearLayout(act);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(d, 14), dp(d, 13), dp(d, 14), dp(d, 13));
+        card.setPadding(dp(d, 14), dp(d, 12), dp(d, 14), dp(d, 12));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor(isLive ? "#0E1E19" : "#0D1321"));
+        bg.setColor(Color.parseColor(isLive ? "#0D1E19" : "#0C1220"));
         bg.setCornerRadius(dp(d, 16));
-        bg.setStroke(dp(d, 1), Color.parseColor(isLive ? "#6634D399" : "#22FFFFFF"));
+        bg.setStroke(dp(d, 1), Color.parseColor(isLive ? "#6634D399" : "#1FFFFFFF"));
         card.setBackground(bg);
 
-        // Top: Liga + Badge Status/Data
+        // Linha topo: Liga + Status
         LinearLayout top = new LinearLayout(act);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView tvLg = new TextView(act);
         tvLg.setText(m.league);
-        tvLg.setTextColor(Color.parseColor("#9BA5B8"));
-        tvLg.setTextSize(11f);
+        tvLg.setTextColor(Color.parseColor("#8F9AB0"));
+        tvLg.setTextSize(10.5f);
         tvLg.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(tvLg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView tvBadge = new TextView(act);
-        String stLabel = isLive
-                ? ("AO VIVO · " + m.clock)
-                : (showDate && !m.dateBrt.isEmpty() ? (m.dateBrt + " às " + m.timeBrt) : ("Hoje · " + m.clock));
-        tvBadge.setText(stLabel);
-        tvBadge.setTextColor(Color.parseColor(isLive ? "#34D399" : "#E8BE68"));
-        tvBadge.setTextSize(11f);
-        tvBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(tvBadge);
+        TextView tvSt = new TextView(act);
+        String stTxt = isLive
+                ? ("● AO VIVO · " + m.clock)
+                : (showDate && !m.dateBrt.isEmpty() ? (m.dateBrt + " · " + m.timeBrt) : m.timeBrt);
+        tvSt.setText(stTxt);
+        tvSt.setTextColor(Color.parseColor(isLive ? "#34D399" : "#E8BE68"));
+        tvSt.setTextSize(11f);
+        tvSt.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(tvSt);
         card.addView(top);
 
-        // Middle: Home Logo + Name | Score/vs | Name + Away Logo
+        // Placar horizontal moderno
         LinearLayout mid = new LinearLayout(act);
         mid.setOrientation(LinearLayout.HORIZONTAL);
         mid.setGravity(Gravity.CENTER_VERTICAL);
-        mid.setPadding(0, dp(d, 12), 0, dp(d, 10));
+        mid.setPadding(0, dp(d, 10), 0, dp(d, 8));
 
-        LinearLayout homeCol = new LinearLayout(act);
-        homeCol.setOrientation(LinearLayout.VERTICAL);
-        homeCol.setGravity(Gravity.CENTER_HORIZONTAL);
-        homeCol.addView(makeLogoCircle(act, d, m.homeLogo, m.home, 38), new LinearLayout.LayoutParams(dp(d, 38), dp(d, 38)));
-        TextView tvHome = new TextView(act);
-        tvHome.setText(m.home);
-        tvHome.setTextColor(Color.WHITE);
-        tvHome.setTextSize(12.5f);
-        tvHome.setGravity(Gravity.CENTER);
-        tvHome.setMaxLines(1);
-        tvHome.setEllipsize(TextUtils.TruncateAt.END);
-        tvHome.setPadding(0, dp(d, 5), 0, 0);
-        homeCol.addView(tvHome);
-        mid.addView(homeCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout hCol = new LinearLayout(act);
+        hCol.setOrientation(LinearLayout.HORIZONTAL);
+        hCol.setGravity(Gravity.CENTER_VERTICAL);
+        hCol.addView(makeTeamCrest(act, d, m.homeLogo, m.home, 28), new LinearLayout.LayoutParams(dp(d, 28), dp(d, 28)));
+        TextView tvH = new TextView(act);
+        tvH.setText(m.home);
+        tvH.setTextColor(Color.WHITE);
+        tvH.setTextSize(13f);
+        tvH.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvH.setMaxLines(1);
+        tvH.setEllipsize(TextUtils.TruncateAt.END);
+        tvH.setPadding(dp(d, 8), 0, 0, 0);
+        hCol.addView(tvH, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mid.addView(hCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView tvScore = new TextView(act);
-        tvScore.setText("pre".equals(m.status) ? "×" : (m.homeScore + "  –  " + m.awayScore));
-        tvScore.setTextColor(Color.parseColor(isLive ? "#34D399" : "#F8FAFC"));
-        tvScore.setTextSize("pre".equals(m.status) ? 20f : 22f);
-        tvScore.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        tvScore.setGravity(Gravity.CENTER);
-        tvScore.setPadding(dp(d, 10), 0, dp(d, 10), 0);
-        mid.addView(tvScore);
+        TextView tvSc = new TextView(act);
+        tvSc.setText("pre".equals(m.status) ? "×" : (m.homeScore + " – " + m.awayScore));
+        tvSc.setTextColor(Color.parseColor(isLive ? "#34D399" : "#F8FAFC"));
+        tvSc.setTextSize("pre".equals(m.status) ? 16f : 18f);
+        tvSc.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvSc.setGravity(Gravity.CENTER);
+        tvSc.setPadding(dp(d, 8), 0, dp(d, 8), 0);
+        mid.addView(tvSc);
 
-        LinearLayout awayCol = new LinearLayout(act);
-        awayCol.setOrientation(LinearLayout.VERTICAL);
-        awayCol.setGravity(Gravity.CENTER_HORIZONTAL);
-        awayCol.addView(makeLogoCircle(act, d, m.awayLogo, m.away, 38), new LinearLayout.LayoutParams(dp(d, 38), dp(d, 38)));
-        TextView tvAway = new TextView(act);
-        tvAway.setText(m.away);
-        tvAway.setTextColor(Color.WHITE);
-        tvAway.setTextSize(12.5f);
-        tvAway.setGravity(Gravity.CENTER);
-        tvAway.setMaxLines(1);
-        tvAway.setEllipsize(TextUtils.TruncateAt.END);
-        tvAway.setPadding(0, dp(d, 5), 0, 0);
-        awayCol.addView(tvAway);
-        mid.addView(awayCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
+        LinearLayout aCol = new LinearLayout(act);
+        aCol.setOrientation(LinearLayout.HORIZONTAL);
+        aCol.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        TextView tvA = new TextView(act);
+        tvA.setText(m.away);
+        tvA.setTextColor(Color.WHITE);
+        tvA.setTextSize(13f);
+        tvA.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvA.setGravity(Gravity.END);
+        tvA.setMaxLines(1);
+        tvA.setEllipsize(TextUtils.TruncateAt.END);
+        tvA.setPadding(0, 0, dp(d, 8), 0);
+        aCol.addView(tvA, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        aCol.addView(makeTeamCrest(act, d, m.awayLogo, m.away, 28), new LinearLayout.LayoutParams(dp(d, 28), dp(d, 28)));
+        mid.addView(aCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(mid);
 
-        // Venue (onde) + Canais
-        if (m.venue != null && !m.venue.isEmpty()) {
-            TextView tvVen = new TextView(act);
-            tvVen.setText("Local: " + m.venue);
-            tvVen.setTextColor(Color.parseColor("#8A94A8"));
-            tvVen.setTextSize(11.5f);
-            tvVen.setMaxLines(1);
-            tvVen.setEllipsize(TextUtils.TruncateAt.END);
-            tvVen.setGravity(Gravity.CENTER_HORIZONTAL);
-            tvVen.setPadding(0, 0, 0, dp(d, 6));
-            card.addView(tvVen);
-        }
-
-        // Bottom: canais + botão assistir
+        // Rodapé: estádio + canais + botão assistir
         LinearLayout bot = new LinearLayout(act);
         bot.setOrientation(LinearLayout.HORIZONTAL);
         bot.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout metaCol = new LinearLayout(act);
+        metaCol.setOrientation(LinearLayout.VERTICAL);
         TextView tvCh = new TextView(act);
         tvCh.setText(m.channelsText());
         tvCh.setTextColor(Color.parseColor("#D9A441"));
-        tvCh.setTextSize(11.5f);
+        tvCh.setTextSize(11f);
         tvCh.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        bot.addView(tvCh, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metaCol.addView(tvCh);
+        if (m.venue != null && !m.venue.isEmpty()) {
+            TextView tvV = new TextView(act);
+            tvV.setText(m.venue);
+            tvV.setTextColor(Color.parseColor("#7D879C"));
+            tvV.setTextSize(10.5f);
+            tvV.setMaxLines(1);
+            tvV.setEllipsize(TextUtils.TruncateAt.END);
+            metaCol.addView(tvV);
+        }
+        bot.addView(metaCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView btnGo = makeActionPill(act, d, "Ver canais ›", isLive);
-        btnGo.setPadding(dp(d, 14), 0, dp(d, 14), 0);
-        btnGo.setOnClickListener(v -> { if (onWatch != null) onWatch.run(); });
-        bot.addView(btnGo, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 32)));
+        TextView btn = makeSmallPill(act, d, isLive ? "Assistir ›" : "Canais ›", isLive);
+        btn.setOnClickListener(v -> { if (onMatch != null) onMatch.onClick(m); });
+        bot.addView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 30)));
         card.addView(bot);
 
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.bottomMargin = dp(d, 12);
+        clp.bottomMargin = dp(d, 10);
         card.setLayoutParams(clp);
         return card;
     }
 
-    private static FrameLayout makeLogoCircle(Activity act, float d, String url, String fallbackName, int sizeDp) {
+    private static FrameLayout makeLeagueLogoMedallion(Activity act, float d, String url, String fallbackName, int sizeDp) {
         FrameLayout wrap = new FrameLayout(act);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#141C2E"));
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setStroke(dp(d, 1), Color.parseColor("#24FFFFFF"));
+        // Medalhão branco suave para que logos escuros da ESPN (Brasileirão, Champions, etc.) brilhem com contraste perfeito!
+        bg.setColor(Color.parseColor(url != null && url.startsWith("http") ? "#F2FFFFFF" : "#151D30"));
+        bg.setCornerRadius(dp(d, 12));
+        bg.setStroke(dp(d, 1), Color.parseColor("#2AFFFFFF"));
         wrap.setBackground(bg);
 
         TextView mono = new TextView(act);
@@ -518,7 +628,7 @@ public class SportsHubHelper {
 
         ImageView iv = new ImageView(act);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int pad = dp(d, 6);
+        int pad = dp(d, 5);
         iv.setPadding(pad, pad, pad, pad);
         wrap.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -527,6 +637,75 @@ public class SportsHubHelper {
             mono.setVisibility(View.INVISIBLE);
         }
         return wrap;
+    }
+
+    private static FrameLayout makeTeamCrest(Activity act, float d, String url, String fallbackName, int sizeDp) {
+        FrameLayout wrap = new FrameLayout(act);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#141C2E"));
+        bg.setShape(GradientDrawable.OVAL);
+        wrap.setBackground(bg);
+
+        ImageView iv = new ImageView(act);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int pad = dp(d, 3);
+        iv.setPadding(pad, pad, pad, pad);
+        wrap.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (url != null && url.startsWith("http")) {
+            ImageLoader.get(act).load(url, iv);
+        }
+        return wrap;
+    }
+
+    private static LinearLayout makeUnderlineTab(Activity act, float d, String label) {
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView tv = new TextView(act);
+        tv.setText(label);
+        tv.setTextSize(13.5f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setPadding(0, dp(d, 10), 0, dp(d, 10));
+        col.addView(tv);
+
+        View bar = new View(act);
+        bar.setBackgroundColor(Color.parseColor("#D9A441"));
+        col.addView(bar, new LinearLayout.LayoutParams(dp(d, 38), dp(d, 2.5f)));
+        return col;
+    }
+
+    private static void setUnderlineTabState(LinearLayout tab, boolean active) {
+        TextView tv = (TextView) tab.getChildAt(0);
+        View bar = tab.getChildAt(1);
+        tv.setTextColor(active ? Color.WHITE : Color.parseColor("#7D879C"));
+        bar.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    private static TextView makeSectionLabel(Activity act, float d, String txt, String colorHex) {
+        TextView tv = new TextView(act);
+        tv.setText(txt);
+        tv.setTextColor(Color.parseColor(colorHex));
+        tv.setTextSize(10.5f);
+        tv.setLetterSpacing(0.15f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(d, 2), dp(d, 4), 0, dp(d, 10));
+        return tv;
+    }
+
+    private static TextView makeSmallPill(Activity act, float d, String txt, boolean gold) {
+        TextView tv = new TextView(act);
+        tv.setText(txt);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextSize(11.5f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTextColor(gold ? Color.parseColor("#120E08") : Color.parseColor("#E6ECF6"));
+        tv.setPadding(dp(d, 13), 0, dp(d, 13), 0);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(d, 15));
+        g.setColor(gold ? Color.parseColor("#D9A441") : Color.parseColor("#162035"));
+        if (!gold) g.setStroke(dp(d, 1), Color.parseColor("#2AFFFFFF"));
+        tv.setBackground(g);
+        return tv;
     }
 
     private static LinearLayout makeEmptyState(Activity act, float d, String title, String sub) {
@@ -551,39 +730,5 @@ public class SportsHubHelper {
         return box;
     }
 
-    private static TextView makeTabPill(Activity act, float d, String txt, boolean active) {
-        TextView tv = new TextView(act);
-        tv.setText(txt);
-        tv.setGravity(Gravity.CENTER);
-        tv.setTextSize(12.5f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        styleTabPill(tv, d, active);
-        return tv;
-    }
-
-    private static void styleTabPill(TextView tv, float d, boolean active) {
-        tv.setTextColor(active ? Color.parseColor("#120E08") : Color.parseColor("#C7D0E0"));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(d, 19));
-        g.setColor(active ? Color.parseColor("#D9A441") : Color.parseColor("#111829"));
-        if (!active) g.setStroke(dp(d, 1), Color.parseColor("#22FFFFFF"));
-        tv.setBackground(g);
-    }
-
-    private static TextView makeActionPill(Activity act, float d, String txt, boolean gold) {
-        TextView tv = new TextView(act);
-        tv.setText(txt);
-        tv.setGravity(Gravity.CENTER);
-        tv.setTextSize(12f);
-        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tv.setTextColor(gold ? Color.parseColor("#120E08") : Color.parseColor("#E6ECF6"));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(d, 16));
-        g.setColor(gold ? Color.parseColor("#D9A441") : Color.parseColor("#162035"));
-        if (!gold) g.setStroke(dp(d, 1), Color.parseColor("#2AFFFFFF"));
-        tv.setBackground(g);
-        return tv;
-    }
-
-    private static int dp(float d, int v) { return Math.round(v * d); }
+    private static int dp(float d, float v) { return Math.round(v * d); }
 }

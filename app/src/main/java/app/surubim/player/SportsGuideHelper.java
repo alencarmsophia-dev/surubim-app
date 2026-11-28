@@ -115,6 +115,7 @@ public class SportsGuideHelper {
         public String name;
         public String shortName;
         public String logo;
+        public String color;
         public int liveCount;
         public int upcomingCount;
         public List<String> channels = new ArrayList<>();
@@ -163,8 +164,8 @@ public class SportsGuideHelper {
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/esportes").openConnection();
-                c.setConnectTimeout(6500);
-                c.setReadTimeout(6500);
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(10000);
                 if (c.getResponseCode() == 200) {
                     StringBuilder sb = new StringBuilder();
                     try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
@@ -189,6 +190,7 @@ public class SportsGuideHelper {
                             lg.name = lo.optString("name", "Campeonato");
                             lg.shortName = lo.optString("short", lg.name);
                             lg.logo = lo.optString("logo", "");
+                            lg.color = lo.optString("color", "#D9A441");
                             lg.liveCount = lo.optInt("live_count", 0);
                             lg.upcomingCount = lo.optInt("upcoming_count", 0);
                             JSONArray chs = lo.optJSONArray("channels");
