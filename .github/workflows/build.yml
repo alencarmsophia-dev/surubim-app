@@ -18,12 +18,9 @@ jobs:
           distribution: 'temurin'
 
       - name: Restore Keystore from Secret
-        env:
-          KEY_B64: ${{ secrets.APP_KEYSTORE_B64 }}
+        if: ${{ secrets.APP_KEYSTORE_B64 != '' }}
         run: |
-          if [ -n "$KEY_B64" ]; then
-            echo "$KEY_B64" | base64 -d > app/surubim.keystore
-          fi
+          echo "${{ secrets.APP_KEYSTORE_B64 }}" | base64 -d > app/surubim.keystore
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
@@ -31,16 +28,17 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build Release APK
+        env:
+          APP_KS_PASS: ${{ secrets.APP_KS_PASS }}
+          APP_KEY_ALIAS: ${{ secrets.APP_KEY_ALIAS }}
+          APP_KEY_PASS: ${{ secrets.APP_KEY_PASS }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Publish APK to surubim-online
+        if: ${{ secrets.ONLINE_PUSH_TOKEN != '' }}
         env:
           ONLINE_TOKEN: ${{ secrets.ONLINE_PUSH_TOKEN }}
         run: |
-          if [ -z "$ONLINE_TOKEN" ]; then
-            echo "ONLINE_PUSH_TOKEN nao configurado"
-            exit 0
-          fi
           APK="app/build/outputs/apk/release/app-release.apk"
           VER_NAME=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle | head -1)
           VER_CODE=$((GITHUB_RUN_NUMBER + 100))
@@ -48,7 +46,8 @@ jobs:
           AUTHOR_EMAIL=$(git log -1 --format='%ae')
           git clone "https://x-access-token:${ONLINE_TOKEN}@github.com/alencarmsophia-dev/surubim-online.git" online_repo
           cp "$APK" online_repo/public/Surubim.apk
-          printf '{"versionCode":%s,"versionName":"%s","apkUrl":"https://surubim-online.vercel.app/Surubim.apk"}\n' "$VER_CODE" "$VER_NAME" > online_repo/public/app-version.json
+          printf '{"versionCode":%s,"versionName":"%s","apkUrl":"https://surubim-online.vercel.app/Surubim.apk"}
+' "$VER_CODE" "$VER_NAME" > online_repo/public/app-version.json
           cd online_repo
           git config user.name "$AUTHOR_NAME"
           git config user.email "$AUTHOR_EMAIL"

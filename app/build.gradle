@@ -3,6 +3,11 @@ plugins {
 }
 
 def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+def ksFile = file('surubim.keystore')
+def ksPass = System.getenv('APP_KS_PASS')
+def keyAliasEnv = System.getenv('APP_KEY_ALIAS')
+def keyPass = System.getenv('APP_KEY_PASS')
+def hasReleaseSigning = ksFile.exists() && ksPass && keyAliasEnv && keyPass
 
 android {
     namespace 'app.surubim.player'
@@ -13,25 +18,31 @@ android {
         minSdk 24
         targetSdk 34
         versionCode = runNumber + 100
-        versionName "2.33"
+        versionName "2.34"
     }
 
     signingConfigs {
-        surubim {
-            storeFile file('surubim.keystore')
-            storePassword 'surubim123'
-            keyAlias 'surubim'
-            keyPassword 'surubim123'
+        if (hasReleaseSigning) {
+            surubim {
+                storeFile ksFile
+                storePassword ksPass
+                keyAlias keyAliasEnv
+                keyPassword keyPass
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig signingConfigs.surubim
-            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.surubim
+            }
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
-            signingConfig signingConfigs.surubim
+            minifyEnabled false
         }
     }
 
