@@ -1516,7 +1516,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void maybeDismissStartupCurtain() {
         if (!startupRailsReady || !startupHeroReady) return;
         long elapsed = System.currentTimeMillis() - startupShownAt;
-        long waitMore = Math.max(0L, 3100L - elapsed);
+        long waitMore = Math.max(0L, 3550L - elapsed);
         handler.postDelayed(this::dismissStartupCurtain, waitMore);
     }
 
