@@ -1429,19 +1429,75 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         applyLiveChannelFilter("");
     }
 
+    private static String normChannelKey(String s) {
+        if (s == null) return "";
+        String n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
+        return n.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+    }
+
+    private static List<String> expandBrAliases(String raw) {
+        List<String> out = new ArrayList<>();
+        String s = normChannelKey(raw);
+        if (s.isEmpty()) return out;
+        out.add(s);
+        String compact = s.replaceAll("[^a-z0-9]", "");
+        if (compact.length() >= 3 && !compact.equals(s)) out.add(compact);
+        if (s.contains("caze")) { out.add("cazetv"); out.add("caze tv"); out.add("caze"); out.add("casimiro"); }
+        else if (s.matches(".*sportv\\s*[2-4].*")) { String n = s.replaceAll(".*sportv\\s*([2-4]).*", "$1"); out.add("sportv " + n); out.add("sportv" + n); out.add("sport tv " + n); out.add("stv " + n); }
+        else if (s.contains("sportv")) { out.add("sportv"); out.add("sport tv"); out.add("sportv 1"); out.add("stv"); }
+        else if (s.matches(".*premiere\\s*[2-9].*")) { String n = s.replaceAll(".*premiere\\s*([2-9]).*", "$1"); out.add("premiere " + n); out.add("premiere" + n); out.add("pfc " + n); }
+        else if (s.contains("premiere")) { out.add("premiere"); out.add("premiere clubes"); out.add("premiere fc"); out.add("pfc"); }
+        else if (s.matches(".*espn\\s*[2-6].*")) { String n = s.replaceAll(".*espn\\s*([2-6]).*", "$1"); out.add("espn " + n); out.add("espn" + n); if ("4".equals(n)) out.add("fox sports"); }
+        else if (s.contains("espn")) { out.add("espn"); out.add("espn brasil"); out.add("espn 1"); }
+        else if (s.contains("disney")) { out.add("disney+"); out.add("disney plus"); out.add("disney"); out.add("star+"); out.add("star plus"); }
+        else if (s.contains("paramount")) { out.add("paramount+"); out.add("paramount plus"); out.add("paramount"); }
+        else if (s.contains("prime")) { out.add("prime video"); out.add("amazon prime"); out.add("amazon"); out.add("prime"); }
+        else if (s.contains("globo") || s.contains("ge tv")) { out.add("globo"); out.add("tv globo"); out.add("ge tv"); out.add("globoplay"); }
+        else if (s.contains("goat")) { out.add("canal goat"); out.add("goat"); out.add("goat tv"); }
+        else if (s.contains("bandsports") || s.contains("band sports")) { out.add("bandsports"); out.add("band sports"); }
+        else if (s.equals("band")) { out.add("band"); out.add("bandeirantes"); }
+        else if (s.contains("redetv") || s.contains("rede tv")) { out.add("redetv"); out.add("rede tv"); }
+        else if (s.contains("record")) { out.add("record"); out.add("record tv"); out.add("recordtv"); }
+        else if (s.contains("sportynet") || s.contains("sporty net")) { out.add("sportynet"); out.add("sporty net"); out.add("nosso futebol"); }
+        else if (s.contains("xsports") || s.contains("x sports")) { out.add("xsports"); out.add("x sports"); }
+        else if (s.contains("apple tv") || s.contains("appletv")) { out.add("apple tv"); out.add("appletv"); out.add("mls"); }
+        else if (s.equals("tnt") || s.equals("max")) { out.add("tnt"); out.add("tnt sports"); out.add("max"); out.add("hbo max"); out.add("space"); }
+        else if (s.contains("combate")) { out.add("combate"); out.add("ufc"); }
+        return out;
+    }
+
     private void applyLiveChannelFilter(String q) {
-        String low = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        String low = normChannelKey(q);
         if (!low.isEmpty()) activeSportsChannelFilter = null;
         List<ChannelGrouper.GroupedChannel> grouped = ChannelGrouper.group(liveCategoryChannelsAll);
         liveCategoryChannelsShown.clear();
         for (ChannelGrouper.GroupedChannel gc : grouped) {
-            String nmLow = gc.displayName.toLowerCase(Locale.ROOT);
+            String nmLow = normChannelKey(gc.displayName);
+            String nmCompact = nmLow.replaceAll("[^a-z0-9]", "");
             if (!low.isEmpty()) {
-                if (nmLow.contains(low)) liveCategoryChannelsShown.add(gc);
-            } else if (activeSportsChannelFilter != null && !activeSportsChannelFilter.isEmpty()) {
-                for (String kw : activeSportsChannelFilter) {
-                    if (nmLow.contains(kw)) { liveCategoryChannelsShown.add(gc); break; }
+                if (nmLow.contains(low) || nmCompact.contains(low.replaceAll("[^a-z0-9]", ""))) {
+                    liveCategoryChannelsShown.add(gc);
                 }
+            } else if (activeSportsChannelFilter != null && !activeSportsChannelFilter.isEmpty()) {
+                boolean hit = false;
+                for (String rawKw : activeSportsChannelFilter) {
+                    String kwNorm = normChannelKey(rawKw);
+                    boolean kwHasNum = kwNorm.matches(".*\\b[2-9]\\b.*");
+                    if (!kwHasNum && (kwNorm.equals("espn") || kwNorm.equals("sportv"))
+                            && nmLow.matches(".*(espn|sportv)\\s*[2-6].*")) {
+                        continue;
+                    }
+                    for (String al : expandBrAliases(rawKw)) {
+                        String alC = al.replaceAll("[^a-z0-9]", "");
+                        if (nmLow.contains(al) || (alC.length() >= 4 && nmCompact.contains(alC))) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (hit) break;
+                }
+                if (hit) liveCategoryChannelsShown.add(gc);
             } else {
                 liveCategoryChannelsShown.add(gc);
             }
