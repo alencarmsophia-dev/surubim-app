@@ -310,112 +310,116 @@ public class SportsHubHelper {
             box.addView(makeEmptyState(act, d, "Campeonatos indisponíveis agora", "Verifique sua conexão e tente novamente em instantes."));
             return;
         }
-        box.addView(makeSectionLabel(act, d, "CAMPEONATOS PRINCIPAIS", "#D9A441"));
 
-        for (int i = 0; i < leagues.size(); i += 2) {
-            LinearLayout row = new LinearLayout(act);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = dp(d, 10);
-
-            View leftCard = makeLeagueGridCard(act, d, leagues.get(i), onLeague);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, dp(d, 152), 1f);
-            llp.rightMargin = dp(d, 5);
-            row.addView(leftCard, llp);
-
-            if (i + 1 < leagues.size()) {
-                View rightCard = makeLeagueGridCard(act, d, leagues.get(i + 1), onLeague);
-                LinearLayout.LayoutParams rglp = new LinearLayout.LayoutParams(0, dp(d, 152), 1f);
-                rglp.leftMargin = dp(d, 5);
-                row.addView(rightCard, rglp);
-            } else {
-                View spacer = new View(act);
-                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(d, 152), 1f);
-                slp.leftMargin = dp(d, 5);
-                row.addView(spacer, slp);
+        // Destaque estratégico no topo para campeonatos com jogo ao vivo agora
+        List<SportsGuideHelper.League> liveLeagues = new ArrayList<>();
+        for (SportsGuideHelper.League lg : leagues) {
+            if (lg.liveCount > 0) liveLeagues.add(lg);
+        }
+        if (!liveLeagues.isEmpty()) {
+            box.addView(makeSectionLabel(act, d, "EM CAMPO AGORA", "#34D399"));
+            for (SportsGuideHelper.League lg : liveLeagues) {
+                box.addView(makeLeagueRowCard(act, d, lg, true, onLeague));
             }
-            box.addView(row, rlp);
+        }
+
+        box.addView(makeSectionLabel(act, d, "PRINCIPAIS CAMPEONATOS", "#D9A441"));
+        for (SportsGuideHelper.League lg : leagues) {
+            if (lg.liveCount > 0) continue;
+            box.addView(makeLeagueRowCard(act, d, lg, false, onLeague));
         }
     }
 
-    private static LinearLayout makeLeagueGridCard(Activity act, float d, final SportsGuideHelper.League lg, final LeagueClick onLeague) {
+    private static LinearLayout makeLeagueRowCard(Activity act, float d, final SportsGuideHelper.League lg, boolean featuredLive, final LeagueClick onLeague) {
         int accent = Color.parseColor("#D9A441");
         try { if (lg.color != null && lg.color.startsWith("#")) accent = Color.parseColor(lg.color); } catch (Exception ignored) {}
-        int tintTop = Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent));
+        int tintLeft = Color.argb(featuredLive ? 52 : 28, Color.red(accent), Color.green(accent), Color.blue(accent));
 
-        LinearLayout card = new LinearLayout(act);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(d, 13), dp(d, 13), dp(d, 13), dp(d, 12));
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{tintTop, Color.parseColor("#0C111E")});
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(d, 14), dp(d, 13), dp(d, 14), dp(d, 13));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{tintLeft, Color.parseColor("#0B101C")});
         bg.setCornerRadius(dp(d, 16));
-        bg.setStroke(dp(d, 1), lg.liveCount > 0 ? Color.parseColor("#7734D399") : Color.parseColor("#24FFFFFF"));
-        card.setBackground(bg);
+        bg.setStroke(dp(d, 1), featuredLive ? Color.parseColor("#7734D399") : Color.parseColor("#20FFFFFF"));
+        row.setBackground(bg);
 
-        // Top row: Logo oficial em medalhão claro (alto contraste) + pill de status
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
+        // Medalhão circular limpo (sem quadrado branco seco!)
+        FrameLayout logoBadge = makeLeagueLogoMedallion(act, d, lg.logo, lg.shortName, 44);
+        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(dp(d, 44), dp(d, 44));
+        lblp.rightMargin = dp(d, 14);
+        row.addView(logoBadge, lblp);
 
-        FrameLayout logoBadge = makeLeagueLogoMedallion(act, d, lg.logo, lg.shortName, 40);
-        top.addView(logoBadge, new LinearLayout.LayoutParams(dp(d, 40), dp(d, 40)));
+        // Coluna central com largura total (nome + próximo confronto sem cortar)
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
 
-        View sp = new View(act);
-        top.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView nm = new TextView(act);
+        nm.setText(lg.name != null && !lg.name.isEmpty() ? lg.name : lg.shortName);
+        nm.setTextColor(Color.WHITE);
+        nm.setTextSize(15f);
+        nm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        nm.setMaxLines(1);
+        nm.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(nm);
 
+        TextView sub = new TextView(act);
+        if (!lg.upcoming.isEmpty()) {
+            SportsGuideHelper.Match nxt = lg.upcoming.get(0);
+            String pTxt = "live".equals(nxt.status)
+                    ? (nxt.home + " " + nxt.homeScore + " × " + nxt.awayScore + " " + nxt.away + (nxt.clock.isEmpty() ? "" : ("  ·  " + nxt.clock)))
+                    : (nxt.dateBrt + " às " + nxt.timeBrt + "  ·  " + nxt.home + " × " + nxt.away);
+            sub.setText(pTxt);
+            sub.setTextColor(Color.parseColor(featuredLive ? "#A7F3D0" : "#CBD5E1"));
+        } else {
+            sub.setText(lg.channelsText());
+            sub.setTextColor(Color.parseColor("#8A94A8"));
+        }
+        sub.setTextSize(12f);
+        sub.setMaxLines(1);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setPadding(0, dp(d, 3), 0, 0);
+        col.addView(sub);
+
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Pill direita com plural correto + seta
         TextView pill = new TextView(act);
         if (lg.liveCount > 0) {
             pill.setText("● " + lg.liveCount + " VIVO");
             pill.setTextColor(Color.parseColor("#34D399"));
         } else if (lg.upcomingCount > 0) {
-            pill.setText(lg.upcomingCount + " jogos");
+            pill.setText(lg.upcomingCount + (lg.upcomingCount == 1 ? " jogo" : " jogos"));
             pill.setTextColor(Color.parseColor("#E8BE68"));
         } else {
             pill.setText("Agenda");
             pill.setTextColor(Color.parseColor("#8A94A8"));
         }
-        pill.setTextSize(10f);
+        pill.setTextSize(10.5f);
         pill.setTypeface(Typeface.DEFAULT_BOLD);
-        pill.setPadding(dp(d, 8), dp(d, 4), dp(d, 8), dp(d, 4));
+        pill.setPadding(dp(d, 9), dp(d, 4), dp(d, 9), dp(d, 4));
         GradientDrawable pbg = new GradientDrawable();
         pbg.setColor(Color.parseColor("#99060911"));
-        pbg.setCornerRadius(dp(d, 10));
+        pbg.setCornerRadius(dp(d, 11));
         pill.setBackground(pbg);
-        top.addView(pill);
-        card.addView(top);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.leftMargin = dp(d, 8);
+        row.addView(pill, plp);
 
-        View vsp = new View(act);
-        card.addView(vsp, new LinearLayout.LayoutParams(1, 0, 1f));
+        TextView arr = new TextView(act);
+        arr.setText("›");
+        arr.setTextColor(Color.parseColor("#D9A441"));
+        arr.setTextSize(20f);
+        arr.setPadding(dp(d, 8), 0, 0, 0);
+        row.addView(arr);
 
-        TextView nm = new TextView(act);
-        nm.setText(lg.shortName != null && !lg.shortName.isEmpty() ? lg.shortName : lg.name);
-        nm.setTextColor(Color.WHITE);
-        nm.setTextSize(14.5f);
-        nm.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        nm.setMaxLines(1);
-        nm.setEllipsize(TextUtils.TruncateAt.END);
-        card.addView(nm);
+        row.setOnClickListener(v -> { if (onLeague != null) onLeague.onClick(lg); });
 
-        TextView preview = new TextView(act);
-        if (!lg.upcoming.isEmpty()) {
-            SportsGuideHelper.Match nxt = lg.upcoming.get(0);
-            String pTxt = "live".equals(nxt.status)
-                    ? (nxt.home + " " + nxt.homeScore + "×" + nxt.awayScore + " " + nxt.away)
-                    : (nxt.dateBrt + " " + nxt.timeBrt + " · " + nxt.home + " × " + nxt.away);
-            preview.setText(pTxt);
-            preview.setTextColor(Color.parseColor("#CBD5E1"));
-        } else {
-            preview.setText(lg.channelsText());
-            preview.setTextColor(Color.parseColor("#8F9AB0"));
-        }
-        preview.setTextSize(11f);
-        preview.setMaxLines(1);
-        preview.setEllipsize(TextUtils.TruncateAt.END);
-        preview.setPadding(0, dp(d, 3), 0, 0);
-        card.addView(preview);
-
-        card.setOnClickListener(v -> { if (onLeague != null) onLeague.onClick(lg); });
-        return card;
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = dp(d, 10);
+        row.setLayoutParams(rlp);
+        return row;
     }
 
     private static void renderLeagueDetail(Activity act, float d, LinearLayout box, final SportsGuideHelper.League lg,
@@ -613,7 +617,7 @@ public class SportsHubHelper {
         GradientDrawable bg = new GradientDrawable();
         // Medalhão branco suave para que logos escuros da ESPN (Brasileirão, Champions, etc.) brilhem com contraste perfeito!
         bg.setColor(Color.parseColor(url != null && url.startsWith("http") ? "#F2FFFFFF" : "#151D30"));
-        bg.setCornerRadius(dp(d, 12));
+        bg.setShape(GradientDrawable.OVAL);
         bg.setStroke(dp(d, 1), Color.parseColor("#2AFFFFFF"));
         wrap.setBackground(bg);
 
@@ -628,7 +632,7 @@ public class SportsHubHelper {
 
         ImageView iv = new ImageView(act);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int pad = dp(d, 5);
+        int pad = dp(d, 7);
         iv.setPadding(pad, pad, pad, pad);
         wrap.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 

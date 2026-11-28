@@ -27,7 +27,7 @@ public class SportsGuideHelper {
     public static final String BUCKET_24H      = "Canais 24 Horas";
     public static final String BUCKET_OPEN     = "Abertos & Notícias";
     public static final String BUCKET_KIDS     = "Infantil";
-    public static final String BUCKET_DOCS     = "Documentários & Variedades";
+    public static final String BUCKET_DOCS     = "Documentários";
     public static final String BUCKET_RELIGION = "Religiosos";
     public static final String BUCKET_OTHER    = "Outros";
 

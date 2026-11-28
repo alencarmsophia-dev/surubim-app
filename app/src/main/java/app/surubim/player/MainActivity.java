@@ -2,6 +2,10 @@ package app.surubim.player;
 
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.EditorInfo;
+import android.graphics.Rect;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.graphics.Bitmap;
@@ -1125,6 +1129,14 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         etLiveFilter.setTextSize(13.5f);
         etLiveFilter.setBackground(null);
         etLiveFilter.setSingleLine(true);
+        etLiveFilter.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        etLiveFilter.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEARCH) {
+                hideKeyboard();
+                return true;
+            }
+            return false;
+        });
         etLiveFilter.setPadding(dp(10), 0, 0, 0);
         etLiveFilter.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -1257,6 +1269,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void showLiveCategoryHub() {
+        hideKeyboard();
         currentLiveCategory = null;
         liveChannelWrap.setVisibility(View.GONE);
         liveCatHubWrap.setVisibility(View.VISIBLE);
@@ -1811,6 +1824,14 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         etSearch.setTextSize(14);
         etSearch.setBackground(null);
         etSearch.setSingleLine(true);
+        etSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        etSearch.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                hideKeyboard();
+                return true;
+            }
+            return false;
+        });
         etSearch.setPadding(dp(10), 0, dp(6), 0);
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -1884,7 +1905,37 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         etSearch.requestFocus();
     }
 
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            View focus = getCurrentFocus();
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(
+                        focus != null ? focus.getWindowToken() : getWindow().getDecorView().getWindowToken(), 0);
+            }
+            if (focus != null) focus.clearFocus();
+            if (etSearch != null) etSearch.clearFocus();
+            if (etLiveFilter != null) etLiveFilter.clearFocus();
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+            View v = getCurrentFocus();
+            if (v instanceof EditText) {
+                Rect outRect = new Rect();
+                v.getGlobalVisibleRect(outRect);
+                if (!outRect.contains((int) ev.getRawX(), (int) ev.getRawY())) {
+                    hideKeyboard();
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
     private void closeSearchOverlay() {
+        hideKeyboard();
         searchOverlay.setVisibility(View.GONE);
     }
 
@@ -2043,15 +2094,26 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     // ==================== ADAPTERS ====================
 
     // 1. Adapter do Hub de Categorias Ao Vivo (2 colunas, logo vetorial original + degradê próprio)
+    private static int resolveLiveCategoryImage(String rawName) {
+        String s = rawName == null ? "" : rawName.toLowerCase(Locale.ROOT);
+        if (s.contains("film") || s.contains("séri") || s.contains("seri")) return R.drawable.cat_filmes;
+        if (s.contains("24h") || s.contains("24 hora")) return R.drawable.cat_24h;
+        if (s.contains("abert") || s.contains("notíci") || s.contains("notici")) return R.drawable.cat_noticias;
+        if (s.contains("infantil") || s.contains("kids")) return R.drawable.cat_infantil;
+        if (s.contains("doc") || s.contains("varied")) return R.drawable.cat_docs;
+        if (s.contains("relig")) return R.drawable.cat_religiosos;
+        return 0;
+    }
+
     private class LiveCategoryAdapter extends RecyclerView.Adapter<LiveCategoryAdapter.VH> {
         class VH extends RecyclerView.ViewHolder {
-            LinearLayout card;
-            FrameLayout iconWrap;
-            ImageView ivIcon;
+            FrameLayout card;
+            ImageView ivBg;
+            View scrim;
             TextView tvName, tvCount;
-            VH(View v, LinearLayout card, FrameLayout iconWrap, ImageView ivIcon, TextView tvName, TextView tvCount) {
+            VH(View v, FrameLayout card, ImageView ivBg, View scrim, TextView tvName, TextView tvCount) {
                 super(v);
-                this.card = card; this.iconWrap = iconWrap; this.ivIcon = ivIcon;
+                this.card = card; this.ivBg = ivBg; this.scrim = scrim;
                 this.tvName = tvName; this.tvCount = tvCount;
             }
         }
@@ -2059,67 +2121,80 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         @NonNull
         @Override
         public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            LinearLayout card = new LinearLayout(MainActivity.this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(14), dp(14), dp(14), dp(14));
-            RecyclerView.LayoutParams clp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120));
+            FrameLayout card = new FrameLayout(MainActivity.this);
+            RecyclerView.LayoutParams clp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(118));
             clp.setMargins(dp(5), dp(5), dp(5), dp(5));
             card.setLayoutParams(clp);
+            GradientDrawable clipBg = new GradientDrawable();
+            clipBg.setCornerRadius(dp(16));
+            card.setBackground(clipBg);
+            card.setClipToOutline(true);
 
-            FrameLayout iconWrap = new FrameLayout(MainActivity.this);
-            ImageView iv = new ImageView(MainActivity.this);
-            iconWrap.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-            card.addView(iconWrap, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            ImageView ivBg = new ImageView(MainActivity.this);
+            ivBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            card.addView(ivBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            View sp = new View(MainActivity.this);
-            card.addView(sp, new LinearLayout.LayoutParams(1, 0, 1f));
+            View scrim = new View(MainActivity.this);
+            card.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            LinearLayout info = new LinearLayout(MainActivity.this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setGravity(Gravity.BOTTOM);
+            info.setPadding(dp(13), dp(12), dp(13), dp(12));
 
             TextView tvName = new TextView(MainActivity.this);
             tvName.setTextColor(Color.WHITE);
-            tvName.setTextSize(14);
+            tvName.setTextSize(14.5f);
             tvName.setMaxLines(1);
             tvName.setEllipsize(TextUtils.TruncateAt.END);
             tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            card.addView(tvName);
+            info.addView(tvName);
 
             TextView tvCount = new TextView(MainActivity.this);
             tvCount.setTextSize(11.5f);
+            tvCount.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             tvCount.setPadding(0, dp(2), 0, 0);
-            card.addView(tvCount);
+            info.addView(tvCount);
 
-            return new VH(card, card, iconWrap, iv, tvName, tvCount);
+            card.addView(info, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            return new VH(card, card, ivBg, scrim, tvName, tvCount);
         }
 
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
             CatalogDb.CategoryCount cc = liveCategories.get(pos);
-            String label = cleanGroup(cc.name);
-            CatStyle st = resolveLiveCategoryStyle(label);
+            CatStyle st = resolveLiveCategoryStyle(cc.name);
+            int imgRes = resolveLiveCategoryImage(cc.name);
 
-            GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{st.bgStart, st.bgEnd});
-            bg.setCornerRadius(dp(16));
-            bg.setStroke(dp(1), Color.argb(55, Color.red(st.accent), Color.green(st.accent), Color.blue(st.accent)));
-            h.card.setBackground(bg);
+            if (imgRes != 0) {
+                h.ivBg.setImageResource(imgRes);
+                h.ivBg.setVisibility(View.VISIBLE);
+                GradientDrawable sc = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{Color.parseColor("#26060911"), Color.parseColor("#B8060911"), Color.parseColor("#F0060911")});
+                sc.setCornerRadius(dp(16));
+                sc.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+                h.scrim.setBackground(sc);
+            } else {
+                h.ivBg.setVisibility(View.GONE);
+                GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        new int[]{st.bgStart, st.bgEnd});
+                bg.setCornerRadius(dp(16));
+                bg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"));
+                h.scrim.setBackground(bg);
+            }
 
-            GradientDrawable ibg = new GradientDrawable();
-            ibg.setShape(GradientDrawable.OVAL);
-            ibg.setColor(Color.argb(42, Color.red(st.accent), Color.green(st.accent), Color.blue(st.accent)));
-            h.iconWrap.setBackground(ibg);
-
-            h.ivIcon.setImageResource(st.iconRes);
-            h.ivIcon.setColorFilter(st.accent, PorterDuff.Mode.SRC_IN);
-            h.tvName.setText(label);
+            h.tvName.setText(cleanGroup(cc.name));
             h.tvCount.setText(cc.count + (cc.count == 1 ? " canal" : " canais"));
-            h.tvCount.setTextColor(Color.argb(200, Color.red(st.accent), Color.green(st.accent), Color.blue(st.accent)));
-
-            h.card.setOnClickListener(v -> openLiveCategory(cc.name));
+            h.tvCount.setTextColor(Color.parseColor("#E8BE68"));
+            h.itemView.setOnClickListener(v -> openLiveCategory(cc.name));
         }
 
         @Override
-        public int getItemCount() { return liveCategories.size(); }
+        public int getItemCount() {
+            return liveCategories.size();
+        }
     }
 
-    // 2. Adapter da Lista Limpa de Canais (logo + monograma fallback + badge qualidade + favorito)
     private class LiveChannelAdapter extends RecyclerView.Adapter<LiveChannelAdapter.VH> {
         class VH extends RecyclerView.ViewHolder {
             ImageView ivLogo, ivFav;
