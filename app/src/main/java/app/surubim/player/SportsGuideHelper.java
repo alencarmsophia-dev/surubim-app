@@ -17,8 +17,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Organizador inteligente de categorias de canais Ao Vivo + guia leve de Jogos do Dia (/api/esportes).
- * Cache local de 3 minutos (zero carga extra no servidor, zero travamento na UI).
+ * Organizador de categorias Ao Vivo + Central de Esportes v2 (Jogos de Hoje + Campeonatos 7 dias).
+ * Cache local de 3 minutos em memória (zero sobrecarga no servidor).
  */
 public class SportsGuideHelper {
 
@@ -84,13 +84,19 @@ public class SportsGuideHelper {
 
     public static class Match {
         public String league;
+        public String leagueFull;
+        public String leagueLogo;
         public String home;
         public String away;
+        public String homeLogo;
+        public String awayLogo;
         public String homeScore;
         public String awayScore;
         public String status; // "live", "pre", "post"
         public String clock;
+        public String dateBrt;
         public String timeBrt;
+        public String venue;
         public List<String> channels = new ArrayList<>();
 
         public String channelsText() {
@@ -104,27 +110,61 @@ public class SportsGuideHelper {
         }
     }
 
+    public static class League {
+        public String id;
+        public String name;
+        public String shortName;
+        public String logo;
+        public int liveCount;
+        public int upcomingCount;
+        public List<String> channels = new ArrayList<>();
+        public List<Match> upcoming = new ArrayList<>();
+
+        public String channelsText() {
+            if (channels.isEmpty()) return "Canais de Esportes";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < channels.size(); i++) {
+                if (i > 0) sb.append(" · ");
+                sb.append(channels.get(i));
+            }
+            return sb.toString();
+        }
+    }
+
+    public static class GuideData {
+        public final List<Match> matches = new ArrayList<>();
+        public final List<League> leagues = new ArrayList<>();
+    }
+
+    public interface FullCallback {
+        void onLoaded(GuideData data);
+    }
+
     public interface Callback {
         void onLoaded(List<Match> matches);
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static List<Match> cachedMatches = null;
+    private static GuideData cachedData = null;
     private static long cachedAtMs = 0L;
 
     public static void fetchTodayMatchesAsync(final Callback cb) {
+        fetchFullGuideAsync(data -> cb.onLoaded(data != null ? data.matches : new ArrayList<>()));
+    }
+
+    public static void fetchFullGuideAsync(final FullCallback cb) {
         final long now = System.currentTimeMillis();
-        if (cachedMatches != null && (now - cachedAtMs) < 180_000L) {
-            MAIN.post(() -> cb.onLoaded(cachedMatches));
+        if (cachedData != null && (now - cachedAtMs) < 180_000L) {
+            MAIN.post(() -> cb.onLoaded(cachedData));
             return;
         }
         new Thread(() -> {
-            List<Match> out = new ArrayList<>();
+            GuideData out = new GuideData();
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/esportes").openConnection();
-                c.setConnectTimeout(6000);
-                c.setReadTimeout(6000);
+                c.setConnectTimeout(6500);
+                c.setReadTimeout(6500);
                 if (c.getResponseCode() == 200) {
                     StringBuilder sb = new StringBuilder();
                     try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
@@ -135,50 +175,81 @@ public class SportsGuideHelper {
                     JSONArray arr = j.optJSONArray("matches");
                     if (arr != null) {
                         for (int i = 0; i < arr.length(); i++) {
-                            JSONObject o = arr.optJSONObject(i);
-                            if (o == null) continue;
-                            Match m = new Match();
-                            m.league = o.optString("league", "Esportes");
-                            m.home = o.optString("home", "");
-                            m.away = o.optString("away", "");
-                            m.homeScore = o.optString("home_score", "0");
-                            m.awayScore = o.optString("away_score", "0");
-                            m.status = o.optString("status", "pre");
-                            m.clock = o.optString("clock", "");
-                            m.timeBrt = o.optString("time_brt", "");
-                            JSONArray chs = o.optJSONArray("channels");
+                            Match m = parseMatch(arr.optJSONObject(i));
+                            if (m != null) out.matches.add(m);
+                        }
+                    }
+                    JSONArray lArr = j.optJSONArray("leagues");
+                    if (lArr != null) {
+                        for (int i = 0; i < lArr.length(); i++) {
+                            JSONObject lo = lArr.optJSONObject(i);
+                            if (lo == null) continue;
+                            League lg = new League();
+                            lg.id = lo.optString("id", "");
+                            lg.name = lo.optString("name", "Campeonato");
+                            lg.shortName = lo.optString("short", lg.name);
+                            lg.logo = lo.optString("logo", "");
+                            lg.liveCount = lo.optInt("live_count", 0);
+                            lg.upcomingCount = lo.optInt("upcoming_count", 0);
+                            JSONArray chs = lo.optJSONArray("channels");
                             if (chs != null) {
                                 for (int k = 0; k < chs.length(); k++) {
                                     String cn = chs.optString(k, "").trim();
-                                    if (!cn.isEmpty()) m.channels.add(cn);
+                                    if (!cn.isEmpty()) lg.channels.add(cn);
                                 }
                             }
-                            out.add(m);
+                            JSONArray up = lo.optJSONArray("upcoming");
+                            if (up != null) {
+                                for (int k = 0; k < up.length(); k++) {
+                                    Match m = parseMatch(up.optJSONObject(k));
+                                    if (m != null) lg.upcoming.add(m);
+                                }
+                            }
+                            out.leagues.add(lg);
                         }
                     }
-                    cachedMatches = out;
+                    cachedData = out;
                     cachedAtMs = System.currentTimeMillis();
                 }
             } catch (Exception ignored) {
             } finally {
                 if (c != null) c.disconnect();
             }
-            final List<Match> res = (cachedMatches != null && out.isEmpty()) ? cachedMatches : out;
+            final GuideData res = (cachedData != null && out.matches.isEmpty() && out.leagues.isEmpty()) ? cachedData : out;
             MAIN.post(() -> cb.onLoaded(res));
         }).start();
     }
 
-    /**
-     * Retorna uma mini legenda discreta para um canal de Esportes:
-     * 1) Se o nome do canal (ex: PPV) citar um dos times jogando hoje, retorna esse jogo exato.
-     * 2) Se o canal for uma emissora (Premiere, SporTV, ESPN, TNT, Globo, Paramount, SBT, Band)
-     *    com jogo AO VIVO agora naquela liga, retorna o placar ao vivo.
-     */
+    private static Match parseMatch(JSONObject o) {
+        if (o == null) return null;
+        Match m = new Match();
+        m.league = o.optString("league", "Esportes");
+        m.leagueFull = o.optString("league_full", m.league);
+        m.leagueLogo = o.optString("league_logo", "");
+        m.home = o.optString("home", "");
+        m.away = o.optString("away", "");
+        m.homeLogo = o.optString("home_logo", "");
+        m.awayLogo = o.optString("away_logo", "");
+        m.homeScore = o.optString("home_score", "0");
+        m.awayScore = o.optString("away_score", "0");
+        m.status = o.optString("status", "pre");
+        m.clock = o.optString("clock", "");
+        m.dateBrt = o.optString("date_brt", "");
+        m.timeBrt = o.optString("time_brt", "");
+        m.venue = o.optString("venue", "");
+        JSONArray chs = o.optJSONArray("channels");
+        if (chs != null) {
+            for (int k = 0; k < chs.length(); k++) {
+                String cn = chs.optString(k, "").trim();
+                if (!cn.isEmpty()) m.channels.add(cn);
+            }
+        }
+        return m;
+    }
+
     public static String matchCaptionForChannel(String channelName, List<Match> matches) {
         if (channelName == null || matches == null || matches.isEmpty()) return "";
         String chLow = channelName.toLowerCase(Locale.ROOT);
-
-        // 1) Match direto por nome do time no título do canal (comum em PPV / Jogos do Dia)
         for (Match m : matches) {
             if ("post".equals(m.status)) continue;
             String h = m.home == null ? "" : m.home.toLowerCase(Locale.ROOT);
@@ -190,8 +261,6 @@ public class SportsGuideHelper {
                 return "Hoje " + m.timeBrt + " · " + m.home + " x " + m.away;
             }
         }
-
-        // 2) Match por emissora de jogo AO VIVO agora
         for (Match m : matches) {
             if (!"live".equals(m.status)) continue;
             for (String net : m.channels) {
