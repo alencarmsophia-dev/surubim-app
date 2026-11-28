@@ -1506,22 +1506,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         FrameLayout f = new FrameLayout(this);
         f.addView(new CinemaBackdropView(this), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-
-        ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.logo_mark);
-        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        mark.setAlpha(0f);
-        mark.setScaleX(0.92f);
-        mark.setScaleY(0.92f);
-        mark.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(480).start();
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(112), dp(112));
-        elp.gravity = Gravity.CENTER_HORIZONTAL;
-        box.addView(mark, elp);
-
-        f.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        SurubimIntroView introView = new SurubimIntroView(this);
+        introView.setTag("sb_intro_view");
+        f.addView(introView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         f.setClickable(true);
         return f;
     }
@@ -1529,14 +1516,18 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void maybeDismissStartupCurtain() {
         if (!startupRailsReady || !startupHeroReady) return;
         long elapsed = System.currentTimeMillis() - startupShownAt;
-        long waitMore = Math.max(0L, 1400L - elapsed);
+        long waitMore = Math.max(0L, 1850L - elapsed);
         handler.postDelayed(this::dismissStartupCurtain, waitMore);
     }
 
     private void dismissStartupCurtain() {
         if (startupCurtainDismissed || startupCurtain == null) return;
         startupCurtainDismissed = true;
-        startupCurtain.animate().alpha(0f).setDuration(420).withEndAction(() -> startupCurtain.setVisibility(View.GONE)).start();
+        startupCurtain.animate().alpha(0f).scaleX(1.06f).scaleY(1.06f).setDuration(380).withEndAction(() -> {
+            View iv = startupCurtain.findViewWithTag("sb_intro_view");
+            if (iv instanceof SurubimIntroView) ((SurubimIntroView) iv).stopIntro();
+            startupCurtain.setVisibility(View.GONE);
+        }).start();
     }
 
     private LinearLayout buildExploreView() {
