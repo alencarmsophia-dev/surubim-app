@@ -47,6 +47,7 @@ public class SetupActivity extends AppCompatActivity {
     private final TextView[] stepTexts = new TextView[STEP_LABELS.length];
     private final View[] stepDots = new View[STEP_LABELS.length];
     private ObjectAnimator pulseAnim;
+    private SetupMiniGameView miniGame;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int currentStep = 0;
 
@@ -62,6 +63,7 @@ public class SetupActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         if (pulseAnim != null) pulseAnim.cancel();
+        if (miniGame != null) miniGame.stopGame();
         handler.removeCallbacksAndMessages(null);
     }
 
@@ -73,15 +75,15 @@ public class SetupActivity extends AppCompatActivity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setPadding(dp(28), dp(36), dp(28), dp(36));
+        root.setPadding(dp(22), dp(22), dp(22), dp(22));
 
         // Símbolo dourado S flutuante (sem moldura redonda, sem fundo preto, sem texto)
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.logo_mark);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(104), dp(104));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(74), dp(74));
         elp.gravity = Gravity.CENTER_HORIZONTAL;
-        elp.bottomMargin = dp(28);
+        elp.bottomMargin = dp(16);
         root.addView(logo, elp);
 
         pulseAnim = ObjectAnimator.ofFloat(logo, "alpha", 1f, 0.76f);
@@ -94,7 +96,7 @@ public class SetupActivity extends AppCompatActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.bg_glass_card);
-        card.setPadding(dp(20), dp(20), dp(20), dp(20));
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
 
         tvHeadline = new TextView(this);
         tvHeadline.setText("Preparando seu espaço");
@@ -111,7 +113,7 @@ public class SetupActivity extends AppCompatActivity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(4), dp(8), dp(4), dp(8));
+            row.setPadding(dp(4), dp(5), dp(4), dp(5));
 
             FrameLayout statusBox = new FrameLayout(this);
             View dot = new View(this);
@@ -177,8 +179,42 @@ public class SetupActivity extends AppCompatActivity {
         tvSub.setTextSize(12);
         LinearLayout.LayoutParams sublp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sublp.topMargin = dp(20);
+        sublp.topMargin = dp(12);
         root.addView(tvSub, sublp);
+
+        // Mini-game interativo leve ("Pulso Dourado") enquanto sincroniza
+        LinearLayout gameHeader = new LinearLayout(this);
+        gameHeader.setOrientation(LinearLayout.HORIZONTAL);
+        gameHeader.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams ghlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ghlp.topMargin = dp(18);
+        ghlp.bottomMargin = dp(8);
+
+        TextView tvGameTitle = new TextView(this);
+        tvGameTitle.setText("PULSO DOURADO");
+        tvGameTitle.setTextColor(Color.parseColor("#D9A441"));
+        tvGameTitle.setTextSize(10.5f);
+        tvGameTitle.setLetterSpacing(0.14f);
+        tvGameTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        gameHeader.addView(tvGameTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView tvGameScore = new TextView(this);
+        tvGameScore.setTextColor(Color.parseColor("#CBD5E1"));
+        tvGameScore.setTextSize(11.5f);
+        tvGameScore.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        gameHeader.addView(tvGameScore);
+        root.addView(gameHeader, ghlp);
+
+        miniGame = new SetupMiniGameView(this);
+        miniGame.setScoreListener((sc, best, combo) -> {
+            String txt = "Pontos " + sc + "  ·  Recorde " + best;
+            if (combo > 1) txt = combo + "x  ·  " + txt;
+            tvGameScore.setText(txt);
+        });
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(176));
+        root.addView(miniGame, glp);
 
         btnRetry = new Button(this);
         btnRetry.setText("Tentar novamente");

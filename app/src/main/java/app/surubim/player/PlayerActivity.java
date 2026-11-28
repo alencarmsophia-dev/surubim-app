@@ -462,32 +462,31 @@ public class PlayerActivity extends AppCompatActivity {
         centerControls.setVisibility(View.GONE);
 
         if (currentType != 0) {
-            ImageButton btnRew = makeCircleTransport(R.drawable.ic_rew_10, 48, 24, v -> {
+            ImageButton btnRew = makeCircleTransport(R.drawable.ic_rew_10, 56, 12, v -> {
                 seekRel(-10000L);
                 resetHudTimer();
             });
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(48), dp(48));
-            rlp.rightMargin = dp(34);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(56), dp(56));
+            rlp.rightMargin = dp(42);
             centerControls.addView(btnRew, rlp);
         }
 
-        btnPlayPause = makeCircleTransport(R.drawable.ic_pause_large, 66, 28, v -> {
+        btnPlayPause = makeCircleTransport(R.drawable.ic_pause_large, 68, 12, v -> {
             if (player != null) {
                 if (player.isPlaying()) player.pause(); else player.play();
                 updatePlayIcon();
                 resetHudTimer();
             }
         });
-        btnPlayPause.setBackgroundResource(R.drawable.bg_player_center_btn);
-        centerControls.addView(btnPlayPause, new LinearLayout.LayoutParams(dp(66), dp(66)));
+        centerControls.addView(btnPlayPause, new LinearLayout.LayoutParams(dp(68), dp(68)));
 
         if (currentType != 0) {
-            ImageButton btnFwd = makeCircleTransport(R.drawable.ic_fwd_10, 48, 24, v -> {
+            ImageButton btnFwd = makeCircleTransport(R.drawable.ic_fwd_10, 56, 12, v -> {
                 seekRel(10000L);
                 resetHudTimer();
             });
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(48), dp(48));
-            flp.leftMargin = dp(34);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(56), dp(56));
+            flp.leftMargin = dp(42);
             centerControls.addView(btnFwd, flp);
         }
 
@@ -666,9 +665,16 @@ public class PlayerActivity extends AppCompatActivity {
     private ImageButton makeCircleTransport(int resId, int sizeDp, int padDp, View.OnClickListener click) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(resId);
-        b.setBackgroundResource(R.drawable.bg_player_icon_btn);
-        b.setScaleType(ImageView.ScaleType.CENTER);
-        b.setOnClickListener(click);
+        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setColorFilter(Color.parseColor("#F5F7FB"), PorterDuff.Mode.SRC_IN);
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int p = dp(padDp);
+        b.setPadding(p, p, p, p);
+        b.setOnClickListener(v -> {
+            v.animate().scaleX(0.86f).scaleY(0.86f).setDuration(75)
+                    .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()).start();
+            if (click != null) click.onClick(v);
+        });
         return b;
     }
 
