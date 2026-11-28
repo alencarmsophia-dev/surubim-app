@@ -178,7 +178,7 @@ public class SetupMiniGameView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        startGame();
+        if (isShown()) startGame();
     }
 
     @Override

@@ -183,13 +183,105 @@ public class SetupActivity extends AppCompatActivity {
         sublp.topMargin = dp(12);
         root.addView(tvSub, sublp);
 
-        // Mini-game interativo leve ("Pulso Dourado") enquanto sincroniza
+        // Banner elegante de convite antes de iniciar o mini-game ("Impacto Dourado")
+        final LinearLayout inviteBanner = new LinearLayout(this);
+        inviteBanner.setOrientation(LinearLayout.VERTICAL);
+        inviteBanner.setPadding(dp(18), dp(16), dp(18), dp(16));
+        GradientDrawable invBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{ Color.parseColor("#181611"), Color.parseColor("#0D1322") });
+        invBg.setCornerRadius(dp(18));
+        invBg.setStroke(dp(1), Color.parseColor("#55D9A441"));
+        inviteBanner.setBackground(invBg);
+
+        LinearLayout invTop = new LinearLayout(this);
+        invTop.setOrientation(LinearLayout.HORIZONTAL);
+        invTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        // Selo minimalista dourado do desafio
+        FrameLayout badgeCircle = new FrameLayout(this);
+        GradientDrawable bcBg = new GradientDrawable();
+        bcBg.setShape(GradientDrawable.OVAL);
+        bcBg.setColor(Color.parseColor("#24D9A441"));
+        bcBg.setStroke(dp(1), Color.parseColor("#66D9A441"));
+        badgeCircle.setBackground(bcBg);
+        TextView badgeGlyph = new TextView(this);
+        badgeGlyph.setText("◆");
+        badgeGlyph.setTextColor(Color.parseColor("#E8BC66"));
+        badgeGlyph.setTextSize(15f);
+        badgeGlyph.setGravity(Gravity.CENTER);
+        badgeCircle.addView(badgeGlyph, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams bclp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        bclp.rightMargin = dp(12);
+        invTop.addView(badgeCircle, bclp);
+
+        LinearLayout invTextCol = new LinearLayout(this);
+        invTextCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView invKicker = new TextView(this);
+        invKicker.setText("ENQUANTO SUA SALA CARREGA");
+        invKicker.setTextColor(Color.parseColor("#D9A441"));
+        invKicker.setTextSize(9.5f);
+        invKicker.setLetterSpacing(0.14f);
+        invKicker.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        invTextCol.addView(invKicker);
+
+        TextView invTitle = new TextView(this);
+        invTitle.setText("Impacto Dourado");
+        invTitle.setTextColor(Color.parseColor("#F4F6FA"));
+        invTitle.setTextSize(15.5f);
+        invTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        invTextCol.addView(invTitle);
+
+        TextView invDesc = new TextView(this);
+        invDesc.setText("Quebre blocos, ative +Bola e passe o tempo sem nem sentir.");
+        invDesc.setTextColor(Color.parseColor("#94A3B8"));
+        invDesc.setTextSize(12f);
+        LinearLayout.LayoutParams idlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        idlp.topMargin = dp(2);
+        invTextCol.addView(invDesc, idlp);
+
+        invTop.addView(invTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        inviteBanner.addView(invTop, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView btnStartGame = new TextView(this);
+        btnStartGame.setText("Jogar enquanto carrega  ›");
+        btnStartGame.setGravity(Gravity.CENTER);
+        btnStartGame.setTextColor(Color.parseColor("#120E08"));
+        btnStartGame.setTextSize(13.5f);
+        btnStartGame.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        GradientDrawable ctaBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{ Color.parseColor("#E8BC66"), Color.parseColor("#C99230") });
+        ctaBg.setCornerRadius(dp(12));
+        btnStartGame.setBackground(ctaBg);
+        btnStartGame.setPadding(dp(16), dp(11), dp(16), dp(11));
+        LinearLayout.LayoutParams ctalp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ctalp.topMargin = dp(14);
+        inviteBanner.addView(btnStartGame, ctalp);
+
+        LinearLayout.LayoutParams invLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        invLp.topMargin = dp(18);
+        root.addView(inviteBanner, invLp);
+
+        // Container do mini-game (so inicia quando o usuario tocar em "Jogar enquanto carrega")
+        final LinearLayout gameWrap = new LinearLayout(this);
+        gameWrap.setOrientation(LinearLayout.VERTICAL);
+        gameWrap.setVisibility(View.GONE);
+        LinearLayout.LayoutParams gwlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gwlp.topMargin = dp(16);
+
         LinearLayout gameHeader = new LinearLayout(this);
         gameHeader.setOrientation(LinearLayout.HORIZONTAL);
         gameHeader.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams ghlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ghlp.topMargin = dp(18);
         ghlp.bottomMargin = dp(8);
 
         TextView tvGameTitle = new TextView(this);
@@ -205,15 +297,27 @@ public class SetupActivity extends AppCompatActivity {
         tvGameScore.setTextSize(11.5f);
         tvGameScore.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         gameHeader.addView(tvGameScore);
-        root.addView(gameHeader, ghlp);
+        gameWrap.addView(gameHeader, ghlp);
 
         miniGame = new SetupMiniGameView(this);
         miniGame.setScoreListener((sc, best, wave) -> {
             tvGameScore.setText("Fase " + wave + "  ·  " + sc + " pts  ·  Rec " + best);
         });
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(224));
-        root.addView(miniGame, glp);
+        gameWrap.addView(miniGame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(224)));
+        root.addView(gameWrap, gwlp);
+
+        View.OnClickListener openGame = v -> {
+            inviteBanner.animate().alpha(0f).setDuration(140).withEndAction(() -> {
+                inviteBanner.setVisibility(View.GONE);
+                gameWrap.setAlpha(0f);
+                gameWrap.setVisibility(View.VISIBLE);
+                gameWrap.animate().alpha(1f).setDuration(200).start();
+                if (miniGame != null) miniGame.startGame();
+            }).start();
+        };
+        inviteBanner.setOnClickListener(openGame);
+        btnStartGame.setOnClickListener(openGame);
 
         btnRetry = new Button(this);
         btnRetry.setText("Tentar novamente");
