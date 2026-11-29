@@ -94,7 +94,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         @Override public void run() {
             checkExpiryWarning();
         checkVersionAsync();
-            handler.postDelayed(this, 90000);
+            handler.postDelayed(this, 600000);
         }
     };
     private ImageView ivHeroFavIcon;
@@ -232,7 +232,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.removeCallbacks(heroTick);
         handler.removeCallbacks(noticePollTick);
         handler.postDelayed(heroTick, 6500);
-        handler.postDelayed(noticePollTick, 90000);
+        handler.postDelayed(noticePollTick, 600000);
         if (activeTab == 4) refreshDownloads();
     }
 
