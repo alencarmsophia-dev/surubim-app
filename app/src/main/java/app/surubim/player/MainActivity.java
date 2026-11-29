@@ -1456,27 +1456,39 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         out.add(s);
         String compact = s.replaceAll("[^a-z0-9]", "");
         if (compact.length() >= 3 && !compact.equals(s)) out.add(compact);
-        if (s.contains("caze")) { out.add("cazetv"); out.add("caze tv"); out.add("caze"); out.add("casimiro"); }
-        else if (s.matches(".*sportv\\s*[2-4].*")) { String n = s.replaceAll(".*sportv\\s*([2-4]).*", "$1"); out.add("sportv " + n); out.add("sportv" + n); out.add("sport tv " + n); out.add("stv " + n); }
-        else if (s.contains("sportv")) { out.add("sportv"); out.add("sport tv"); out.add("sportv 1"); out.add("stv"); }
-        else if (s.matches(".*premiere\\s*[2-9].*")) { String n = s.replaceAll(".*premiere\\s*([2-9]).*", "$1"); out.add("premiere " + n); out.add("premiere" + n); out.add("pfc " + n); }
-        else if (s.contains("premiere")) { out.add("premiere"); out.add("premiere clubes"); out.add("premiere fc"); out.add("pfc"); }
-        else if (s.matches(".*espn\\s*[2-6].*")) { String n = s.replaceAll(".*espn\\s*([2-6]).*", "$1"); out.add("espn " + n); out.add("espn" + n); if ("4".equals(n)) out.add("fox sports"); }
-        else if (s.contains("espn")) { out.add("espn"); out.add("espn brasil"); out.add("espn 1"); }
-        else if (s.contains("disney")) { out.add("disney+"); out.add("disney plus"); out.add("disney"); out.add("star+"); out.add("star plus"); }
+        if (s.matches(".*caze\\s*(?:tv)?\\s*[2-6].*")) { String n = s.replaceAll(".*caze\\s*(?:tv)?\\s*([2-6]).*", "$1"); out.add("cazetv " + n); out.add("caze tv " + n); out.add("caze " + n); out.add("cazetv" + n); out.add("cazetv"); out.add("caze tv"); out.add("caze"); }
+        else if (s.contains("caze")) { out.add("cazetv"); out.add("caze tv"); out.add("caze"); out.add("casimiro"); out.add("cazetv 1"); out.add("caze 1"); out.add("cazetv 2"); out.add("caze 2"); out.add("cazetv 3"); out.add("caze 3"); }
+        else if (s.matches(".*(?:sportv|stv)\\s*[2-4].*")) { String n = s.replaceAll(".*(?:sportv|stv)\\s*([2-4]).*", "$1"); out.add("sportv " + n); out.add("sportv" + n); out.add("sport tv " + n); out.add("stv " + n); out.add("stv" + n); }
+        else if (s.contains("sportv") || s.contains("sport tv") || s.equals("stv")) { out.add("sportv"); out.add("sport tv"); out.add("sportv 1"); out.add("sportv1"); out.add("stv"); out.add("stv 1"); }
+        else if (s.matches(".*(?:premiere|pfc)\\s*[2-9].*")) { String n = s.replaceAll(".*(?:premiere|pfc)\\s*([2-9]).*", "$1"); out.add("premiere " + n); out.add("premiere" + n); out.add("pfc " + n); out.add("pfc" + n); out.add("premiere fc " + n); }
+        else if (s.contains("premiere") || s.equals("pfc")) { out.add("premiere"); out.add("premiere clubes"); out.add("premiere fc"); out.add("pfc"); out.add("pfc clubes"); out.add("premiere 1"); out.add("pfc 1"); }
+        else if (s.contains("espn extra")) { out.add("espn extra"); out.add("espnextra"); out.add("espn 6"); out.add("espn6"); }
+        else if (s.matches(".*espn\\s*[2-6].*")) { String n = s.replaceAll(".*espn\\s*([2-6]).*", "$1"); out.add("espn " + n); out.add("espn" + n); if ("4".equals(n)) { out.add("fox sports"); out.add("foxsports"); } if ("5".equals(n)) out.add("fox sports 2"); }
+        else if (s.contains("espn")) { out.add("espn"); out.add("espn brasil"); out.add("espn br"); out.add("espn 1"); out.add("espn1"); out.add("espn+"); }
+        else if (s.contains("disney") || s.contains("star+") || s.contains("star plus")) { out.add("disney+"); out.add("disney plus"); out.add("disney"); out.add("star+"); out.add("star plus"); out.add("espn+"); }
         else if (s.contains("paramount")) { out.add("paramount+"); out.add("paramount plus"); out.add("paramount"); }
-        else if (s.contains("prime")) { out.add("prime video"); out.add("amazon prime"); out.add("amazon"); out.add("prime"); }
-        else if (s.contains("globo") || s.contains("ge tv")) { out.add("globo"); out.add("tv globo"); out.add("ge tv"); out.add("globoplay"); }
-        else if (s.contains("goat")) { out.add("canal goat"); out.add("goat"); out.add("goat tv"); }
-        else if (s.contains("bandsports") || s.contains("band sports")) { out.add("bandsports"); out.add("band sports"); }
-        else if (s.equals("band")) { out.add("band"); out.add("bandeirantes"); }
-        else if (s.contains("redetv") || s.contains("rede tv")) { out.add("redetv"); out.add("rede tv"); }
-        else if (s.contains("record")) { out.add("record"); out.add("record tv"); out.add("recordtv"); }
-        else if (s.contains("sportynet") || s.contains("sporty net")) { out.add("sportynet"); out.add("sporty net"); out.add("nosso futebol"); }
+        else if (s.contains("prime") || s.contains("amazon")) { out.add("prime video"); out.add("amazon prime"); out.add("amazon"); out.add("prime"); }
+        else if (s.contains("ge tv") || s.contains("getv") || s.contains("globo esporte") || s.contains("globoesporte")) { out.add("ge tv"); out.add("getv"); out.add("globo esporte"); out.add("globoesporte"); out.add("ge.globo"); out.add("globoplay"); out.add("globo"); out.add("tv globo"); }
+        else if (s.contains("globoplay")) { out.add("globoplay"); out.add("globo"); out.add("tv globo"); out.add("ge tv"); out.add("getv"); }
+        else if (s.contains("globo")) { out.add("globo"); out.add("tv globo"); out.add("rede globo"); out.add("globo sp"); out.add("globo rj"); out.add("ge tv"); out.add("getv"); out.add("globoplay"); }
+        else if (s.contains("goat")) { out.add("canal goat"); out.add("goat"); out.add("goat tv"); out.add("goattv"); }
+        else if (s.contains("bandsports") || s.contains("band sports")) { out.add("bandsports"); out.add("band sports"); out.add("band sport"); }
+        else if (s.equals("band")) { out.add("band"); out.add("bandeirantes"); out.add("tv band"); out.add("band sp"); out.add("band rj"); }
+        else if (s.contains("sbt")) { out.add("sbt"); out.add("sbt sports"); out.add("sbt+"); out.add("sbt plus"); out.add("tv sbt"); }
+        else if (s.contains("redetv") || s.contains("rede tv")) { out.add("redetv"); out.add("rede tv"); out.add("rede tv!"); }
+        else if (s.contains("record news")) { out.add("record news"); out.add("recordnews"); out.add("record"); }
+        else if (s.contains("record")) { out.add("record"); out.add("record tv"); out.add("recordtv"); out.add("tv record"); }
+        else if (s.contains("sportynet") || s.contains("sporty net") || s.contains("nosso futebol")) { out.add("sportynet"); out.add("sporty net"); out.add("nosso futebol"); out.add("nosso futebol+"); }
         else if (s.contains("xsports") || s.contains("x sports")) { out.add("xsports"); out.add("x sports"); }
-        else if (s.contains("apple tv") || s.contains("appletv")) { out.add("apple tv"); out.add("appletv"); out.add("mls"); }
-        else if (s.equals("tnt") || s.equals("max")) { out.add("tnt"); out.add("tnt sports"); out.add("max"); out.add("hbo max"); out.add("space"); }
-        else if (s.contains("combate")) { out.add("combate"); out.add("ufc"); }
+        else if (s.contains("apple tv") || s.contains("appletv") || s.equals("mls")) { out.add("apple tv"); out.add("apple tv+"); out.add("appletv"); out.add("mls"); out.add("mls season pass"); }
+        else if (s.equals("tnt") || s.equals("max") || s.equals("space") || s.contains("tnt sports") || s.contains("hbo max")) { out.add("tnt"); out.add("tnt sports"); out.add("max"); out.add("hbo max"); out.add("space"); }
+        else if (s.contains("combate") || s.contains("ufc")) { out.add("combate"); out.add("ufc"); out.add("ufc fight pass"); out.add("fight pass"); }
+        else if (s.contains("nba")) { out.add("nba"); out.add("nba league pass"); out.add("nba tv"); out.add("league pass"); }
+        else if (s.contains("nfl")) { out.add("nfl"); out.add("nfl game pass"); out.add("nfl network"); }
+        else if (s.contains("dazn")) { out.add("dazn"); }
+        else if (s.contains("nsports") || s.contains("n sports")) { out.add("nsports"); out.add("n sports"); }
+        else if (s.contains("desimpedidos")) { out.add("desimpedidos"); }
+        else if (s.contains("tv brasil")) { out.add("tv brasil"); out.add("tvbrasil"); }
         return out;
     }
 
