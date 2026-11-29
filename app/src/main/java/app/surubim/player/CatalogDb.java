@@ -1097,4 +1097,83 @@ public class CatalogDb extends SQLiteOpenHelper {
         ApiClient.prefs(ctx).edit().putInt("catalog_clean_ver", 2).apply();
         return !toDelete.isEmpty();
     }
+
+    // ==================== BUSCA INTELIGENTE (AUXILIARES LEVES) ====================
+    public List<Object[]> loadSearchIndexRows(int type) {
+        List<Object[]> out = new ArrayList<>();
+        String sql;
+        String[] args;
+        if (type == 2) {
+            ensureSeriesIndex();
+            sql = "SELECT 0, series_name FROM series_index";
+            args = null;
+        } else {
+            sql = "SELECT id, name FROM items WHERE type=?";
+            args = new String[]{String.valueOf(type)};
+        }
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                String n = c.getString(1);
+                if (n != null && !n.isEmpty()) {
+                    out.add(new Object[]{c.getLong(0), n});
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public List<Item> fetchItemsByIds(int type, List<Long> ids) {
+        List<Item> out = new ArrayList<>();
+        if (ids == null || ids.isEmpty()) return out;
+        StringBuilder sb = new StringBuilder();
+        String[] args = new String[ids.size() + 1];
+        args[0] = String.valueOf(type);
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append('?');
+            args[i + 1] = String.valueOf(ids.get(i));
+        }
+        String sql = "SELECT id, type, name, url, logo, grp, series_name, season, episode " +
+                "FROM items WHERE type=? AND id IN (" + sb + ")";
+        java.util.Map<Long, Item> byId = new java.util.HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                Item it = fromCursor(c);
+                byId.put(it.id, it);
+            }
+        } catch (Exception ignored) {}
+        for (Long id : ids) {
+            Item it = byId.get(id);
+            if (it != null) out.add(it);
+        }
+        return out;
+    }
+
+    public List<Item> fetchSeriesByNames(List<String> names) {
+        List<Item> out = new ArrayList<>();
+        if (names == null || names.isEmpty()) return out;
+        ensureSeriesIndex();
+        StringBuilder sb = new StringBuilder();
+        String[] args = new String[names.size()];
+        for (int i = 0; i < names.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append('?');
+            args[i] = names.get(i);
+        }
+        String sql = "SELECT 0, 2, series_name, sample_url, logo, grp, series_name, 0, 0 " +
+                "FROM series_index WHERE series_name IN (" + sb + ")";
+        java.util.Map<String, Item> byName = new java.util.HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                Item it = fromCursor(c);
+                byName.put(it.seriesName != null ? it.seriesName : it.name, it);
+            }
+        } catch (Exception ignored) {}
+        for (String n : names) {
+            Item it = byName.get(n);
+            if (it != null) out.add(it);
+        }
+        return out;
+    }
+
 }

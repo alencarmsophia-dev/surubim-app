@@ -2041,15 +2041,62 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         final int ft = searchFilterType;
         pendingSearch = () -> new Thread(() -> {
             CatalogDb db = CatalogDb.get(this);
-            List<CatalogDb.Item> res = (ft == -1) ? db.searchAll(q, 90) : db.searchByType(ft, q, 90);
+            // Camada 1: busca local fuzzy (acentos, pontuacao, romanos e erros de digitacao)
+            List<CatalogDb.Item> res = (ft == -1)
+                    ? SmartSearchHelper.searchAll(db, q, 90)
+                    : SmartSearchHelper.searchByType(db, ft, q, 90);
+            int vodCount = 0;
+            for (CatalogDb.Item it : res) if (it.type == 1 || it.type == 2) vodCount++;
+            final boolean wantTmdb = (ft != 0) && (q.length() >= 3) && (vodCount < 3);
+
             runOnUiThread(() -> {
                 if (seq != searchSeq.get()) return;
                 searchItems.clear();
                 searchItems.addAll(res);
                 searchAdapter.notifyDataSetChanged();
-                tvSearchHint.setText(res.isEmpty() ? ("Nenhum resultado para \"" + q + "\"") : (res.size() + " resultado(s)"));
+                if (res.isEmpty() && wantTmdb) {
+                    tvSearchHint.setText("Buscando também por títulos alternativos...");
+                } else {
+                    tvSearchHint.setText(res.isEmpty() ? ("Nenhum resultado para \"" + q + "\"") : (res.size() + " resultado(s)"));
+                }
                 tvSearchHint.setVisibility(View.VISIBLE);
             });
+
+            // Camada 2: traducao/sinonimo sob demanda via TMDB (apenas quando Camada 1 acha < 3 VODs)
+            if (wantTmdb && seq == searchSeq.get()) {
+                List<String> aliases = SmartSearchHelper.fetchTmdbAliasesSync(MainActivity.this, q);
+                if (seq != searchSeq.get()) return;
+                if (aliases != null && !aliases.isEmpty()) {
+                    List<String> allQ = new ArrayList<>();
+                    allQ.add(q);
+                    allQ.addAll(aliases);
+                    List<CatalogDb.Item> res2 = (ft == -1)
+                            ? SmartSearchHelper.searchAll(db, allQ, 90)
+                            : SmartSearchHelper.searchByType(db, ft, allQ, 90);
+                    final boolean added = res2.size() > res.size();
+                    final String aliasLabel = aliases.get(0);
+                    runOnUiThread(() -> {
+                        if (seq != searchSeq.get()) return;
+                        searchItems.clear();
+                        searchItems.addAll(res2);
+                        searchAdapter.notifyDataSetChanged();
+                        if (res2.isEmpty()) {
+                            tvSearchHint.setText("Nenhum resultado para \"" + q + "\"");
+                        } else if (added) {
+                            tvSearchHint.setText(res2.size() + " resultado(s)  ·  Busca inteligente: " + aliasLabel);
+                        } else {
+                            tvSearchHint.setText(res2.size() + " resultado(s)");
+                        }
+                        tvSearchHint.setVisibility(View.VISIBLE);
+                    });
+                } else if (res.isEmpty()) {
+                    runOnUiThread(() -> {
+                        if (seq != searchSeq.get()) return;
+                        tvSearchHint.setText("Nenhum resultado para \"" + q + "\"");
+                        tvSearchHint.setVisibility(View.VISIBLE);
+                    });
+                }
+            }
         }).start();
         handler.postDelayed(pendingSearch, 240);
     }
