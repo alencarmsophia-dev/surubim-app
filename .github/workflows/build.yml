@@ -37,24 +37,45 @@ jobs:
           APP_KEY_PASS: ${{ secrets.APP_KEY_PASS }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: Publish APK to surubim-online
+      - name: Renomear APK
+        run: cp app/build/outputs/apk/release/app-release.apk Surubim.apk
+
+      - name: Publish Surubim.apk na Release publica e atualizar app-version.json
         env:
+          GH_TOKEN: ${{ secrets.ONLINE_PUSH_TOKEN }}
           ONLINE_TOKEN: ${{ secrets.ONLINE_PUSH_TOKEN }}
+          TARGET_REPO: alencarmsophia-dev/surubim-downloads
+          RELEASE_TAG: android-latest
         run: |
-          if [ -z "$ONLINE_TOKEN" ]; then
-            echo "ONLINE_PUSH_TOKEN nao configurado"
+          if [ -z "$GH_TOKEN" ]; then
+            echo "AVISO: ONLINE_PUSH_TOKEN nao configurado"
             exit 0
           fi
-          APK="app/build/outputs/apk/release/app-release.apk"
           VER_NAME=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle | head -1)
           VER_CODE=$((GITHUB_RUN_NUMBER + 100))
           AUTHOR_NAME=$(git log -1 --format='%an')
           AUTHOR_EMAIL=$(git log -1 --format='%ae')
+
+          if ! gh api "repos/$TARGET_REPO/commits?per_page=1" >/dev/null 2>&1; then
+            CONTENT_B64=$(printf "# Surubim Downloads\n\nInstaladores oficiais do Sistema Surubim.\n" | base64 | tr -d '\n')
+            gh api --method PUT "repos/$TARGET_REPO/contents/README.md" \
+              -f message="chore: inicializar repositorio de releases" \
+              -f content="$CONTENT_B64" >/dev/null
+          fi
+
+          if gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "Surubim.apk" --clobber --repo "$TARGET_REPO"
+          else
+            gh release create "$RELEASE_TAG" "Surubim.apk" \
+              --repo "$TARGET_REPO" \
+              --title "Surubim Android" \
+              --notes "Aplicativo oficial do Surubim para celular Android."
+          fi
+
           git clone "https://x-access-token:${ONLINE_TOKEN}@github.com/alencarmsophia-dev/surubim-online.git" online_repo
-          cp "$APK" online_repo/public/Surubim.apk
-          printf '{"versionCode":%s,"versionName":"%s","apkUrl":"https://surubim-online.vercel.app/Surubim.apk"}\n' "$VER_CODE" "$VER_NAME" > online_repo/public/app-version.json
+          printf '{"versionCode":%s,"versionName":"%s","apkUrl":"https://github.com/alencarmsophia-dev/surubim-downloads/releases/download/android-latest/Surubim.apk"}\n' "$VER_CODE" "$VER_NAME" > online_repo/public/app-version.json
           cd online_repo
           git config user.name "$AUTHOR_NAME"
           git config user.email "$AUTHOR_EMAIL"
-          git add public/Surubim.apk public/app-version.json
-          git diff --cached --quiet || (git commit -m "Auto-publish Surubim Android v${VER_NAME} (build ${VER_CODE})" && (git pull --rebase origin main && git push || (sleep 3 && git pull --rebase origin main && git push)))
+          git add public/app-version.json
+          git diff --cached --quiet || (git commit -m "Auto-publish Surubim Android v${VER_NAME} (build ${VER_CODE}) -> surubim-downloads" && (git pull --rebase origin main && git push || (sleep 3 && git pull --rebase origin main && git push)))
