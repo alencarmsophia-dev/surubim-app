@@ -1316,6 +1316,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         etLiveFilter.setText("");
         liveCatHubWrap.setVisibility(View.GONE);
         liveChannelWrap.setVisibility(View.VISIBLE);
+        EpgHelper.ensureLoaded(() -> { if (liveChannelAdapter != null) liveChannelAdapter.notifyDataSetChanged(); });
         final boolean isSports = SportsGuideHelper.BUCKET_SPORTS.equals(bucketName);
         if (liveSportsWrap != null) liveSportsWrap.setVisibility(View.GONE);
 
@@ -2365,10 +2366,24 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     h.tvNowPlaying.setTextColor(Color.parseColor(cap.startsWith("AO VIVO") ? "#34D399" : "#E8BE68"));
                     h.tvNowPlaying.setVisibility(View.VISIBLE);
                 } else {
-                    h.tvNowPlaying.setVisibility(View.GONE);
+                    String epgNow = EpgHelper.getNow(gc.displayName);
+                    if (!epgNow.isEmpty()) {
+                        h.tvNowPlaying.setText(epgNow);
+                        h.tvNowPlaying.setTextColor(Color.parseColor("#D9A441"));
+                        h.tvNowPlaying.setVisibility(View.VISIBLE);
+                    } else {
+                        h.tvNowPlaying.setVisibility(View.GONE);
+                    }
                 }
             } else {
-                h.tvNowPlaying.setVisibility(View.GONE);
+                String epgNow = EpgHelper.getNow(gc.displayName);
+                if (!epgNow.isEmpty()) {
+                    h.tvNowPlaying.setText(epgNow);
+                    h.tvNowPlaying.setTextColor(Color.parseColor("#D9A441"));
+                    h.tvNowPlaying.setVisibility(View.VISIBLE);
+                } else {
+                    h.tvNowPlaying.setVisibility(View.GONE);
+                }
             }
             h.tvMono.setText(extractMonogram(gc.displayName));
             h.tvQual.setText("AO VIVO  ·  " + gc.summary);

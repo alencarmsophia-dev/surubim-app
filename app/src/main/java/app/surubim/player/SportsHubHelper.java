@@ -18,8 +18,10 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.text.Normalizer;
 import android.widget.EditText;
 import android.view.inputmethod.InputMethodManager;
@@ -96,9 +98,29 @@ public class SportsHubHelper {
         lpBg.setCornerRadius(dp(d, 16));
         lpBg.setStroke(dp(d, 1), Color.parseColor("#55D9A441"));
         livePill.setBackground(lpBg);
+        LinearLayout topRightRow = new LinearLayout(act);
+        topRightRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRightRow.setGravity(Gravity.CENTER_VERTICAL);
+        topRightRow.addView(livePill);
+
+        final TextView btnRefresh = new TextView(act);
+        btnRefresh.setText("↻");
+        btnRefresh.setTextColor(Color.parseColor("#E8BE68"));
+        btnRefresh.setTextSize(17f);
+        btnRefresh.setTypeface(Typeface.DEFAULT_BOLD);
+        btnRefresh.setGravity(Gravity.CENTER);
+        GradientDrawable rfBg = new GradientDrawable();
+        rfBg.setColor(Color.parseColor("#B30B101B"));
+        rfBg.setCornerRadius(dp(d, 18));
+        rfBg.setStroke(dp(d, 1), Color.parseColor("#55D9A441"));
+        btnRefresh.setBackground(rfBg);
+        LinearLayout.LayoutParams rflp = new LinearLayout.LayoutParams(dp(d, 34), dp(d, 34));
+        rflp.leftMargin = dp(d, 8);
+        topRightRow.addView(btnRefresh, rflp);
+
         FrameLayout.LayoutParams lplp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        lplp.setMargins(0, dp(d, 20), dp(d, 16), 0);
-        hero.addView(livePill, lplp);
+        lplp.setMargins(0, dp(d, 18), dp(d, 16), 0);
+        hero.addView(topRightRow, lplp);
 
         LinearLayout heroFoot = new LinearLayout(act);
         heroFoot.setOrientation(LinearLayout.VERTICAL);
@@ -227,6 +249,7 @@ public class SportsHubHelper {
 
         final SportsGuideHelper.GuideData[] holder = {new SportsGuideHelper.GuideData()};
         final int[] curTab = {initialTab};
+        final String[] curSport = {"all"};
         final SportsGuideHelper.League[] openLeague = {null};
 
         final Runnable[] renderFn = new Runnable[1];
@@ -241,7 +264,63 @@ public class SportsHubHelper {
             miniSearchWrap.setVisibility(curTab[0] == 0 ? View.VISIBLE : View.GONE);
             if (curTab[0] != 0) hideDlgKeyboard(act, etTodaySearch);
             if (curTab[0] == 0) {
-                renderTodayTab(act, d, contentBox, data, todayQuery[0], m -> {
+                int cFut = 0, cBasq = 0, cLut = 0;
+                for (SportsGuideHelper.Match mm : data.matches) {
+                    if ("basquete".equals(mm.sport)) cBasq++;
+                    else if ("lutas".equals(mm.sport)) cLut++;
+                    else cFut++;
+                }
+                int activeSports = (cFut > 0 ? 1 : 0) + (cBasq > 0 ? 1 : 0) + (cLut > 0 ? 1 : 0);
+                if (!"all".equals(curSport[0])) {
+                    if (("futebol".equals(curSport[0]) && cFut == 0) || ("basquete".equals(curSport[0]) && cBasq == 0) || ("lutas".equals(curSport[0]) && cLut == 0)) {
+                        curSport[0] = "all";
+                    }
+                }
+                if (activeSports >= 2) {
+                    HorizontalScrollView spScroll = new HorizontalScrollView(act);
+                    spScroll.setHorizontalScrollBarEnabled(false);
+                    LinearLayout spRow = new LinearLayout(act);
+                    spRow.setOrientation(LinearLayout.HORIZONTAL);
+                    String[][] spItems = new String[][]{
+                            {"all", "Todos (" + data.matches.size() + ")"},
+                            cFut > 0 ? new String[]{"futebol", "Futebol (" + cFut + ")"} : null,
+                            cBasq > 0 ? new String[]{"basquete", "Basquete (" + cBasq + ")"} : null,
+                            cLut > 0 ? new String[]{"lutas", "Lutas (" + cLut + ")"} : null
+                    };
+                    for (String[] spIt : spItems) {
+                        if (spIt == null) continue;
+                        final String key = spIt[0];
+                        boolean on = key.equals(curSport[0]);
+                        TextView chip = new TextView(act);
+                        chip.setText(spIt[1]);
+                        chip.setTextSize(12f);
+                        chip.setTypeface(Typeface.DEFAULT, on ? Typeface.BOLD : Typeface.NORMAL);
+                        chip.setTextColor(Color.parseColor(on ? "#E8BC66" : "#94A3B8"));
+                        chip.setPadding(dp(d, 13), dp(d, 7), dp(d, 13), dp(d, 7));
+                        GradientDrawable cbg = new GradientDrawable();
+                        cbg.setColor(Color.parseColor(on ? "#28D9A441" : "#0C1220"));
+                        cbg.setCornerRadius(dp(d, 18));
+                        cbg.setStroke(dp(d, 1), Color.parseColor(on ? "#7AD9A441" : "#1AFFFFFF"));
+                        chip.setBackground(cbg);
+                        chip.setOnClickListener(v -> { curSport[0] = key; renderFn[0].run(); });
+                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        clp.rightMargin = dp(d, 8);
+                        spRow.addView(chip, clp);
+                    }
+                    spScroll.addView(spRow);
+                    LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    sslp.bottomMargin = dp(d, 10);
+                    contentBox.addView(spScroll, sslp);
+                }
+                SportsGuideHelper.GuideData filteredData = data;
+                if (!"all".equals(curSport[0])) {
+                    filteredData = new SportsGuideHelper.GuideData();
+                    filteredData.leagues.addAll(data.leagues);
+                    for (SportsGuideHelper.Match mm : data.matches) {
+                        if (curSport[0].equals(mm.sport)) filteredData.matches.add(mm);
+                    }
+                }
+                renderTodayTab(act, d, contentBox, filteredData, todayQuery[0], m -> {
                     hideDlgKeyboard(act, etTodaySearch);
                     openMatchChannels(dlg, listener, m);
                 });
@@ -273,6 +352,25 @@ public class SportsHubHelper {
         t0.setOnClickListener(v -> { curTab[0] = 0; openLeague[0] = null; renderFn[0].run(); });
         t1.setOnClickListener(v -> { curTab[0] = 1; openLeague[0] = null; renderFn[0].run(); });
         t2.setOnClickListener(v -> { curTab[0] = 2; renderFn[0].run(); });
+        btnRefresh.setOnClickListener(v -> {
+            btnRefresh.setAlpha(0.5f);
+            btnRefresh.setEnabled(false);
+            SportsGuideHelper.fetchFullGuideAsync(true, fresh -> {
+                btnRefresh.setAlpha(1f);
+                btnRefresh.setEnabled(true);
+                if (fresh != null) {
+                    holder[0] = fresh;
+                    int lv = 0;
+                    for (SportsGuideHelper.Match mm : fresh.matches) if ("live".equals(mm.status)) lv++;
+                    if (lv > 0) {
+                        livePill.setText("● " + lv + " AO VIVO");
+                        livePill.setTextColor(Color.parseColor("#34D399"));
+                    }
+                    renderFn[0].run();
+                }
+                Toast.makeText(act, "Placares atualizados", Toast.LENGTH_SHORT).show();
+            });
+        });
 
         etTodaySearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}

@@ -97,6 +97,7 @@ public class SportsGuideHelper {
         public String dateBrt;
         public String timeBrt;
         public String venue;
+        public String sport = "futebol";
         public List<String> channels = new ArrayList<>();
 
         public String channelsText() {
@@ -154,8 +155,12 @@ public class SportsGuideHelper {
     }
 
     public static void fetchFullGuideAsync(final FullCallback cb) {
+        fetchFullGuideAsync(false, cb);
+    }
+
+    public static void fetchFullGuideAsync(final boolean force, final FullCallback cb) {
         final long now = System.currentTimeMillis();
-        if (cachedData != null && (now - cachedAtMs) < 180_000L) {
+        if (!force && cachedData != null && (now - cachedAtMs) < 180_000L) {
             MAIN.post(() -> cb.onLoaded(cachedData));
             return;
         }
@@ -163,7 +168,8 @@ public class SportsGuideHelper {
             GuideData out = new GuideData();
             HttpURLConnection c = null;
             try {
-                c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/esportes").openConnection();
+                String urlStr = ApiClient.SITE + "/api/esportes" + (force ? ("?t=" + System.currentTimeMillis()) : "");
+                c = (HttpURLConnection) new URL(urlStr).openConnection();
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(10000);
                 if (c.getResponseCode() == 200) {
@@ -239,6 +245,14 @@ public class SportsGuideHelper {
         m.dateBrt = o.optString("date_brt", "");
         m.timeBrt = o.optString("time_brt", "");
         m.venue = o.optString("venue", "");
+        String sp = o.optString("sport", "").trim().toLowerCase(Locale.ROOT);
+        if (sp.isEmpty()) {
+            String lgLow = (m.league != null ? m.league : "").toLowerCase(Locale.ROOT);
+            if (lgLow.contains("nba") || lgLow.contains("basquete")) sp = "basquete";
+            else if (lgLow.contains("ufc") || lgLow.contains("mma") || lgLow.contains("luta")) sp = "lutas";
+            else sp = "futebol";
+        }
+        m.sport = sp;
         JSONArray chs = o.optJSONArray("channels");
         if (chs != null) {
             for (int k = 0; k < chs.length(); k++) {
