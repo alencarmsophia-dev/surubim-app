@@ -1276,17 +1276,28 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         return tv;
     }
 
+    private boolean returnToSportsHub = false;
+    private int lastSportsHubTab = 0;
+
     private void showLiveCategoryHub() {
         hideKeyboard();
+        boolean goSports = returnToSportsHub && currentLiveCategory != null;
+        returnToSportsHub = false;
         currentLiveCategory = null;
+        activeSportsChannelFilter = null;
         liveChannelWrap.setVisibility(View.GONE);
         liveCatHubWrap.setVisibility(View.VISIBLE);
+        if (goSports) {
+            openSportsHub(lastSportsHubTab);
+        }
     }
 
     private void openSportsHub(int initialTab) {
+        lastSportsHubTab = initialTab;
         SportsHubHelper.open(this, initialTab, (filterKeywords, toastMsg) -> {
             selectTab(1);
             openLiveCategory(SportsGuideHelper.BUCKET_SPORTS);
+            returnToSportsHub = true;
             if (filterKeywords != null && !filterKeywords.isEmpty()) {
                 activeSportsChannelFilter = filterKeywords;
                 handler.postDelayed(() -> applyLiveChannelFilter(""), 220);
@@ -1300,6 +1311,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void openLiveCategory(String bucketName) {
         currentLiveCategory = bucketName;
         activeSportsChannelFilter = null;
+        returnToSportsHub = false;
         tvLiveCatHeader.setText(cleanGroup(bucketName));
         etLiveFilter.setText("");
         liveCatHubWrap.setVisibility(View.GONE);
@@ -1488,11 +1500,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                             && nmLow.matches(".*(espn|sportv)\\s*[2-6].*")) {
                         continue;
                     }
+                    if (nmLow.matches("^(24h|24\\s*h|24\\s*horas)\\b.*")) continue;
                     for (String al : expandBrAliases(rawKw)) {
-                        String alC = al.replaceAll("[^a-z0-9]", "");
-                        if (nmLow.contains(al) || (alC.length() >= 4 && nmCompact.contains(alC))) {
+                        String qRe = "(?:^|[^a-z0-9])" + Pattern.quote(al) + "(?:[^a-z0-9]|$)";
+                        if (Pattern.compile(qRe).matcher(nmLow).find()) {
                             hit = true;
                             break;
+                        }
+                        if (!al.contains("+")) {
+                            String alC = al.replaceAll("[^a-z0-9]", "");
+                            if (alC.length() >= 6 && nmCompact.contains(alC)) {
+                                hit = true;
+                                break;
+                            }
                         }
                     }
                     if (hit) break;
