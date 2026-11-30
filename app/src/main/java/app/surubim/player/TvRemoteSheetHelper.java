@@ -61,7 +61,7 @@ public class TvRemoteSheetHelper {
                                     final CloudSyncHelper.CastCallback cb) {
         Toast.makeText(act, "Enviando para a Fire TV (Wi-Fi Local)...", Toast.LENGTH_SHORT).show();
         LocalTvClient.sendPlay(act, title, url, type, grp, logo, seriesName, 0L, (ok, msg) -> {
-            if (cb != null) cb.onResult(ok, msg);
+            if (cb != null) cb.onDone(ok, msg);
             Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
             if (ok && !act.isFinishing()) {
                 show(act, title != null ? title : "", false);
