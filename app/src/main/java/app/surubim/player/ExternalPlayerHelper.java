@@ -35,9 +35,14 @@ public class ExternalPlayerHelper {
         show(act, title, url, 1, "", "", "");
     }
 
-    public static void show(final Activity act, final String title, final String url, final int type,
+    public static void show(final Activity act, final String title, final String rawUrl, final int type,
                             final String grp, final String logo, final String seriesName) {
-        if (act == null || act.isFinishing() || url == null || url.trim().isEmpty()) {
+        if (act == null || act.isFinishing() || rawUrl == null || rawUrl.trim().isEmpty()) {
+            if (act != null) Toast.makeText(act, "Link indisponível para este conteúdo.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String url = ProfileManager.rewriteUrl(act, rawUrl);
+        if (false) {
             if (act != null) Toast.makeText(act, "Link indisponível para este conteúdo.", Toast.LENGTH_SHORT).show();
             return;
         }

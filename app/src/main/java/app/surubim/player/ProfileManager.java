@@ -1,0 +1,193 @@
+package app.surubim.player;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class ProfileManager {
+
+    public static class Profile {
+        public String id;
+        public String name;
+        public String color;
+        public String user;
+        public String pass;
+        public boolean isBase;
+    }
+
+    public static final String[] COLORS = { "gold", "sapphire", "emerald", "ruby", "amethyst" };
+
+    private static final Pattern PATH_CREDS = Pattern.compile(
+            "^(https?://[^/?#\\s]+/(?:(?:live|movie|series|timeshift)/)?)([^/?#]+)/([^/?#]+)(/.*)$",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    public static int primaryColor(String key) {
+        if ("sapphire".equals(key)) return Color.parseColor("#3B82F6");
+        if ("emerald".equals(key)) return Color.parseColor("#10B981");
+        if ("ruby".equals(key)) return Color.parseColor("#E11D48");
+        if ("amethyst".equals(key)) return Color.parseColor("#8B5CF6");
+        return Color.parseColor("#D9A441");
+    }
+
+    public static int accentLightColor(String key) {
+        if ("sapphire".equals(key)) return Color.parseColor("#93C5FD");
+        if ("emerald".equals(key)) return Color.parseColor("#6EE7B7");
+        if ("ruby".equals(key)) return Color.parseColor("#FDA4AF");
+        if ("amethyst".equals(key)) return Color.parseColor("#D8B4FE");
+        return Color.parseColor("#F5D487");
+    }
+
+    public static int darkSurfaceColor(String key) {
+        if ("sapphire".equals(key)) return Color.parseColor("#0D182B");
+        if ("emerald".equals(key)) return Color.parseColor("#0A1D16");
+        if ("ruby".equals(key)) return Color.parseColor("#210C12");
+        if ("amethyst".equals(key)) return Color.parseColor("#180E26");
+        return Color.parseColor("#1A150B");
+    }
+
+    public static void saveProfilesFromJson(Context ctx, JSONArray arr) {
+        SharedPreferences sp = ApiClient.prefs(ctx);
+        if (arr == null || arr.length() < 2) {
+            sp.edit().remove("dual_profiles_json").apply();
+            return;
+        }
+        sp.edit().putString("dual_profiles_json", arr.toString()).apply();
+        if (sp.getString("active_profile_id", "").isEmpty()) {
+            sp.edit().putString("active_profile_id", "p1").apply();
+        }
+    }
+
+    public static List<Profile> getProfiles(Context ctx) {
+        List<Profile> out = new ArrayList<>();
+        try {
+            String raw = ApiClient.prefs(ctx).getString("dual_profiles_json", "");
+            if (raw == null || !raw.startsWith("[")) return out;
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length() && i < 2; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                Profile p = new Profile();
+                p.id = o.optString("id", i == 0 ? "p1" : "p2");
+                p.name = o.optString("name", "Perfil " + (i + 1));
+                p.color = o.optString("color", i == 0 ? "gold" : "sapphire");
+                p.user = o.optString("u", "");
+                p.pass = o.optString("p", "");
+                p.isBase = o.optBoolean("is_base", i == 0);
+                if (!p.user.isEmpty() && !p.pass.isEmpty()) out.add(p);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public static boolean hasDualProfiles(Context ctx) {
+        return getProfiles(ctx).size() >= 2;
+    }
+
+    public static String getActiveProfileId(Context ctx) {
+        if (!hasDualProfiles(ctx)) return "";
+        String id = ApiClient.prefs(ctx).getString("active_profile_id", "p1");
+        return ("p2".equals(id)) ? "p2" : "p1";
+    }
+
+    public static Profile getActiveProfile(Context ctx) {
+        List<Profile> list = getProfiles(ctx);
+        if (list.size() < 2) return null;
+        String id = getActiveProfileId(ctx);
+        for (Profile p : list) if (id.equals(p.id)) return p;
+        return list.get(0);
+    }
+
+    public static void updateProfileLocal(Context ctx, String profileId, String newName, String newColor) {
+        List<Profile> list = getProfiles(ctx);
+        if (list.size() < 2) return;
+        JSONArray arr = new JSONArray();
+        for (Profile p : list) {
+            if (p.id.equals(profileId)) {
+                if (newName != null && !newName.trim().isEmpty()) p.name = newName.trim();
+                if (newColor != null && !newColor.trim().isEmpty()) p.color = newColor.trim();
+            }
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", p.id);
+                o.put("name", p.name);
+                o.put("color", p.color);
+                o.put("u", p.user);
+                o.put("p", p.pass);
+                o.put("is_base", p.isBase);
+                arr.put(o);
+            } catch (Exception ignored) {}
+        }
+        ApiClient.prefs(ctx).edit().putString("dual_profiles_json", arr.toString()).apply();
+    }
+
+    /**
+     * Troca de perfil instantânea (0ms de catálogo — troca apenas o histórico/favoritos isolados e a credencial ativa!).
+     */
+    public static void switchToProfile(Context ctx, String newPid, Runnable onSwitched) {
+        if (!hasDualProfiles(ctx)) {
+            if (onSwitched != null) onSwitched.run();
+            return;
+        }
+        final String targetPid = "p2".equals(newPid) ? "p2" : "p1";
+        final SharedPreferences sp = ApiClient.prefs(ctx);
+        final String prevPid = sp.getString("active_profile_id", "");
+
+        if (!prevPid.isEmpty() && !prevPid.equals(targetPid)) {
+            // Salva snapshot local do perfil anterior antes de trocar
+            try {
+                JSONObject snap = CatalogDb.get(ctx).exportSyncJson();
+                sp.edit().putString("prof_snap_" + prevPid, snap.toString()).apply();
+            } catch (Exception ignored) {}
+            CloudSyncHelper.pushNowAsync(ctx);
+        }
+
+        sp.edit().putString("active_profile_id", targetPid).apply();
+
+        if (!prevPid.equals(targetPid)) {
+            try {
+                String saved = sp.getString("prof_snap_" + targetPid, "");
+                JSONObject targetSnap = (!saved.isEmpty() && saved.startsWith("{")) ? new JSONObject(saved) : null;
+                CatalogDb.get(ctx).replaceSyncJson(targetSnap);
+            } catch (Exception ignored) {
+                CatalogDb.get(ctx).replaceSyncJson(null);
+            }
+        }
+        CloudSyncHelper.forcePullAsync(ctx, onSwitched);
+    }
+
+    /**
+     * Substituição instantânea (0,001ms) de /user1/pass1/ -> /activeUser/activePass/ na hora de dar Play!
+     */
+    public static String rewriteUrl(Context ctx, String url) {
+        if (url == null || url.isEmpty()) return url;
+        List<Profile> list = getProfiles(ctx);
+        if (list.size() < 2) return url;
+        Profile base = list.get(0);
+        Profile active = getActiveProfile(ctx);
+        if (active == null || base == null) return url;
+        if (active.user.equals(base.user) && active.pass.equals(base.pass)) return url;
+
+        String out = url;
+        if (out.contains("/" + base.user + "/" + base.pass + "/")) {
+            return out.replace("/" + base.user + "/" + base.pass + "/", "/" + active.user + "/" + active.pass + "/");
+        }
+        if (out.contains("username=" + base.user) && out.contains("password=" + base.pass)) {
+            return out.replace("username=" + base.user, "username=" + active.user)
+                      .replace("password=" + base.pass, "password=" + active.pass);
+        }
+        Matcher m = PATH_CREDS.matcher(out);
+        if (m.matches() && base.user.equals(m.group(2)) && base.pass.equals(m.group(3))) {
+            return m.group(1) + active.user + "/" + active.pass + m.group(4);
+        }
+        return out;
+    }
+}

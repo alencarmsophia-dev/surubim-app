@@ -110,7 +110,19 @@ public class ProfileSheetHelper {
         group.setBackgroundResource(R.drawable.bg_card);
         group.setPadding(dp(act, 14), dp(act, 4), dp(act, 14), dp(act, 4));
 
-        addRow(act, group, R.drawable.ic_profile, "Minha Conta", "Dados do acesso, validade e atualizações", false, v -> {
+        if (ProfileManager.hasDualProfiles(act)) {
+            ProfileManager.Profile ap = ProfileManager.getActiveProfile(act);
+            String curNm = ap != null ? ap.name : "Perfil 1";
+            addRow(act, group, R.drawable.ic_profile, "Trocar Perfil (" + curNm + ")", "Alternar entre perfis ou editar nome e cor", true, v -> {
+                dlg.dismiss();
+                ProfilePickerHelper.showPickerDialog(act, () -> {
+                    if (act instanceof MainActivity) act.recreate();
+                });
+            });
+            addDivider(act, group);
+        }
+
+                addRow(act, group, R.drawable.ic_profile, "Minha Conta", "Dados do acesso, validade e atualizações", false, v -> {
             dlg.dismiss();
             Intent i = new Intent(act, SettingsActivity.class);
             i.putExtra("mode", "account");

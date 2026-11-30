@@ -12,11 +12,6 @@ import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.util.Rational;
-import android.os.Build;
-import android.content.res.Configuration;
-import android.content.pm.PackageManager;
-import android.app.PictureInPictureParams;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -36,7 +31,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
@@ -80,10 +74,10 @@ public class PlayerActivity extends AppCompatActivity {
     private long scrubStartMs = 0L;
     private long pendingLiveScrubMs = -1L;
     private final Runnable liveScrubTask = () -> {
-        if (this.userSeeking && player != null && pendingLiveScrubMs >= 0 && (scrubPreview == null || !scrubPreview.isLocalMode())) {
-            player.setSeekParameters(SeekParameters.PREVIOUS_SYNC);
-            player.seekTo(pendingLiveScrubMs);
-            if (scrubPreview != null) scrubPreview.setOnlineHint("Prévia na tela");
+        if (this.userSeeking && this.player != null && this.pendingLiveScrubMs >= 0 && (this.scrubPreview == null || !this.scrubPreview.isLocalMode())) {
+            this.player.setSeekParameters(SeekParameters.PREVIOUS_SYNC);
+            this.player.seekTo(this.pendingLiveScrubMs);
+            if (this.scrubPreview != null) this.scrubPreview.setOnlineHint("Prévia na tela");
         }
     };
     private RecyclerView rvDrawer;
@@ -104,17 +98,7 @@ public class PlayerActivity extends AppCompatActivity {
     private List<CatalogDb.Item> liveChannels, seriesEpisodes;
     private String[] qualLabels, qualUrls;
     private int qualIdx = 0;
-    private TextView btnQuality, btnSleep, btnPip;
-    private boolean wasInPipMode = false;
-    private int sleepModeIdx = 0; // 0=Off, 1=30m, 2=60m, 3=90m, 4=Fim do ep.
-    private final String[] sleepLabels = {"Sleep", "30m", "60m", "90m", "Fim ep."};
-    private final long[] sleepDurationsMs = {0L, 30L * 60000L, 60L * 60000L, 90L * 60000L, 0L};
-    private final Runnable sleepExpireRunnable = () -> {
-        if (!isFinishing() && !isDestroyed()) {
-            Toast.makeText(PlayerActivity.this, "Sleep Timer concluído — reprodução encerrada", Toast.LENGTH_LONG).show();
-            finish();
-        }
-    };
+    private TextView btnQuality;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideHudTask = this::hideHud;
@@ -146,17 +130,6 @@ public class PlayerActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                if (screenLocked) {
-                    Toast.makeText(PlayerActivity.this, "Tela bloqueada — toque no cadeado para desbloquear", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
-            }
-        });
 
         currentTitle = getIntent().getStringExtra("title");
         currentUrl = getIntent().getStringExtra("url");
@@ -404,48 +377,6 @@ public class PlayerActivity extends AppCompatActivity {
             LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
             qlp.leftMargin = dp(8);
             topBar.addView(btnQuality, qlp);
-
-        btnSleep = new TextView(this);
-        btnSleep.setText(sleepLabels[0]);
-        btnSleep.setGravity(Gravity.CENTER);
-        btnSleep.setTextColor(Color.parseColor("#CFD6E4"));
-        btnSleep.setTextSize(11.5f);
-        btnSleep.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        btnSleep.setBackgroundResource(R.drawable.bg_glass_btn);
-        btnSleep.setPadding(dp(11), 0, dp(11), 0);
-        btnSleep.setOnClickListener(v -> {
-            handler.removeCallbacks(sleepExpireRunnable);
-            sleepModeIdx = (sleepModeIdx + 1) % sleepLabels.length;
-            btnSleep.setText(sleepLabels[sleepModeIdx]);
-            btnSleep.setTextColor(sleepModeIdx == 0 ? Color.parseColor("#CFD6E4") : Color.parseColor("#D9A441"));
-            if (sleepDurationsMs[sleepModeIdx] > 0L) {
-                handler.postDelayed(sleepExpireRunnable, sleepDurationsMs[sleepModeIdx]);
-                Toast.makeText(this, "Sleep Timer: desliga em " + sleepLabels[sleepModeIdx], Toast.LENGTH_SHORT).show();
-            } else if (sleepModeIdx == 4) {
-                Toast.makeText(this, "Sleep Timer: encerra ao fim deste vídeo", Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "Sleep Timer desativado", Toast.LENGTH_SHORT).show();
-            }
-            resetHudTimer();
-        });
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
-        slp.leftMargin = dp(8);
-        topBar.addView(btnSleep, slp);
-
-        if (Build.VERSION.SDK_INT >= 26 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-            btnPip = new TextView(this);
-            btnPip.setText("PiP");
-            btnPip.setGravity(Gravity.CENTER);
-            btnPip.setTextColor(Color.parseColor("#CFD6E4"));
-            btnPip.setTextSize(11.5f);
-            btnPip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            btnPip.setBackgroundResource(R.drawable.bg_glass_btn);
-            btnPip.setPadding(dp(11), 0, dp(11), 0);
-            btnPip.setOnClickListener(v -> enterPipMode());
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-            plp.leftMargin = dp(8);
-            topBar.addView(btnPip, plp);
-        }
         }
         addTopIcon(topBar, btnCastTop);
 
@@ -474,31 +405,32 @@ public class PlayerActivity extends AppCompatActivity {
         centerControls.setVisibility(View.GONE);
 
         if (currentType != 0) {
-            ImageButton btnRew = makeCircleTransport(R.drawable.ic_rew_10, 56, 12, v -> {
+            ImageButton btnRew = makeCircleTransport(R.drawable.ic_rew_10, 48, 24, v -> {
                 seekRel(-10000L);
                 resetHudTimer();
             });
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(56), dp(56));
-            rlp.rightMargin = dp(42);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            rlp.rightMargin = dp(34);
             centerControls.addView(btnRew, rlp);
         }
 
-        btnPlayPause = makeCircleTransport(R.drawable.ic_pause_large, 68, 12, v -> {
+        btnPlayPause = makeCircleTransport(R.drawable.ic_pause_large, 66, 28, v -> {
             if (player != null) {
                 if (player.isPlaying()) player.pause(); else player.play();
                 updatePlayIcon();
                 resetHudTimer();
             }
         });
-        centerControls.addView(btnPlayPause, new LinearLayout.LayoutParams(dp(68), dp(68)));
+        btnPlayPause.setBackgroundResource(R.drawable.bg_player_center_btn);
+        centerControls.addView(btnPlayPause, new LinearLayout.LayoutParams(dp(66), dp(66)));
 
         if (currentType != 0) {
-            ImageButton btnFwd = makeCircleTransport(R.drawable.ic_fwd_10, 56, 12, v -> {
+            ImageButton btnFwd = makeCircleTransport(R.drawable.ic_fwd_10, 48, 24, v -> {
                 seekRel(10000L);
                 resetHudTimer();
             });
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(56), dp(56));
-            flp.leftMargin = dp(42);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            flp.leftMargin = dp(34);
             centerControls.addView(btnFwd, flp);
         }
 
@@ -662,14 +594,9 @@ public class PlayerActivity extends AppCompatActivity {
     private ImageButton makeIconBtn(int resId, View.OnClickListener click) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(resId);
-        b.setBackgroundColor(Color.TRANSPARENT);
-        b.setColorFilter(Color.parseColor("#F5F7FB"), PorterDuff.Mode.SRC_IN);
+        b.setBackgroundResource(R.drawable.bg_player_icon_btn);
         b.setScaleType(ImageView.ScaleType.CENTER);
-        b.setOnClickListener(v -> {
-            v.animate().scaleX(0.86f).scaleY(0.86f).setDuration(75)
-                    .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(110).start()).start();
-            if (click != null) click.onClick(v);
-        });
+        b.setOnClickListener(click);
         return b;
     }
 
@@ -682,16 +609,9 @@ public class PlayerActivity extends AppCompatActivity {
     private ImageButton makeCircleTransport(int resId, int sizeDp, int padDp, View.OnClickListener click) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(resId);
-        b.setBackgroundColor(Color.TRANSPARENT);
-        b.setColorFilter(Color.parseColor("#F5F7FB"), PorterDuff.Mode.SRC_IN);
-        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int p = dp(padDp);
-        b.setPadding(p, p, p, p);
-        b.setOnClickListener(v -> {
-            v.animate().scaleX(0.86f).scaleY(0.86f).setDuration(75)
-                    .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()).start();
-            if (click != null) click.onClick(v);
-        });
+        b.setBackgroundResource(R.drawable.bg_player_icon_btn);
+        b.setScaleType(ImageView.ScaleType.CENTER);
+        b.setOnClickListener(click);
         return b;
     }
 
@@ -892,11 +812,6 @@ public class PlayerActivity extends AppCompatActivity {
                         }
                         CloudSyncHelper.pushNowAsync(PlayerActivity.this);
                     }
-                    if (sleepModeIdx == 4) {
-                        Toast.makeText(PlayerActivity.this, "Sleep Timer: vídeo concluído", Toast.LENGTH_SHORT).show();
-                        finish();
-                        return;
-                    }
                     if (ApiClient.prefs(PlayerActivity.this).getBoolean("pref_auto_next", true)
                             && currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
                         playNextEp();
@@ -945,14 +860,14 @@ public class PlayerActivity extends AppCompatActivity {
             long delay = Math.min(5000L, 1000L * retryCount);
             if (customMsg != null) {
                 Toast.makeText(this, customMsg, Toast.LENGTH_SHORT).show();
-            } else if (currentType != 0 && retryCount <= 2) {
-                Toast.makeText(this, "Oscilação de rede — reconectando...", Toast.LENGTH_SHORT).show();
+            } else if (retryCount <= 3) {
+                Toast.makeText(this, "Oscilação de rede — reconectando (" + retryCount + "/6)...", Toast.LENGTH_SHORT).show();
             }
             pbBuffering.setVisibility(View.VISIBLE);
             handler.postDelayed(() -> {
                 if (player == null || isFinishing() || isDestroyed()) return;
                 player.stop();
-                player.setMediaItem(MediaItem.fromUri(currentUrl));
+                player.setMediaItem(MediaItem.fromUri(ProfileManager.rewriteUrl(this, currentUrl)));
                 player.prepare();
                 if (currentType != 0 && lastGoodPos > 3000) {
                     player.seekTo(lastGoodPos);
@@ -985,7 +900,7 @@ public class PlayerActivity extends AppCompatActivity {
                     .apply();
         }
         if (scrubPreview != null) scrubPreview.setMediaSource(url);
-        player.setMediaItem(MediaItem.fromUri(url));
+        player.setMediaItem(MediaItem.fromUri(ProfileManager.rewriteUrl(this, url)));
         player.prepare();
         if (currentType != 0) {
             if (startFromZero) {
@@ -1017,69 +932,16 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private void enterPipMode() {
-        if (Build.VERSION.SDK_INT < 26) return;
-        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
-        try {
-            if (hudDim != null) hudDim.setVisibility(View.GONE);
-            if (topBar != null) topBar.setVisibility(View.GONE);
-            if (centerControls != null) centerControls.setVisibility(View.GONE);
-            if (bottomHud != null) bottomHud.setVisibility(View.GONE);
-            if (channelDrawer != null) channelDrawer.setVisibility(View.GONE);
-            if (nextEpPill != null) nextEpPill.setVisibility(View.GONE);
-            if (btnUnlockWrap != null) btnUnlockWrap.setVisibility(View.GONE);
-            PictureInPictureParams params = new PictureInPictureParams.Builder()
-                    .setAspectRatio(new Rational(16, 9))
-                    .build();
-            enterPictureInPictureMode(params);
-        } catch (Exception ignored) {}
-    }
-
-    @Override
-    protected void onUserLeaveHint() {
-        super.onUserLeaveHint();
-        if (Build.VERSION.SDK_INT >= 26 && player != null && player.isPlaying() && !isFinishing()) {
-            enterPipMode();
-        }
-    }
-
-    @Override
-    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
-        wasInPipMode = isInPictureInPictureMode;
-        if (isInPictureInPictureMode) {
-            if (hudDim != null) hudDim.setVisibility(View.GONE);
-            if (topBar != null) topBar.setVisibility(View.GONE);
-            if (centerControls != null) centerControls.setVisibility(View.GONE);
-            if (bottomHud != null) bottomHud.setVisibility(View.GONE);
-            if (channelDrawer != null) channelDrawer.setVisibility(View.GONE);
-            if (nextEpPill != null) nextEpPill.setVisibility(View.GONE);
-            if (btnUnlockWrap != null) btnUnlockWrap.setVisibility(View.GONE);
-        }
-    }
-
     @Override
     protected void onPause() {
         super.onPause();
         savePos();
-        boolean inPip = (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode());
-        if (!inPip && player != null) player.pause();
-    }
-
-    @Override
-    protected void onStop() {
-        super.onStop();
-        savePos();
         if (player != null) player.pause();
-        if (wasInPipMode && !isFinishing()) {
-            finish();
-        }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        handler.removeCallbacks(sleepExpireRunnable);
         handler.removeCallbacksAndMessages(null);
         if (scrubPreview != null) { scrubPreview.release(); scrubPreview = null; }
         savePos();

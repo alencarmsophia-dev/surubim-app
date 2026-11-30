@@ -999,6 +999,15 @@ public class CatalogDb extends SQLiteOpenHelper {
         return out;
     }
 
+    public synchronized void replaceSyncJson(JSONObject st) {
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            db.delete("favorites", null, null);
+            db.delete("progress", null, null);
+        } catch (Exception ignored) {}
+        if (st != null) importSyncJson(st);
+    }
+
     public boolean importSyncJson(JSONObject state) {
         if (state == null) return false;
         boolean changed = false;

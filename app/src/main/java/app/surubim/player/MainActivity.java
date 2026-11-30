@@ -179,7 +179,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         checkMobileUpdateAsync();
         loadHomeContent();
         handlePairDeepLink(getIntent());
-        CloudSyncHelper.pullAsync(this, this::loadHomeContent);
+        CloudSyncHelper.pullAsync(this, () -> { loadHomeContent(); maybeShowProfilePicker(); });
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
     }
@@ -2884,4 +2884,14 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             return d != null ? d.getTime() : 0L;
         } catch (Exception e) { return 0L; }
     }
+
+    private static boolean profilePickedThisSession = false;
+
+    private void maybeShowProfilePicker() {
+        if (profilePickedThisSession || isFinishing() || isDestroyed()) return;
+        if (!ProfileManager.hasDualProfiles(this)) return;
+        profilePickedThisSession = true;
+        ProfilePickerHelper.showPickerDialog(this, this::loadHomeContent);
+    }
+
 }
