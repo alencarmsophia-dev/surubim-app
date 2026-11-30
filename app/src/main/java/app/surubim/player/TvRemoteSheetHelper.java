@@ -16,18 +16,19 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.List;
+
 /**
- * Conectar TV (Wi-Fi Local — R$ 0, zero nuvem, zero polling):
- * - Substitui a antiga Conexão TV na nuvem pelo controle local direto da Fire TV (porta 8765).
- * - Salva IP + PIN de 4 dígitos para reconexão em 1 toque.
- * - Permite enviar filmes, séries e canais direto do app Android para a Fire TV.
+ * Conectar TV (Wi-Fi Local multi-TV — R$ 0, zero nuvem, zero polling):
+ * - Suporta 1 ou várias Fire TVs salvas com apelido (ex.: Sala, Quarto).
+ * - Se houver 2+ TVs salvas, pergunta em 1 toque qual TV abrir ao enviar um vídeo.
  */
 public class TvRemoteSheetHelper {
 
     public static void autoLinkFromDeepLink(final Activity act, final String rawCode) {
         if (act == null || act.isFinishing()) return;
         if (rawCode != null && rawCode.contains(":8765")) {
-            LocalTvClient.testAndSave(act, rawCode, "", (ok, msg) -> {
+            LocalTvClient.testAndSave(act, "", rawCode, "", (ok, msg) -> {
                 Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
                 if (ok) show(act, "", true);
             });
@@ -49,17 +50,89 @@ public class TvRemoteSheetHelper {
                                        final String grp, final String logo, final String seriesName,
                                        final CloudSyncHelper.CastCallback cb) {
         if (act == null || act.isFinishing()) return;
-        if (!LocalTvClient.isConfigured(act)) {
+        List<LocalTvClient.TvDevice> list = LocalTvClient.getSavedDevices(act);
+        if (list.isEmpty()) {
             showSetupDialog(act, () -> dispatchNow(act, title, url, type, grp, logo, seriesName, cb));
             return;
         }
-        dispatchNow(act, title, url, type, grp, logo, seriesName, cb);
+        if (list.size() == 1) {
+            LocalTvClient.selectActive(act, list.get(0));
+            dispatchNow(act, title, url, type, grp, logo, seriesName, cb);
+            return;
+        }
+        showTvPickerForSend(act, list, title, url, type, grp, logo, seriesName, cb);
+    }
+
+    private static void showTvPickerForSend(final Activity act, final List<LocalTvClient.TvDevice> list,
+                                            final String title, final String url, final int type,
+                                            final String grp, final String logo, final String seriesName,
+                                            final CloudSyncHelper.CastCallback cb) {
+        final Dialog dlg = makeDialog(act);
+        LinearLayout card = makeCard(act);
+        card.addView(makeEyebrow(act, "ESCOLHER FIRE TV  ·  WI-FI LOCAL"));
+
+        TextView tvTitle = new TextView(act);
+        tvTitle.setText("Em qual TV deseja assistir?");
+        tvTitle.setTextColor(Color.parseColor("#F4F6FA"));
+        tvTitle.setTextSize(17.5f);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setPadding(0, dp(act, 4), 0, dp(act, 12));
+        card.addView(tvTitle);
+
+        String activeIp = LocalTvClient.getSavedIp(act);
+        for (final LocalTvClient.TvDevice dev : list) {
+            boolean isAct = dev.ip.equals(activeIp);
+            LinearLayout row = new LinearLayout(act);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(act, 14), dp(act, 11), dp(act, 14), dp(act, 11));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(isAct ? Color.parseColor("#1D1910") : Color.parseColor("#121A2B"));
+            bg.setCornerRadius(dp(act, 10));
+            bg.setStroke(dp(act, 1), isAct ? Color.parseColor("#D9A441") : Color.parseColor("#26324A"));
+            row.setBackground(bg);
+
+            TextView n = new TextView(act);
+            n.setText(dev.name + (isAct ? "  ·  Ativa" : ""));
+            n.setTextColor(isAct ? Color.parseColor("#E8BC66") : Color.parseColor("#F4F6FA"));
+            n.setTextSize(14.5f);
+            n.setTypeface(Typeface.DEFAULT_BOLD);
+            row.addView(n);
+
+            TextView sub = new TextView(act);
+            sub.setText(dev.ip + "  ·  PIN " + dev.pin);
+            sub.setTextColor(Color.parseColor("#8D97AB"));
+            sub.setTextSize(12f);
+            row.addView(sub);
+
+            row.setOnClickListener(v -> {
+                dlg.dismiss();
+                LocalTvClient.selectActive(act, dev);
+                dispatchNow(act, title, url, type, grp, logo, seriesName, cb);
+            });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(act, 8);
+            card.addView(row, rlp);
+        }
+
+        TextView btnAdd = makeTextAction(act, "+ Adicionar outra TV", "#D9A441");
+        btnAdd.setOnClickListener(v -> {
+            dlg.dismiss();
+            showSetupDialog(act, () -> dispatchNow(act, title, url, type, grp, logo, seriesName, cb));
+        });
+        card.addView(btnAdd);
+
+        TextView btnCancel = makeTextAction(act, "Cancelar", "#9BA5B8");
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        card.addView(btnCancel);
+
+        dlg.setContentView(card);
+        showSized(act, dlg);
     }
 
     private static void dispatchNow(final Activity act, final String title, final String url, final int type,
                                     final String grp, final String logo, final String seriesName,
                                     final CloudSyncHelper.CastCallback cb) {
-        Toast.makeText(act, "Enviando para a Fire TV (Wi-Fi Local)...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(act, "Enviando para " + LocalTvClient.getSavedName(act) + "...", Toast.LENGTH_SHORT).show();
         LocalTvClient.sendPlay(act, title, url, type, grp, logo, seriesName, 0L, (ok, msg) -> {
             if (cb != null) cb.onDone(ok, msg);
             Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
@@ -82,13 +155,14 @@ public class TvRemoteSheetHelper {
         final Dialog dlg = makeDialog(act);
         LinearLayout card = makeCard(act);
 
-        String ip = LocalTvClient.getSavedIp(act);
-        String pin = LocalTvClient.getSavedPin(act);
+        final String ip = LocalTvClient.getSavedIp(act);
+        final String pin = LocalTvClient.getSavedPin(act);
+        final String name = LocalTvClient.getSavedName(act);
 
         card.addView(makeEyebrow(act, "CONECTAR TV  ·  WI-FI LOCAL"));
 
         TextView tvTitle = new TextView(act);
-        tvTitle.setText(initialTitle != null && !initialTitle.isEmpty() ? initialTitle : "Controle da Fire TV");
+        tvTitle.setText(initialTitle != null && !initialTitle.isEmpty() ? initialTitle : name);
         tvTitle.setTextColor(Color.parseColor("#F4F6FA"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -104,7 +178,6 @@ public class TvRemoteSheetHelper {
         tvStatus.setPadding(0, 0, 0, dp(act, 14));
         card.addView(tvStatus);
 
-        // Controles de reprodução 100% locais (zero nuvem)
         LinearLayout row1 = new LinearLayout(act);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         addControlBtn(act, row1, "Play / Pausa", true, v -> sendLocalCmd(act, "toggle_pause", 0L));
@@ -119,25 +192,54 @@ public class TvRemoteSheetHelper {
         addControlBtn(act, row2, "+15s", false, v -> sendLocalCmd(act, "seek_rel", 15000L));
         card.addView(row2, r2lp);
 
-        TextView tip = new TextView(act);
-        tip.setText("Dica: toque no ícone de transmitir em qualquer filme, série ou canal do celular para abrir direto na Fire TV pelo Wi-Fi.");
-        tip.setTextColor(Color.parseColor("#8D97AB"));
-        tip.setTextSize(12f);
-        tip.setPadding(0, dp(act, 14), 0, dp(act, 12));
-        card.addView(tip);
+        List<LocalTvClient.TvDevice> saved = LocalTvClient.getSavedDevices(act);
+        if (saved.size() > 1) {
+            TextView lblSw = new TextView(act);
+            lblSw.setText("TROCAR TV SALVA");
+            lblSw.setTextColor(Color.parseColor("#8D97AB"));
+            lblSw.setTextSize(10.5f);
+            lblSw.setTypeface(Typeface.DEFAULT_BOLD);
+            lblSw.setPadding(0, dp(act, 14), 0, dp(act, 6));
+            card.addView(lblSw);
+
+            for (final LocalTvClient.TvDevice dev : saved) {
+                if (dev.ip.equals(ip)) continue;
+                TextView chip = new TextView(act);
+                chip.setText("Mudar para " + dev.name + " (" + dev.ip + ")");
+                chip.setTextColor(Color.parseColor("#E8BC66"));
+                chip.setTextSize(12.5f);
+                chip.setTypeface(Typeface.DEFAULT_BOLD);
+                chip.setPadding(dp(act, 12), dp(act, 9), dp(act, 12), dp(act, 9));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#141D30"));
+                bg.setCornerRadius(dp(act, 8));
+                bg.setStroke(dp(act, 1), Color.parseColor("#2B3854"));
+                chip.setBackground(bg);
+                chip.setOnClickListener(v -> {
+                    LocalTvClient.selectActive(act, dev);
+                    dlg.dismiss();
+                    show(act, "", false);
+                });
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.bottomMargin = dp(act, 6);
+                card.addView(chip, clp);
+            }
+        }
 
         LinearLayout foot = new LinearLayout(act);
         foot.setOrientation(LinearLayout.HORIZONTAL);
-        addControlBtn(act, foot, "Trocar IP / PIN", false, v -> {
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = dp(act, 12);
+        addControlBtn(act, foot, "+ Adicionar TV", false, v -> {
             dlg.dismiss();
             showSetupDialog(act, null);
         });
-        addControlBtn(act, foot, "Desconectar", false, v -> {
-            LocalTvClient.clearConnection(act);
+        addControlBtn(act, foot, "Remover esta", false, v -> {
+            LocalTvClient.removeDevice(act, ip);
             dlg.dismiss();
-            Toast.makeText(act, "Fire TV desconectada.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(act, name + " removida.", Toast.LENGTH_SHORT).show();
         });
-        card.addView(foot);
+        card.addView(foot, flp);
 
         TextView btnClose = makeTextAction(act, "Fechar", "#9BA5B8");
         btnClose.setOnClickListener(v -> dlg.dismiss());
@@ -154,7 +256,7 @@ public class TvRemoteSheetHelper {
         card.addView(makeEyebrow(act, "CONECTAR TV  ·  WI-FI LOCAL (R$ 0)"));
 
         TextView tvTitle = new TextView(act);
-        tvTitle.setText("Vincular Fire TV na rede local");
+        tvTitle.setText("Adicionar Fire TV na rede local");
         tvTitle.setTextColor(Color.parseColor("#F4F6FA"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -162,22 +264,23 @@ public class TvRemoteSheetHelper {
         card.addView(tvTitle);
 
         TextView tvDesc = new TextView(act);
-        tvDesc.setText("Na Fire TV, abra \"Conectar Celular\" e digite abaixo o IP e o PIN de 4 dígitos exibidos na tela (os dois aparelhos devem estar no mesmo Wi-Fi).");
+        tvDesc.setText("Na Fire TV, abra \"Conectar Celular\" e informe abaixo o apelido (opcional), o IP e o PIN de 4 dígitos exibidos na tela.");
         tvDesc.setTextColor(Color.parseColor("#9BA5B8"));
         tvDesc.setTextSize(12.5f);
-        tvDesc.setPadding(0, 0, 0, dp(act, 14));
+        tvDesc.setPadding(0, 0, 0, dp(act, 12));
         card.addView(tvDesc);
 
+        final EditText etName = makeInput(act, "Apelido (ex: TV da Sala, Quarto)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        card.addView(etName);
+
         final EditText etIp = makeInput(act, "IP da Fire TV (ex: 192.168.0.15)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        String savedIp = LocalTvClient.getSavedIp(act);
-        if (!savedIp.isEmpty()) etIp.setText(savedIp);
-        card.addView(etIp);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = dp(act, 9);
+        card.addView(etIp, ilp);
 
         final EditText etPin = makeInput(act, "PIN de 4 dígitos (ex: 4821)", InputType.TYPE_CLASS_NUMBER);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.topMargin = dp(act, 10);
-        String savedPin = LocalTvClient.getSavedPin(act);
-        if (!savedPin.isEmpty()) etPin.setText(savedPin);
+        plp.topMargin = dp(act, 9);
         card.addView(etPin, plp);
 
         final TextView tvErr = new TextView(act);
@@ -187,19 +290,20 @@ public class TvRemoteSheetHelper {
         tvErr.setVisibility(View.GONE);
         card.addView(tvErr);
 
-        final TextView btnConnect = makePrimaryBtn(act, "Conectar na Fire TV");
+        final TextView btnConnect = makePrimaryBtn(act, "Conectar e salvar TV");
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 46));
         blp.topMargin = dp(act, 14);
         btnConnect.setOnClickListener(v -> {
+            String nameVal = etName.getText() != null ? etName.getText().toString().trim() : "";
             String ipVal = etIp.getText() != null ? etIp.getText().toString().trim() : "";
             String pinVal = etPin.getText() != null ? etPin.getText().toString().trim() : "";
             tvErr.setVisibility(View.GONE);
             btnConnect.setEnabled(false);
             btnConnect.setText("Conectando...");
-            LocalTvClient.testAndSave(act, ipVal, pinVal, (ok, msg) -> {
+            LocalTvClient.testAndSave(act, nameVal, ipVal, pinVal, (ok, msg) -> {
                 if (act.isFinishing()) return;
                 btnConnect.setEnabled(true);
-                btnConnect.setText("Conectar na Fire TV");
+                btnConnect.setText("Conectar e salvar TV");
                 if (ok) {
                     dlg.dismiss();
                     Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();

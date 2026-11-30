@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -16,17 +17,34 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Cliente Wi-Fi Local para Fire TV (porta 8765):
+ * Cliente Wi-Fi Local multi-TV para Fire TV (porta 8765):
  * - Custo R$ 0: conversa direto na rede local sem tocar em Vercel ou Supabase.
  * - Zero polling em segundo plano: só envia 1 requisição quando o usuário toca.
+ * - Suporta várias Fire TVs salvas com apelido (ex.: Sala, Quarto).
  */
 public final class LocalTvClient {
     public static final int DEFAULT_PORT = 8765;
     private static final String PREF_IP = "local_tv_ip";
     private static final String PREF_PIN = "local_tv_pin";
+    private static final String PREF_NAME = "local_tv_name";
+    private static final String PREF_LIST = "local_tv_list_v1";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    public static final class TvDevice {
+        public final String name;
+        public final String ip;
+        public final String pin;
+
+        public TvDevice(String name, String ip, String pin) {
+            this.name = (name == null || name.trim().isEmpty()) ? ("Fire TV (" + ip + ")") : name.trim();
+            this.ip = ip;
+            this.pin = pin;
+        }
+    }
 
     public interface Callback {
         void onResult(boolean ok, String message);
@@ -34,31 +52,131 @@ public final class LocalTvClient {
 
     private LocalTvClient() {}
 
+    public static List<TvDevice> getSavedDevices(Context ctx) {
+        List<TvDevice> out = new ArrayList<>();
+        if (ctx == null) return out;
+        SharedPreferences sp = ApiClient.prefs(ctx);
+        String raw = sp.getString(PREF_LIST, "");
+        if (raw != null && raw.startsWith("[")) {
+            try {
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String ip = o.optString("ip", "").trim();
+                    String pin = o.optString("pin", "").trim();
+                    String name = o.optString("name", "").trim();
+                    if (!ip.isEmpty() && !pin.isEmpty()) out.add(new TvDevice(name, ip, pin));
+                }
+            } catch (Exception ignored) {}
+        }
+        if (out.isEmpty()) {
+            String ip = sp.getString(PREF_IP, "").trim();
+            String pin = sp.getString(PREF_PIN, "").trim();
+            String name = sp.getString(PREF_NAME, "Minha Fire TV").trim();
+            if (!ip.isEmpty() && !pin.isEmpty()) {
+                TvDevice d = new TvDevice(name, ip, pin);
+                out.add(d);
+                saveList(ctx, out);
+            }
+        }
+        return out;
+    }
+
+    private static void saveList(Context ctx, List<TvDevice> list) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (TvDevice d : list) {
+                JSONObject o = new JSONObject();
+                o.put("name", d.name);
+                o.put("ip", d.ip);
+                o.put("pin", d.pin);
+                arr.put(o);
+            }
+            ApiClient.prefs(ctx).edit().putString(PREF_LIST, arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
     public static String getSavedIp(Context ctx) {
         if (ctx == null) return "";
-        return ApiClient.prefs(ctx).getString(PREF_IP, "").trim();
+        String ip = ApiClient.prefs(ctx).getString(PREF_IP, "").trim();
+        if (!ip.isEmpty()) return ip;
+        List<TvDevice> list = getSavedDevices(ctx);
+        return list.isEmpty() ? "" : list.get(0).ip;
     }
 
     public static String getSavedPin(Context ctx) {
         if (ctx == null) return "";
-        return ApiClient.prefs(ctx).getString(PREF_PIN, "").trim();
+        String pin = ApiClient.prefs(ctx).getString(PREF_PIN, "").trim();
+        if (!pin.isEmpty()) return pin;
+        List<TvDevice> list = getSavedDevices(ctx);
+        return list.isEmpty() ? "" : list.get(0).pin;
+    }
+
+    public static String getSavedName(Context ctx) {
+        if (ctx == null) return "";
+        String name = ApiClient.prefs(ctx).getString(PREF_NAME, "").trim();
+        if (!name.isEmpty()) return name;
+        String ip = getSavedIp(ctx);
+        for (TvDevice d : getSavedDevices(ctx)) {
+            if (d.ip.equals(ip)) return d.name;
+        }
+        return ip.isEmpty() ? "" : ("Fire TV (" + ip + ")");
     }
 
     public static boolean isConfigured(Context ctx) {
         return !getSavedIp(ctx).isEmpty() && !getSavedPin(ctx).isEmpty();
     }
 
-    public static void saveConnection(Context ctx, String ip, String pin) {
+    public static void selectActive(Context ctx, TvDevice dev) {
+        if (ctx == null || dev == null) return;
+        ApiClient.prefs(ctx).edit()
+                .putString(PREF_IP, dev.ip)
+                .putString(PREF_PIN, dev.pin)
+                .putString(PREF_NAME, dev.name)
+                .apply();
+    }
+
+    public static void saveConnection(Context ctx, String name, String ip, String pin) {
         if (ctx == null) return;
-        SharedPreferences.Editor ed = ApiClient.prefs(ctx).edit();
-        ed.putString(PREF_IP, cleanIp(ip));
-        ed.putString(PREF_PIN, pin == null ? "" : pin.trim());
-        ed.apply();
+        String cIp = cleanIp(ip);
+        String cPin = pin == null ? "" : pin.trim();
+        String cName = (name == null || name.trim().isEmpty()) ? ("Fire TV (" + cIp + ")") : name.trim();
+        TvDevice dev = new TvDevice(cName, cIp, cPin);
+
+        List<TvDevice> list = getSavedDevices(ctx);
+        List<TvDevice> next = new ArrayList<>();
+        next.add(dev);
+        for (TvDevice old : list) {
+            if (!old.ip.equals(cIp)) next.add(old);
+        }
+        saveList(ctx, next);
+        selectActive(ctx, dev);
+    }
+
+    public static void removeDevice(Context ctx, String ip) {
+        if (ctx == null || ip == null) return;
+        List<TvDevice> list = getSavedDevices(ctx);
+        List<TvDevice> next = new ArrayList<>();
+        for (TvDevice d : list) {
+            if (!d.ip.equals(ip)) next.add(d);
+        }
+        saveList(ctx, next);
+        if (next.isEmpty()) {
+            clearConnection(ctx);
+        } else if (ip.equals(getSavedIp(ctx))) {
+            selectActive(ctx, next.get(0));
+        }
     }
 
     public static void clearConnection(Context ctx) {
         if (ctx == null) return;
-        ApiClient.prefs(ctx).edit().remove(PREF_IP).remove(PREF_PIN).apply();
+        ApiClient.prefs(ctx).edit()
+                .remove(PREF_IP)
+                .remove(PREF_PIN)
+                .remove(PREF_NAME)
+                .remove(PREF_LIST)
+                .apply();
     }
 
     public static String cleanIp(String raw) {
@@ -67,9 +185,7 @@ public final class LocalTvClient {
         if (s.startsWith("http://") || s.startsWith("https://")) {
             try {
                 Uri u = Uri.parse(s);
-                if (u.getHost() != null && !u.getHost().isEmpty()) {
-                    return u.getHost().trim();
-                }
+                if (u.getHost() != null && !u.getHost().isEmpty()) return u.getHost().trim();
             } catch (Exception ignored) {}
         }
         int slash = s.indexOf('/');
@@ -79,10 +195,6 @@ public final class LocalTvClient {
         return s.trim();
     }
 
-    /**
-     * Aceita tanto IP puro ("192.168.0.15") quanto link completo ("http://192.168.0.15:8765/?p=4821").
-     * Retorna [ip, pinExtraidoOuFallback].
-     */
     public static String[] parseInput(String rawIpOrUrl, String rawPin) {
         String ip = cleanIp(rawIpOrUrl);
         String pin = rawPin == null ? "" : rawPin.trim();
@@ -97,7 +209,7 @@ public final class LocalTvClient {
         return new String[]{ip, pin};
     }
 
-    public static void testAndSave(final Context ctx, final String rawIpOrUrl, final String rawPin, final Callback cb) {
+    public static void testAndSave(final Context ctx, final String rawName, final String rawIpOrUrl, final String rawPin, final Callback cb) {
         final String[] parsed = parseInput(rawIpOrUrl, rawPin);
         final String ip = parsed[0];
         final String pin = parsed[1];
@@ -115,8 +227,8 @@ public final class LocalTvClient {
                 conn.setReadTimeout(3000);
                 int code = conn.getResponseCode();
                 if (code == 200) {
-                    saveConnection(ctx, ip, pin);
-                    post(cb, true, "Fire TV conectada em " + ip + " (Wi-Fi Local)");
+                    saveConnection(ctx, rawName, ip, pin);
+                    post(cb, true, "Conectada: " + getSavedName(ctx) + " (" + ip + ")");
                 } else if (code == 403) {
                     post(cb, false, "PIN inválido. Confira o código atual na tela da Fire TV.");
                 } else {
@@ -128,6 +240,10 @@ public final class LocalTvClient {
                 if (conn != null) conn.disconnect();
             }
         }).start();
+    }
+
+    public static void testAndSave(final Context ctx, final String rawIpOrUrl, final String rawPin, final Callback cb) {
+        testAndSave(ctx, "", rawIpOrUrl, rawPin, cb);
     }
 
     public static void sendPlay(final Context ctx, final String title, final String url, final int type,
@@ -150,7 +266,7 @@ public final class LocalTvClient {
                 body.put("series_name", seriesName != null ? seriesName : "");
                 if (posMs > 0) body.put("pos_ms", posMs);
                 postJson(ip, pin, "/api/play", body.toString(),
-                        "Abrindo na Fire TV: " + (title != null ? title : "vídeo"), cb);
+                        "Abrindo em " + getSavedName(ctx) + ": " + (title != null ? title : "vídeo"), cb);
             } catch (Exception e) {
                 post(cb, false, "Erro ao preparar envio para a TV.");
             }

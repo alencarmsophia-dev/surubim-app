@@ -126,7 +126,7 @@ public class ProfileSheetHelper {
 
         boolean localTvOn = LocalTvClient.isConfigured(act);
         String connSub = localTvOn
-                ? ("Conectada  ·  " + LocalTvClient.getSavedIp(act) + "  ·  Abrir controle")
+                ? ("Conectada  ·  " + LocalTvClient.getSavedName(act) + "  ·  Abrir controle")
                 : "Envie filmes, séries e canais para a Fire TV pelo Wi-Fi";
         addRow(act, group, R.drawable.ic_cast, "Conectar TV (Wi-Fi Local)", connSub, localTvOn, v -> {
             dlg.dismiss();

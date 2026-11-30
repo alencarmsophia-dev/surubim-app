@@ -192,22 +192,15 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             String rawCode = uri.getQueryParameter("code");
             String code = rawCode == null ? "" : rawCode.replaceAll("[^0-9A-Za-z]", "").toUpperCase();
             if (!code.isEmpty()) {
-                ApiClient.prefs(this).edit().putString("pending_tv_code", code).apply();
+                // fluxo antigo na nuvem substituido por Wi-Fi Local
             }
             intent.setData(null);
         }
     }
 
     private void handlePairDeepLink(Intent intent) {
-        savePendingPairDeepLink(intent);
-        final String pending = ApiClient.prefs(this).getString("pending_tv_code", "").trim();
-        if (!pending.isEmpty()) {
-            ApiClient.prefs(this).edit().remove("pending_tv_code").apply();
-            handler.postDelayed(() -> {
-                if (!isFinishing() && !isDestroyed()) {
-                    TvRemoteSheetHelper.autoLinkFromDeepLink(MainActivity.this, pending);
-                }
-            }, 250);
+        if (intent != null && intent.getData() != null) {
+            intent.setData(null);
         }
     }
 
