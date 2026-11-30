@@ -1293,7 +1293,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             returnToSportsHub = true;
             if (filterKeywords != null && !filterKeywords.isEmpty()) {
                 activeSportsChannelFilter = filterKeywords;
-                handler.postDelayed(() -> applyLiveChannelFilter(""), 220);
+                handler.postDelayed(() -> applyLiveChannelFilter(""), 260);
+                handler.postDelayed(() -> applyLiveChannelFilter(""), 750);
             }
             if (toastMsg != null && !toastMsg.isEmpty()) {
                 Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show();

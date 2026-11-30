@@ -203,8 +203,9 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         tvDlLabel.setText("Baixar");
         tvDlLabel.setTextColor(Color.parseColor("#C7D0E0"));
         tvDlLabel.setTextSize(11.5f);
+        tvDlLabel.setGravity(Gravity.CENTER_HORIZONTAL);
         tvDlLabel.setPadding(0, dp(5), 0, 0);
-        btnDl.addView(tvDlLabel);
+        btnDl.addView(tvDlLabel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         secRow.addView(btnDl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         View vDiv = new View(this);
@@ -223,8 +224,9 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         tvFavLabel.setText("Minha Lista");
         tvFavLabel.setTextColor(Color.parseColor("#C7D0E0"));
         tvFavLabel.setTextSize(11.5f);
+        tvFavLabel.setGravity(Gravity.CENTER_HORIZONTAL);
         tvFavLabel.setPadding(0, dp(5), 0, 0);
-        btnFav.addView(tvFavLabel);
+        btnFav.addView(tvFavLabel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         secRow.addView(btnFav, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         View vDiv2 = new View(this);
@@ -245,7 +247,8 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         tvCastLbl.setTextColor(Color.parseColor("#C7D0E0"));
         tvCastLbl.setTextSize(11.5f);
         tvCastLbl.setPadding(0, dp(5), 0, 0);
-        btnCast.addView(tvCastLbl);
+        tvCastLbl.setGravity(Gravity.CENTER_HORIZONTAL);
+        btnCast.addView(tvCastLbl, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         secRow.addView(btnCast, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         body.addView(secRow, srlp);

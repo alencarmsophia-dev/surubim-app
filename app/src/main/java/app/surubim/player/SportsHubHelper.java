@@ -54,8 +54,15 @@ public class SportsHubHelper {
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
         final float d = act.getResources().getDisplayMetrics().density;
         final Handler h = new Handler(Looper.getMainLooper());
-        final Dialog dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        final Dialog dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.parseColor("#060911")));
+            dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            dlg.getWindow().setStatusBarColor(Color.parseColor("#060911"));
+            dlg.getWindow().setNavigationBarColor(Color.parseColor("#060911"));
+        }
 
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#060911"));
