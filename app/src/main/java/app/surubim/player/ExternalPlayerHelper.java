@@ -68,11 +68,13 @@ public class ExternalPlayerHelper {
         sub.setPadding(0, dp(act, 4), 0, dp(act, 14));
         card.addView(sub);
 
-        addOption(act, card, R.drawable.ic_live, "Abrir na minha TV (Surubim)", "Envia direto para sua Fire TV ou TV LG logada", true, v -> {
+        boolean tvReady = LocalTvClient.isConfigured(act);
+        String tvSub = tvReady
+                ? ("Enviar direto para " + LocalTvClient.getSavedIp(act) + " (sem nuvem)")
+                : "Vincular IP + PIN da Fire TV na mesma rede Wi-Fi";
+        addOption(act, card, R.drawable.ic_cast, "Assistir na Fire TV (Wi-Fi Local)", tvSub, true, v -> {
             dlg.dismiss();
-            Toast.makeText(act, "Enviando para sua TV...", Toast.LENGTH_SHORT).show();
-            CloudSyncHelper.sendToTvAsync(act, title, url, type, grp, logo, seriesName, (ok, msg) ->
-                    Toast.makeText(act, msg, Toast.LENGTH_LONG).show());
+            TvRemoteSheetHelper.showSendPreview(act, title, url, type, grp, logo, seriesName, null);
         });
         addDivider(act, card);
 

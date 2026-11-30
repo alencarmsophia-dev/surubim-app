@@ -124,11 +124,11 @@ public class ProfileSheetHelper {
         });
         addDivider(act, group);
 
-        String linkedTv = CloudSyncHelper.getLinkedTvCode(act);
-        String connSub = linkedTv.isEmpty()
-                ? "Vincule sua TV para enviar vídeos e controlar pelo celular"
-                : ("Conectada  ·  Código " + linkedTv + "  ·  Abrir controle");
-        addRow(act, group, R.drawable.ic_cast, "Conexão TV", connSub, !linkedTv.isEmpty(), v -> {
+        boolean localTvOn = LocalTvClient.isConfigured(act);
+        String connSub = localTvOn
+                ? ("Conectada  ·  " + LocalTvClient.getSavedIp(act) + "  ·  Abrir controle")
+                : "Envie filmes, séries e canais para a Fire TV pelo Wi-Fi";
+        addRow(act, group, R.drawable.ic_cast, "Conectar TV (Wi-Fi Local)", connSub, localTvOn, v -> {
             dlg.dismiss();
             TvRemoteSheetHelper.showHub(act);
         });
