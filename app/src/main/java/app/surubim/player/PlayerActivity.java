@@ -867,7 +867,7 @@ public class PlayerActivity extends AppCompatActivity {
             handler.postDelayed(() -> {
                 if (player == null || isFinishing() || isDestroyed()) return;
                 player.stop();
-                player.setMediaItem(MediaItem.fromUri(ProfileManager.rewriteUrl(this, currentUrl)));
+                player.setMediaItem(MediaItem.fromUri(ProfileManager.rewriteUrl(PlayerActivity.this, currentUrl)));
                 player.prepare();
                 if (currentType != 0 && lastGoodPos > 3000) {
                     player.seekTo(lastGoodPos);
@@ -900,7 +900,7 @@ public class PlayerActivity extends AppCompatActivity {
                     .apply();
         }
         if (scrubPreview != null) scrubPreview.setMediaSource(url);
-        player.setMediaItem(MediaItem.fromUri(ProfileManager.rewriteUrl(this, url)));
+        player.setMediaItem(MediaItem.fromUri(ProfileManager.rewriteUrl(PlayerActivity.this, url)));
         player.prepare();
         if (currentType != 0) {
             if (startFromZero) {
