@@ -327,7 +327,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         setContentView(outer);
 
         TmdbClient.loadCardPoster(this, 1, movieTitle, movieLogo, ivPoster, null);
-        TmdbClient.fetchDetails(this, 1, movieTitle, entry -> {
+        TmdbClient.fetchDetails(this, 1, movieTitle, movieGroup, entry -> {
             if (isFinishing() || isDestroyed()) return;
             if (entry == null) {
                 tvMeta.setText("Disponível para assistir");

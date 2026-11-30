@@ -731,7 +731,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         // Crossfade HD real (w1280) sem embaçamento
         final int expectedIdx = idx;
-        TmdbClient.fetchDetails(this, it.type, it.name, entry -> {
+        TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
             if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
             String bgUrl = null;
             if (entry != null) {

@@ -103,6 +103,19 @@ public class TmdbClient {
                 .trim();
     }
 
+    private static String extractYearHint(String text) {
+        if (text == null || text.isEmpty()) return "";
+        Matcher m = Pattern.compile("(?:^|\\D)((?:19|20)\\d{2})(?:\\D|$)").matcher(text);
+        String last = "";
+        while (m.find()) {
+            try {
+                int y = Integer.parseInt(m.group(1));
+                if (y >= 1920 && y <= 2035) last = m.group(1);
+            } catch (Exception ignored) {}
+        }
+        return last;
+    }
+
     private static JSONObject pickBestTmdbResult(JSONArray results, String cleanQuery, String queryYear, boolean isTv) {
         if (results == null || results.length() == 0) return null;
         String qNorm = normTmdb(cleanQuery);
@@ -147,9 +160,10 @@ public class TmdbClient {
             if (queryYear != null && !queryYear.isEmpty() && !rYear.isEmpty()) {
                 try {
                     int yd = Math.abs(Integer.parseInt(queryYear) - Integer.parseInt(rYear));
-                    if (yd == 0) score += 400;
-                    else if (yd == 1) score += 150;
-                    else score -= 300;
+                    if (yd == 0) score += 600;
+                    else if (yd == 1) score += 180;
+                    else if (yd == 2) score -= 280;
+                    else score -= 650;
                 } catch (Exception ignored) {}
             }
 
@@ -163,17 +177,33 @@ public class TmdbClient {
                 best = r;
             }
         }
+        if (best != null && queryYear != null && !queryYear.isEmpty()) {
+            String bdt = isTv ? best.optString("first_air_date", "") : best.optString("release_date", "");
+            String by = (bdt != null && bdt.length() >= 4) ? bdt.substring(0, 4) : "";
+            if (!by.isEmpty()) {
+                try {
+                    if (Math.abs(Integer.parseInt(queryYear) - Integer.parseInt(by)) >= 5) return null;
+                } catch (Exception ignored) {}
+            }
+        }
         return bestScore >= 420 ? best : null;
     }
 
     private static CatalogDb.TmdbEntry queryTmdbSync(Context ctx, int type, String rawTitle) {
+        return queryTmdbSync(ctx, type, rawTitle, "");
+    }
+
+    private static CatalogDb.TmdbEntry queryTmdbSync(Context ctx, int type, String rawTitle, String groupHint) {
         String[] ty = cleanTitleAndYear(rawTitle);
         String clean = ty[0];
         String year = ty[1];
+        if (year.isEmpty() && groupHint != null && !groupHint.isEmpty()) {
+            year = extractYearHint(groupHint);
+        }
         if (clean.length() < 2) return null;
 
         final String kind = (type == 2) ? "tv" : "movie";
-        final String cacheKey = "v2:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (year.isEmpty() ? "" : (":" + year));
+        final String cacheKey = "v3:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (year.isEmpty() ? "" : (":" + year));
 
         CatalogDb.TmdbEntry cached = CatalogDb.get(ctx).getTmdbCache(cacheKey);
         if (cached != null) {
@@ -303,15 +333,20 @@ public class TmdbClient {
     }
 
     private static void enrichWithOmdbSync(Context ctx, int type, String rawTitle, CatalogDb.TmdbEntry entry) {
+        enrichWithOmdbSync(ctx, type, rawTitle, "", entry);
+    }
+
+    private static void enrichWithOmdbSync(Context ctx, int type, String rawTitle, String groupHint, CatalogDb.TmdbEntry entry) {
         if (entry == null) return;
         if (entry.castText != null && !entry.castText.isEmpty() && entry.overview != null && !entry.overview.isEmpty()) return;
         List<String> omdbKeys = getOmdbKeys(ctx);
         if (omdbKeys.isEmpty()) return;
         String[] ty = cleanTitleAndYear(rawTitle);
-        String clean = ty[0], year = (entry.year != null && !entry.year.isEmpty()) ? entry.year : ty[1];
+        String hintYear = !ty[1].isEmpty() ? ty[1] : extractYearHint(groupHint);
+        String clean = ty[0], year = (entry.year != null && !entry.year.isEmpty()) ? entry.year : hintYear;
         if (clean.length() < 2) return;
         final String kind = (type == 2) ? "tv" : "movie";
-        final String cacheKey = "v2:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (ty[1].isEmpty() ? "" : (":" + ty[1]));
+        final String cacheKey = "v3:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (hintYear.isEmpty() ? "" : (":" + hintYear));
 
         for (int i = 0; i < Math.min(omdbKeys.size(), 3); i++) {
             HttpURLConnection conn = null;
@@ -332,6 +367,14 @@ public class TmdbClient {
                 }
                 JSONObject j = new JSONObject(sb.toString());
                 if (!"True".equalsIgnoreCase(j.optString("Response", ""))) return;
+                if (!year.isEmpty()) {
+                    String oy = extractYearHint(j.optString("Year", ""));
+                    if (!oy.isEmpty()) {
+                        try {
+                            if (Math.abs(Integer.parseInt(year) - Integer.parseInt(oy)) > 2) return;
+                        } catch (Exception ignored) {}
+                    }
+                }
                 String actors = j.optString("Actors", "");
                 if (!actors.isEmpty() && !"N/A".equalsIgnoreCase(actors)) entry.castText = actors;
                 String runtime = j.optString("Runtime", "");
@@ -354,11 +397,15 @@ public class TmdbClient {
     }
 
     public static void fetchDetails(final Context ctx, final int type, final String title, final DetailsCallback cb) {
+        fetchDetails(ctx, type, title, "", cb);
+    }
+
+    public static void fetchDetails(final Context ctx, final int type, final String title, final String groupHint, final DetailsCallback cb) {
         if (cb == null) return;
         EXEC.execute(() -> {
-            CatalogDb.TmdbEntry entry = queryTmdbSync(ctx, type, title);
+            CatalogDb.TmdbEntry entry = queryTmdbSync(ctx, type, title, groupHint);
             if (entry == null) entry = new CatalogDb.TmdbEntry();
-            enrichWithOmdbSync(ctx, type, title, entry);
+            enrichWithOmdbSync(ctx, type, title, groupHint, entry);
             final CatalogDb.TmdbEntry fin = entry;
             MAIN.post(() -> cb.onResult(fin));
         });

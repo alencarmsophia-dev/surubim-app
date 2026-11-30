@@ -795,15 +795,39 @@ public class CatalogDb extends SQLiteOpenHelper {
 
     public Item findFirstByTitle(int type, String title) {
         if (title == null || title.trim().length() < 2) return null;
+        String cleanQ = title.trim().toLowerCase(Locale.ROOT);
         String q = "%" + title.trim() + "%";
         String sql = (type == 2)
-                ? "SELECT 0, 2, series_name, sample_url, logo, grp, series_name, 0, 0 FROM series_index WHERE series_name LIKE ? LIMIT 1"
-                : "SELECT id, type, name, url, logo, grp, series_name, season, episode FROM items WHERE type=? AND name LIKE ? LIMIT 1";
+                ? "SELECT 0, 2, series_name, sample_url, logo, grp, series_name, 0, 0 FROM series_index WHERE series_name LIKE ? LIMIT 25"
+                : "SELECT id, type, name, url, logo, grp, series_name, season, episode FROM items WHERE type=? AND name LIKE ? LIMIT 25";
         String[] args = (type == 2) ? new String[]{q} : new String[]{String.valueOf(type), q};
+        Item best = null;
+        int bestScore = -99999;
         try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
-            if (c.moveToFirst()) return fromCursor(c);
+            while (c.moveToNext()) {
+                String rawName = c.isNull(2) ? "" : c.getString(2);
+                String rawGrp = c.isNull(5) ? "" : c.getString(5);
+                Item it = fromCursor(c);
+                String normName = (it.name != null ? it.name.trim().toLowerCase(Locale.ROOT) : "");
+                String combo = (rawName + " " + rawGrp).toLowerCase(Locale.ROOT);
+                int sc = 0;
+                if (normName.equals(cleanQ)) sc += 500;
+                else if (normName.startsWith(cleanQ + " ") || normName.startsWith(cleanQ + ":") || normName.startsWith(cleanQ + " -")) sc += 260;
+                else sc += 80;
+                if (combo.contains("2026")) sc += 320;
+                else if (combo.contains("2025")) sc += 260;
+                else if (combo.contains("2024")) sc += 170;
+                else if (combo.contains("2023")) sc += 90;
+                else if (combo.contains("19") && combo.matches(".*\\b19\\d{2}\\b.*")) sc -= 120;
+                if (combo.contains("lançamento") || combo.contains("lancamento")) sc += 140;
+                else if (combo.contains("cinema")) sc += 80;
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    best = it;
+                }
+            }
         } catch (Exception ignored) {}
-        return null;
+        return best;
     }
 
     public List<Item> getContinueAll(int limit) {
