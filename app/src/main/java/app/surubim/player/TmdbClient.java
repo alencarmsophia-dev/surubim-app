@@ -37,7 +37,7 @@ public class TmdbClient {
 
     private static final Pattern YEAR_RE = Pattern.compile("\\b(19\\d{2}|20\\d{2})\\b");
     private static final Pattern BRACKETS_RE = Pattern.compile("\\[[^\\]]*\\]|\\([^)]*\\)");
-    private static final Pattern NOISE_RE = Pattern.compile("(?i)\\b(4k|8k|uhd|fhd|hd|sd|h265|h264|hevc|dublado|dub|legendado|leg|dual|audio|nacional|completo|cam|hdcam|webrip|bluray|pt-br|ptbr|br)\\b");
+    private static final Pattern NOISE_RE = Pattern.compile("(?i)\\b(4k|8k|uhd|fhd|hd|sd|h265|h264|hevc|dublado|dub|legendado|leg|dual|audio|nacional|completo|cam|hdcam|webrip|bluray|cinema|lancamento|lançamento|qualidade|ts|telesync|pt-br|ptbr|br)\\b");
     private static final Pattern SE_RE = Pattern.compile("(?i)\\b(s\\d{1,2}e\\d{1,3}|t\\d{1,2}e\\d{1,3}|temporada\\s*\\d+)\\b.*$");
     private static final Pattern LEAD_JUNK = Pattern.compile("^[\\s•·∙●○▪▫.\\-|►▸»]+");
 
@@ -93,6 +93,79 @@ public class TmdbClient {
         }
     }
 
+
+    private static String normTmdb(String s) {
+        if (s == null || s.isEmpty()) return "";
+        String nfd = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD);
+        return nfd.replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", " ")
+                .trim();
+    }
+
+    private static JSONObject pickBestTmdbResult(JSONArray results, String cleanQuery, String queryYear, boolean isTv) {
+        if (results == null || results.length() == 0) return null;
+        String qNorm = normTmdb(cleanQuery);
+        if (qNorm.isEmpty()) return null;
+        String[] qToks = qNorm.split(" ");
+
+        JSONObject best = null;
+        int bestScore = -99999;
+
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject r = results.optJSONObject(i);
+            if (r == null) continue;
+            String t1 = normTmdb(isTv ? r.optString("name", "") : r.optString("title", ""));
+            String t2 = normTmdb(isTv ? r.optString("original_name", "") : r.optString("original_title", ""));
+            boolean exact = qNorm.equals(t1) || qNorm.equals(t2);
+
+            int score = 0;
+            if (exact) {
+                score += 1000;
+            } else {
+                double bestRatio = 0.0;
+                String[] cands = new String[]{t1, t2};
+                for (String c : cands) {
+                    if (c.isEmpty()) continue;
+                    String[] rToks = c.split(" ");
+                    int hits = 0;
+                    for (String qt : qToks) {
+                        for (String rt : rToks) {
+                            if (qt.equals(rt)) { hits++; break; }
+                        }
+                    }
+                    int maxLen = Math.max(qToks.length, rToks.length);
+                    double ratio = maxLen > 0 ? ((double) hits / maxLen) : 0.0;
+                    if (ratio > bestRatio) bestRatio = ratio;
+                }
+                if (bestRatio < 0.72) continue; // Rejeita sequencias/subtitulos diferentes
+                score += (int) Math.round(bestRatio * 600.0);
+            }
+
+            String dt = isTv ? r.optString("first_air_date", "") : r.optString("release_date", "");
+            String rYear = (dt != null && dt.length() >= 4) ? dt.substring(0, 4) : "";
+            if (queryYear != null && !queryYear.isEmpty() && !rYear.isEmpty()) {
+                try {
+                    int yd = Math.abs(Integer.parseInt(queryYear) - Integer.parseInt(rYear));
+                    if (yd == 0) score += 400;
+                    else if (yd == 1) score += 150;
+                    else score -= 300;
+                } catch (Exception ignored) {}
+            }
+
+            int votes = r.optInt("vote_count", 0);
+            score += Math.min(200, (int) Math.round(Math.log(votes + 1.0) * 24.0));
+            if (!r.optString("backdrop_path", "").isEmpty() && !"null".equals(r.optString("backdrop_path", ""))) score += 18;
+            if (!r.optString("poster_path", "").isEmpty() && !"null".equals(r.optString("poster_path", ""))) score += 12;
+
+            if (score > bestScore) {
+                bestScore = score;
+                best = r;
+            }
+        }
+        return bestScore >= 420 ? best : null;
+    }
+
     private static CatalogDb.TmdbEntry queryTmdbSync(Context ctx, int type, String rawTitle) {
         String[] ty = cleanTitleAndYear(rawTitle);
         String clean = ty[0];
@@ -100,7 +173,7 @@ public class TmdbClient {
         if (clean.length() < 2) return null;
 
         final String kind = (type == 2) ? "tv" : "movie";
-        final String cacheKey = kind + ":" + clean.toLowerCase(Locale.ROOT) + (year.isEmpty() ? "" : (":" + year));
+        final String cacheKey = "v2:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (year.isEmpty() ? "" : (":" + year));
 
         CatalogDb.TmdbEntry cached = CatalogDb.get(ctx).getTmdbCache(cacheKey);
         if (cached != null) {
@@ -155,7 +228,11 @@ public class TmdbClient {
                     CatalogDb.get(ctx).saveTmdbCache(cacheKey, emptyEntry);
                     return emptyEntry;
                 }
-                JSONObject best = results.getJSONObject(0);
+                JSONObject best = pickBestTmdbResult(results, clean, year, type == 2);
+                if (best == null) {
+                    CatalogDb.get(ctx).saveTmdbCache(cacheKey, emptyEntry);
+                    return emptyEntry;
+                }
                 CatalogDb.TmdbEntry entry = new CatalogDb.TmdbEntry();
                 String pp = best.optString("poster_path", "");
                 String bp = best.optString("backdrop_path", "");
@@ -189,7 +266,8 @@ public class TmdbClient {
         if (loadingView != null) loadingView.setVisibility(View.VISIBLE);
 
         // Se não for Filme/Série ou não houver chaves TMDb, carrega logo do provedor direto
-        if (type == 0 || getKeys(ctx).isEmpty()) {
+        boolean hasCatalogPoster = fallbackLogo != null && (fallbackLogo.startsWith("http://") || fallbackLogo.startsWith("https://"));
+        if (type == 0 || hasCatalogPoster || getKeys(ctx).isEmpty()) {
             ImageLoader.get(ctx).load(fallbackLogo, iv);
             if (loadingView != null) loadingView.setVisibility(View.GONE);
             return;
@@ -233,7 +311,7 @@ public class TmdbClient {
         String clean = ty[0], year = (entry.year != null && !entry.year.isEmpty()) ? entry.year : ty[1];
         if (clean.length() < 2) return;
         final String kind = (type == 2) ? "tv" : "movie";
-        final String cacheKey = kind + ":" + clean.toLowerCase(Locale.ROOT) + (ty[1].isEmpty() ? "" : (":" + ty[1]));
+        final String cacheKey = "v2:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (ty[1].isEmpty() ? "" : (":" + ty[1]));
 
         for (int i = 0; i < Math.min(omdbKeys.size(), 3); i++) {
             HttpURLConnection conn = null;

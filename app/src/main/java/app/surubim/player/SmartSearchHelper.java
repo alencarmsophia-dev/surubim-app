@@ -45,6 +45,28 @@ public final class SmartSearchHelper {
     private static final String PREF_BACKOFF = "sb_smart_tmdb_backoff_until";
     private static final Pattern DIACRITICS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
     private static final Pattern NON_ALNUM = Pattern.compile("[^a-z0-9]+");
+    private static final Pattern DEDUP_BRACKETS = Pattern.compile("\\[[^\\]]*\\]|\\([^)]*\\)");
+    private static final Pattern DEDUP_NOISE = Pattern.compile("(?i)\\b(4k|8k|uhd|fhd|hd|sd|h265|h264|hevc|dublado|dub|legendado|leg|dual|audio|nacional|completo|cam|hdcam|ts|telesync|webrip|bluray|cinema|lancamento|qualidade|ptbr|br|19\\d{2}|20[0-3]\\d)\\b");
+    private static final Pattern LOW_QUAL = Pattern.compile("(?i)\\b(cam|hdcam|ts|telesync|cinema|qualidade)\\b");
+    private static final Pattern HIGH_QUAL = Pattern.compile("(?i)\\b(4k|uhd|fhd|1080)\\b");
+
+    private static String canonicalDedupKey(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String nfd = Normalizer.normalize(raw, Normalizer.Form.NFD);
+        String s = DIACRITICS.matcher(nfd).replaceAll("");
+        s = DEDUP_BRACKETS.matcher(s).replaceAll(" ");
+        s = DEDUP_NOISE.matcher(s).replaceAll(" ");
+        s = NON_ALNUM.matcher(s.toLowerCase(Locale.ROOT)).replaceAll(" ").trim();
+        if (s.isEmpty()) return normalize(raw);
+        return joinSpace(tokenize(s, false));
+    }
+
+    private static int qualityRank(String raw) {
+        if (raw == null) return 0;
+        if (LOW_QUAL.matcher(raw).find()) return -20;
+        if (HIGH_QUAL.matcher(raw).find()) return 10;
+        return 6;
+    }
 
     private static final Map<String, String> ROMAN_MAP = new HashMap<>();
     private static final Set<String> STOP_WORDS = new HashSet<>();
@@ -118,6 +140,8 @@ public final class SmartSearchHelper {
         @Override
         public int compareTo(ScoredEntry o) {
             if (o.score != this.score) return Integer.compare(o.score, this.score);
+            int qa = qualityRank(this.entry.rawName), qb = qualityRank(o.entry.rawName);
+            if (qb != qa) return Integer.compare(qb, qa);
             return Integer.compare(this.entry.norm.length(), o.entry.norm.length());
         }
     }
@@ -328,14 +352,26 @@ public final class SmartSearchHelper {
         if (scored.isEmpty()) return Collections.emptyList();
         Collections.sort(scored);
 
-        int take = Math.min(limit, scored.size());
+        Set<String> seenDedup = new HashSet<>();
         if (type == 2) {
-            List<String> names = new ArrayList<>(take);
-            for (int i = 0; i < take; i++) names.add(scored.get(i).entry.rawName);
+            List<String> names = new ArrayList<>(Math.min(limit, scored.size()));
+            for (ScoredEntry se : scored) {
+                if (names.size() >= limit) break;
+                String dk = canonicalDedupKey(se.entry.rawName);
+                if (!dk.isEmpty() && !seenDedup.add(dk)) continue;
+                names.add(se.entry.rawName);
+            }
             return db.fetchSeriesByNames(names);
         } else {
-            List<Long> ids = new ArrayList<>(take);
-            for (int i = 0; i < take; i++) ids.add(scored.get(i).entry.id);
+            List<Long> ids = new ArrayList<>(Math.min(limit, scored.size()));
+            for (ScoredEntry se : scored) {
+                if (ids.size() >= limit) break;
+                if (type == 1) {
+                    String dk = canonicalDedupKey(se.entry.rawName);
+                    if (!dk.isEmpty() && !seenDedup.add(dk)) continue;
+                }
+                ids.add(se.entry.id);
+            }
             return db.fetchItemsByIds(type, ids);
         }
     }
