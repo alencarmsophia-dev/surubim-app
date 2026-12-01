@@ -57,8 +57,8 @@ public class ProfileManager {
     public static void clear(Context ctx) {
         if (ctx == null) return;
         ApiClient.prefs(ctx).edit()
-                .remove(PREF_PROFILES)
-                .remove(PREF_ACTIVE)
+                .remove("dual_profiles_json")
+                .remove("active_profile_id")
                 .apply();
     }
 
