@@ -1152,7 +1152,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             sql = "SELECT 0, series_name FROM series_index";
             args = null;
         } else {
-            sql = "SELECT id, name FROM items WHERE type=?";
+            sql = "SELECT id, name FROM items WHERE type=? LIMIT 25000";
             args = new String[]{String.valueOf(type)};
         }
         try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
