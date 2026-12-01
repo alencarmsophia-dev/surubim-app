@@ -1009,7 +1009,7 @@ public class CatalogDb extends SQLiteOpenHelper {
         return out;
     }
 
-    public synchronized public JSONArray exportLiveRecentJson() {
+    public JSONArray exportLiveRecentJson() {
         JSONArray arr = new JSONArray();
         try (Cursor c = getReadableDatabase().rawQuery(
                 "SELECT url, name, logo, grp, watched_at FROM live_recent ORDER BY watched_at DESC LIMIT 20", null)) {
@@ -1053,7 +1053,7 @@ public class CatalogDb extends SQLiteOpenHelper {
         }
     }
 
-    void replaceSyncJson(JSONObject st) {
+    public synchronized void replaceSyncJson(JSONObject st) {
         try {
             SQLiteDatabase db = getWritableDatabase();
             db.delete("favorites", null, null);
