@@ -142,16 +142,19 @@ public class ProfileManager {
         final String prevPid = sp.getString("active_profile_id", "");
 
         if (!prevPid.isEmpty() && !prevPid.equals(targetPid)) {
-            // Salva snapshot local do perfil anterior antes de trocar
+            // 1. Captura o snapshot do perfil anterior ANTES de trocar active_profile_id (evita vazar dados do p1 pro p2!)
+            JSONObject prevSnap = null;
             try {
-                JSONObject snap = CatalogDb.get(ctx).exportSyncJson();
-                sp.edit().putString("prof_snap_" + prevPid, snap.toString()).apply();
+                prevSnap = CatalogDb.get(ctx).exportSyncJson();
+                sp.edit().putString("prof_snap_" + prevPid, prevSnap.toString()).apply();
             } catch (Exception ignored) {}
-            CloudSyncHelper.pushNowAsync(ctx);
+            if (prevSnap != null) {
+                CloudSyncHelper.pushExplicitAsync(ctx, prevPid, prevSnap);
+            }
         }
 
+        // 2. Troca o perfil ativo e substitui imediatamente Favoritos/Continuar assistindo locais pelo snapshot isolado do novo perfil
         sp.edit().putString("active_profile_id", targetPid).apply();
-
         if (!prevPid.equals(targetPid)) {
             try {
                 String saved = sp.getString("prof_snap_" + targetPid, "");
@@ -161,7 +164,10 @@ public class ProfileManager {
                 CatalogDb.get(ctx).replaceSyncJson(null);
             }
         }
-        CloudSyncHelper.forcePullAsync(ctx, onSwitched);
+
+        // 3. Atualiza a tela IMEDIATAMENTE (0ms) mesmo se o perfil novo estiver vazio, e depois sincroniza a nuvem do targetPid
+        if (onSwitched != null) onSwitched.run();
+        CloudSyncHelper.forcePullProfileAsync(ctx, targetPid, onSwitched);
     }
 
     /**

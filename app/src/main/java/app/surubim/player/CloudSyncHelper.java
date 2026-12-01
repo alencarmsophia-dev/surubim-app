@@ -222,4 +222,71 @@ public class CloudSyncHelper {
         });
     }
 
+
+    public static void pushExplicitAsync(final Context ctx, final String explicitPid, final JSONObject payload) {
+        if (payload == null) return;
+        final Context app = ctx.getApplicationContext();
+        final String tok = ApiClient.prefs(app).getString("token", "");
+        if (tok.isEmpty()) return;
+        EXEC.execute(() -> {
+            HttpURLConnection c = null;
+            try {
+                JSONObject copy = new JSONObject(payload.toString());
+                copy.put("sync_replace", true);
+                if (explicitPid != null && !explicitPid.isEmpty()) copy.put("profile_id", explicitPid);
+                byte[] bytes = copy.toString().getBytes(StandardCharsets.UTF_8);
+                c = (HttpURLConnection) new URL(ApiClient.SITE + "/api/sync").openConnection();
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setConnectTimeout(7000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("Authorization", "Bearer " + tok);
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                try (OutputStream os = c.getOutputStream()) { os.write(bytes); }
+                c.getResponseCode();
+            } catch (Exception ignored) {
+            } finally { if (c != null) c.disconnect(); }
+        });
+    }
+
+    public static void forcePullProfileAsync(final Context ctx, final String targetPid, final Runnable onUpdated) {
+        lastPullMs = System.currentTimeMillis();
+        final Context app = ctx.getApplicationContext();
+        final String tok = ApiClient.prefs(app).getString("token", "");
+        if (tok.isEmpty()) return;
+        EXEC.execute(() -> {
+            HttpURLConnection c = null;
+            try {
+                String urlStr = ApiClient.SITE + "/api/sync" + (targetPid != null && !targetPid.isEmpty() ? ("?profile_id=" + targetPid) : "");
+                c = (HttpURLConnection) new URL(urlStr).openConnection();
+                c.setRequestMethod("GET");
+                c.setConnectTimeout(7000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("Authorization", "Bearer " + tok);
+                if (c.getResponseCode() != 200) return;
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line; while ((line = br.readLine()) != null) sb.append(line);
+                }
+                JSONObject j = new JSONObject(sb.toString());
+                JSONArray profs = j.optJSONArray("profiles");
+                if (profs != null && profs.length() >= 2) {
+                    ProfileManager.saveProfilesFromJson(app, profs);
+                }
+                // Só aplica se o usuário ainda estiver neste perfil!
+                if (targetPid != null && !targetPid.isEmpty() && !targetPid.equals(ProfileManager.getActiveProfileId(app))) {
+                    return;
+                }
+                JSONObject st = j.optJSONObject("state");
+                hasPulledOnce = true;
+                CatalogDb.get(app).replaceSyncJson(st);
+                if (st != null && targetPid != null && !targetPid.isEmpty()) {
+                    ApiClient.prefs(app).edit().putString("prof_snap_" + targetPid, st.toString()).apply();
+                }
+                if (onUpdated != null) MAIN.post(onUpdated);
+            } catch (Exception ignored) {
+            } finally { if (c != null) c.disconnect(); }
+        });
+    }
+
 }
