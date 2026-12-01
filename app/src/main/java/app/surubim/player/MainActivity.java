@@ -69,6 +69,7 @@ import java.util.regex.Pattern;
  * - Gerenciador nativo de Downloads offline (zero permissões extras, Play Protect limpo)
  */
 public class MainActivity extends AppCompatActivity implements DownloadManagerHelper.Listener {
+    private static boolean expiryRemindedThisSession = false;
     private static final int PAGE_SIZE = 60;
     private static final int ALL_CAP = 120;
     private static final Pattern LEAD_DOTS = Pattern.compile("^[\\s•·∙●○▪▫◆◇★☆.\\-|►▸»]+");
@@ -227,6 +228,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.postDelayed(heroTick, 6500);
         handler.postDelayed(noticePollTick, 600000);
         if (activeTab == 4) refreshDownloads();
+        maybeShowExpiryReminder();
     }
 
     @Override
@@ -2892,6 +2894,65 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (!ProfileManager.hasDualProfiles(this)) return;
         profilePickedThisSession = true;
         ProfilePickerHelper.showPickerDialog(this, this::loadHomeContent);
+    }
+
+
+
+    private void maybeShowExpiryReminder() {
+        if (expiryRemindedThisSession || isFinishing() || isDestroyed()) return;
+        String raw = ApiClient.prefs(this).getString("expires_at", "");
+        if (raw == null || raw.trim().isEmpty()) return;
+        long expMs = parseIsoExpiryMs(raw.trim());
+        if (expMs <= 0L) return;
+        long diffMs = expMs - System.currentTimeMillis();
+        if (diffMs < 0L || diffMs > 3L * 86400000L) return;
+        expiryRemindedThisSession = true;
+        int daysLeft = (int) Math.ceil(diffMs / 86400000.0);
+        String msg = (daysLeft <= 0) ? "Seu acesso vence hoje. Lembre-se de renovar."
+                : (daysLeft == 1 ? "Seu acesso vence amanhã. Lembre-se de renovar."
+                : ("Seu acesso vence em " + daysLeft + " dias. Lembre-se de renovar."));
+        ViewGroup content = findViewById(android.R.id.content);
+        if (content == null) return;
+        TextView pill = new TextView(this);
+        pill.setText(msg);
+        pill.setTextColor(Color.parseColor("#F5D487"));
+        pill.setTextSize(13);
+        pill.setTypeface(Typeface.DEFAULT_BOLD);
+        int pH = Math.round(18 * getResources().getDisplayMetrics().density);
+        int pV = Math.round(10 * getResources().getDisplayMetrics().density);
+        pill.setPadding(pH, pV, pH, pV);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.parseColor("#E614120C"));
+        bg.setCornerRadius(Math.round(22 * getResources().getDisplayMetrics().density));
+        bg.setStroke(Math.round(1 * getResources().getDisplayMetrics().density), Color.parseColor("#88D9A441"));
+        pill.setBackground(bg);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = Math.round(78 * getResources().getDisplayMetrics().density);
+        pill.setAlpha(0f);
+        content.addView(pill, lp);
+        pill.animate().alpha(1f).setDuration(260).start();
+        handler.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                pill.animate().alpha(0f).setDuration(320).withEndAction(() -> {
+                    try { content.removeView(pill); } catch (Exception ignored) {}
+                }).start();
+            }
+        }, 5500L);
+    }
+
+    private static long parseIsoExpiryMs(String iso) {
+        String[] fmts = { "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd" };
+        for (String f : fmts) {
+            try {
+                java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat(f, java.util.Locale.US);
+                if (f.endsWith("'Z'")) sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                java.util.Date d = sdf.parse(iso);
+                if (d != null) return d.getTime();
+            } catch (Exception ignored) {}
+        }
+        return -1L;
     }
 
 }
