@@ -187,7 +187,7 @@ public class CloudSyncHelper {
                 try {
                     JSONObject ej = new JSONObject(sb.toString());
                     errMsg = ej.optString("error", null);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
             }
             return new CastResp(code, errMsg);
         } finally {

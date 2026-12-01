@@ -84,7 +84,7 @@ public class ProfileManager {
                 p.isBase = o.optBoolean("is_base", i == 0);
                 if (!p.user.isEmpty() && !p.pass.isEmpty()) out.add(p);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
     }
 
@@ -124,7 +124,7 @@ public class ProfileManager {
                 o.put("p", p.pass);
                 o.put("is_base", p.isBase);
                 arr.put(o);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         }
         ApiClient.prefs(ctx).edit().putString("dual_profiles_json", arr.toString()).apply();
     }
@@ -147,7 +147,7 @@ public class ProfileManager {
             try {
                 prevSnap = CatalogDb.get(ctx).exportSyncJson();
                 sp.edit().putString("prof_snap_" + prevPid, prevSnap.toString()).apply();
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
             if (prevSnap != null) {
                 CloudSyncHelper.pushExplicitAsync(ctx, prevPid, prevSnap);
             }

@@ -573,21 +573,21 @@ public class PlayerActivity extends AppCompatActivity {
         playUrl(currentTitle, currentUrl, currentLogo, currentGroup);
 
         if (currentType == 0) {
-            new Thread(() -> {
+            AppExecutors.io(() -> {
                 liveChannels = CatalogDb.get(this).getChannelsInGroup(currentGroup, 400);
                 for (int i = 0; i < liveChannels.size(); i++) {
                     if (currentUrl != null && currentUrl.equals(liveChannels.get(i).url)) { liveIndex = i; break; }
                 }
                 runOnUiThread(() -> { if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged(); updateButtons(); });
-            }).start();
+            });
         } else if (currentType == 2 && seriesName != null && !seriesName.isEmpty()) {
-            new Thread(() -> {
+            AppExecutors.io(() -> {
                 seriesEpisodes = CatalogDb.get(this).getEpisodes(seriesName);
                 for (int i = 0; i < seriesEpisodes.size(); i++) {
                     if (currentUrl != null && currentUrl.equals(seriesEpisodes.get(i).url)) { epIndex = i; break; }
                 }
                 runOnUiThread(this::updateButtons);
-            }).start();
+            });
         }
     }
 
@@ -849,7 +849,7 @@ public class PlayerActivity extends AppCompatActivity {
                 }
             };
             cm.registerDefaultNetworkCallback(netCallback);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
 
     private void triggerSmartReconnect(String customMsg) {
@@ -951,7 +951,7 @@ public class PlayerActivity extends AppCompatActivity {
                 if (cm != null) cm.unregisterNetworkCallback(netCallback);
                 netCallback = null;
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         if (player != null) { player.release(); player = null; }
     }
 

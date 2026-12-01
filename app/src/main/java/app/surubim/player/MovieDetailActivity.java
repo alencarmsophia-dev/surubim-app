@@ -421,7 +421,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
     }
 
     private void loadSimilarAsync() {
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             List<CatalogDb.Item> rel = CatalogDb.get(this).getRelatedItems(1, movieGroup, movieUrl, 9);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -471,7 +471,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
                     similarGrid.addView(card, lp);
                 }
             });
-        }).start();
+        });
     }
 
     @Override
@@ -499,7 +499,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
     }
 
     private void refreshStates() {
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
             long saved = db.getProgress(movieUrl);
             CatalogDb.Item tmp = new CatalogDb.Item();
@@ -522,7 +522,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
                 tvFavLabel.setTextColor(fav ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"));
                 applyDownloadUi(dl);
             });
-        }).start();
+        });
     }
 
     private void applyDownloadUi(CatalogDb.DownloadRecord dl) {
@@ -586,7 +586,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
     }
 
     private void toggleFav() {
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             CatalogDb.Item tmp = new CatalogDb.Item();
             tmp.type = 1; tmp.name = movieTitle; tmp.url = movieUrl; tmp.logo = movieLogo; tmp.grp = movieGroup;
             boolean nowFav = CatalogDb.get(this).toggleFavorite(tmp);
@@ -598,7 +598,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
                 tvFavLabel.setTextColor(nowFav ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"));
                 Toast.makeText(this, nowFav ? "Salvo na Minha Lista" : "Removido da Minha Lista", Toast.LENGTH_SHORT).show();
             });
-        }).start();
+        });
     }
 
     private void launchPlayer() {

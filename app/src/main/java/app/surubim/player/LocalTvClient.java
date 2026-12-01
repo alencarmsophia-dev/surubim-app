@@ -217,7 +217,7 @@ public final class LocalTvClient {
             post(cb, false, "Informe o IP da Fire TV e o PIN de 4 dígitos.");
             return;
         }
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             HttpURLConnection conn = null;
             try {
                 String urlStr = "http://" + ip + ":" + DEFAULT_PORT + "/api/quick?p=" + URLEncoder.encode(pin, "UTF-8") + "&tab=recent";
@@ -239,7 +239,7 @@ public final class LocalTvClient {
             } finally {
                 if (conn != null) conn.disconnect();
             }
-        }).start();
+        });
     }
 
     public static void testAndSave(final Context ctx, final String rawIpOrUrl, final String rawPin, final Callback cb) {
@@ -255,7 +255,7 @@ public final class LocalTvClient {
             post(cb, false, "Conecte sua Fire TV primeiro em Conectar TV (Wi-Fi Local).");
             return;
         }
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             try {
                 JSONObject body = new JSONObject();
                 body.put("title", title != null ? title : "");
@@ -270,7 +270,7 @@ public final class LocalTvClient {
             } catch (Exception e) {
                 post(cb, false, "Erro ao preparar envio para a TV.");
             }
-        }).start();
+        });
     }
 
     public static void sendCmd(final Context ctx, final String op, final long deltaMs, final Callback cb) {
@@ -280,7 +280,7 @@ public final class LocalTvClient {
             post(cb, false, "Nenhuma Fire TV conectada no Wi-Fi Local.");
             return;
         }
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             try {
                 JSONObject body = new JSONObject();
                 body.put("op", op != null ? op : "");
@@ -289,7 +289,7 @@ public final class LocalTvClient {
             } catch (Exception e) {
                 post(cb, false, "Erro ao enviar comando.");
             }
-        }).start();
+        });
     }
 
     private static void postJson(String ip, String pin, String path, String jsonBody, String okMsg, Callback cb) {

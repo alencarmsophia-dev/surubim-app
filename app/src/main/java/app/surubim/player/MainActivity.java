@@ -624,7 +624,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void loadHomeContent() {
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
             List<CatalogDb.Item> cont = db.getContinueAll(12);
             List<CatalogDb.Item> favs = db.getFavoritesByType(1);
@@ -663,7 +663,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 if (!series.isEmpty()) addPosterRail("Séries em Destaque", series, false);
                 addTodayGamesHomeRail();
             });
-        }).start();
+        });
     }
 
     private List<CatalogDb.Item> matchCatalogTop10(CatalogDb db, int type, List<String> tmdbTitles, List<CatalogDb.Item> fallback) {
@@ -694,19 +694,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tvHeroOver.setText("");
 
         heroPlayBtn.setOnClickListener(v -> openItem(it));
-        heroFavBtn.setOnClickListener(v -> new Thread(() -> {
+        heroFavBtn.setOnClickListener(v -> AppExecutors.io(() -> {
             boolean nowFav = CatalogDb.get(this).toggleFavorite(it);
             CloudSyncHelper.pushAsync(this);
             runOnUiThread(() -> {
                 updateHeroFavVisual(nowFav);
                 Toast.makeText(this, nowFav ? "Salvo na Minha Lista" : "Removido da Minha Lista", Toast.LENGTH_SHORT).show();
             });
-        }).start());
+        }));
 
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             boolean fav = CatalogDb.get(this).isFavorite(it);
             runOnUiThread(() -> updateHeroFavVisual(fav));
-        }).start();
+        });
 
         // Indicadores centralizados e clicáveis
         heroDots.removeAllViews();
@@ -1192,7 +1192,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         liveCatHubWrap.setVisibility(View.VISIBLE);
         liveChannelWrap.setVisibility(View.GONE);
         if (liveSportsWrap != null) liveSportsWrap.setVisibility(View.GONE);
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
             List<CatalogDb.CategoryCount> raw = db.getLiveCategoryCounts();
             boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
@@ -1252,7 +1252,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     liveQuickStrip.setVisibility(View.GONE);
                 }
             });
-        }).start();
+        });
     }
 
     private TextView makeQuickLivePill(String label, View.OnClickListener click) {
@@ -1318,7 +1318,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 ? new ArrayList<>(liveBucketRawGroups.get(bucketName))
                 : java.util.Collections.singletonList(bucketName);
 
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
             List<CatalogDb.Item> merged = new ArrayList<>();
             Set<String> seen = new LinkedHashSet<>();
@@ -1334,7 +1334,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 liveCategoryChannelsAll.addAll(merged);
                 applyLiveChannelFilter("");
             });
-        }).start();
+        });
 
         if (isSports) {
             SportsGuideHelper.fetchTodayMatchesAsync(matches -> {
@@ -1665,7 +1665,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         loadedExpType = type;
         expScroll.scrollTo(0, 0);
 
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
             boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
             List<GenreRailData> rails = new ArrayList<>();
@@ -1711,7 +1711,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 cue.setOnClickListener(v -> openSearchOverlay());
                 expRailsBox.addView(cue);
             });
-        }).start();
+        });
     }
 
     private void addPosterRailTo(LinearLayout targetBox, String title, List<CatalogDb.Item> items, boolean ranked) {
@@ -1818,7 +1818,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void refreshDownloads() {
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             List<CatalogDb.DownloadRecord> list = CatalogDb.get(this).getAllDownloads();
             long bytes = DownloadManagerHelper.get(this).getTotalStorageBytes();
             runOnUiThread(() -> {
@@ -1836,7 +1836,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 dlEmptyBox.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
                 rvDownloads.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
             });
-        }).start();
+        });
     }
 
 
@@ -2033,7 +2033,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
         final int seq = searchSeq.incrementAndGet();
         final int ft = searchFilterType;
-        pendingSearch = () -> new Thread(() -> {
+        pendingSearch = () -> AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
             // Camada 1: busca local fuzzy (acentos, pontuacao, romanos e erros de digitacao)
             List<CatalogDb.Item> res = (ft == -1)
@@ -2091,7 +2091,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     });
                 }
             }
-        }).start();
+        });
         handler.postDelayed(pendingSearch, 240);
     }
 
@@ -2150,7 +2150,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // ==================== VERSÃO E ATUALIZAÇÃO ====================
     private void checkVersionAsync() {
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             try {
                 SharedPreferences sp = ApiClient.prefs(this);
                 int cur = sp.getInt("version", 0);
@@ -2186,11 +2186,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     });
                 }
             } catch (Exception ignored) {}
-        }).start();
+        });
     }
 
     private void checkMobileUpdateAsync() {
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(ApiClient.SITE + "/app-version.json?t=" + System.currentTimeMillis()).openConnection();
@@ -2217,7 +2217,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             } finally {
                 if (c != null) c.disconnect();
             }
-        }).start();
+        });
     }
 
     // ==================== ADAPTERS ====================
@@ -2447,16 +2447,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 h.ivLogo.setImageBitmap(null);
             }
 
-            new Thread(() -> {
+            AppExecutors.io(() -> {
                 boolean fav = CatalogDb.get(MainActivity.this).isFavorite(it);
                 runOnUiThread(() -> {
                     h.ivFav.setImageResource(fav ? R.drawable.ic_star_filled : R.drawable.ic_star);
                     if (!fav) h.ivFav.setColorFilter(Color.parseColor("#6D778B"), PorterDuff.Mode.SRC_IN);
                     else h.ivFav.clearColorFilter();
                 });
-            }).start();
+            });
 
-            h.ivFav.setOnClickListener(v -> new Thread(() -> {
+            h.ivFav.setOnClickListener(v -> AppExecutors.io(() -> {
                 boolean now = CatalogDb.get(MainActivity.this).toggleFavorite(it);
                 CloudSyncHelper.pushAsync(MainActivity.this);
                 runOnUiThread(() -> {
@@ -2465,7 +2465,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     else h.ivFav.clearColorFilter();
                     Toast.makeText(MainActivity.this, now ? "Canal salvo nos Favoritos" : "Removido dos Favoritos", Toast.LENGTH_SHORT).show();
                 });
-            }).start());
+            }));
 
             h.itemView.setOnClickListener(v -> {
                 Intent i = new Intent(MainActivity.this, PlayerActivity.class);

@@ -37,6 +37,7 @@ public class CatalogDb extends SQLiteOpenHelper {
 
     private CatalogDb(Context ctx) {
         super(ctx, DB_NAME, null, DB_VER);
+        try { setWriteAheadLoggingEnabled(true); } catch (Exception ignored) {}
     }
 
     @Override
@@ -116,8 +117,8 @@ public class CatalogDb extends SQLiteOpenHelper {
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         createSeriesIndexTable(db);
-        try { db.execSQL("ALTER TABLE tmdb_cache ADD COLUMN cast_text TEXT"); } catch (Exception ignored) {}
-        try { db.execSQL("ALTER TABLE tmdb_cache ADD COLUMN runtime TEXT"); } catch (Exception ignored) {}
+        try { db.execSQL("ALTER TABLE tmdb_cache ADD COLUMN cast_text TEXT"); } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
+        try { db.execSQL("ALTER TABLE tmdb_cache ADD COLUMN runtime TEXT"); } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
 
     private void rebuildSeriesIndex(SQLiteDatabase db) {
@@ -249,7 +250,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                         db.endTransaction();
                         db.beginTransactionNonExclusive();
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
             }
             db.setTransactionSuccessful();
         } finally {
@@ -475,7 +476,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{seriesName})) {
                 if (c.moveToFirst()) return c.getString(0);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return "";
     }
 
@@ -516,7 +517,7 @@ public class CatalogDb extends SQLiteOpenHelper {
         if (url == null || url.isEmpty()) return;
         try {
             getWritableDatabase().delete("progress", "url=?", new String[]{url});
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
 
     public long getProgress(String url) {
@@ -533,12 +534,21 @@ public class CatalogDb extends SQLiteOpenHelper {
 
     public void clearAll() {
         SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("DELETE FROM items");
-        createSeriesIndexTable(db);
-        db.execSQL("DELETE FROM series_index");
-        db.execSQL("DELETE FROM favorites");
-        db.execSQL("DELETE FROM live_recent");
-        db.execSQL("DELETE FROM progress");
+        db.beginTransaction();
+        try {
+            db.execSQL("DELETE FROM items");
+            createSeriesIndexTable(db);
+            db.execSQL("DELETE FROM series_index");
+            db.execSQL("DELETE FROM favorites");
+            db.execSQL("DELETE FROM live_recent");
+            db.execSQL("DELETE FROM progress");
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        try (Cursor c = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+            if (c != null) c.moveToFirst();
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
 
     private String favKey(Item it) {
@@ -596,7 +606,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             cv.put("watched_at", System.currentTimeMillis());
             db.insertWithOnConflict("live_recent", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
             db.execSQL("DELETE FROM live_recent WHERE url NOT IN (SELECT url FROM live_recent ORDER BY watched_at DESC LIMIT 20)");
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
 
     public List<Item> getLiveRecent(int limit) {
@@ -609,7 +619,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     new String[]{String.valueOf(limit)})) {
                 while (c.moveToNext()) out.add(fromCursor(c));
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
     }
 
@@ -643,7 +653,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     return e;
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return null;
     }
 
@@ -663,7 +673,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             cv.put("runtime", e.runtime != null ? e.runtime : "");
             cv.put("updated_at", System.currentTimeMillis());
             db.insertWithOnConflict("tmdb_cache", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
 
     public Map<String, Long> getProgressMapForSeries(String seriesName) {
@@ -676,7 +686,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     map.put(c.getString(0), c.getLong(1));
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return map;
     }
 
@@ -770,7 +780,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                         db.endTransaction();
                         db.beginTransactionNonExclusive();
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
             }
             db.setTransactionSuccessful();
         } finally {
@@ -827,7 +837,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     best = it;
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return best;
     }
 
@@ -870,7 +880,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             while (c.moveToNext()) {
                 out.add(new CategoryCount(c.getString(0), c.getInt(1)));
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
     }
 
@@ -886,7 +896,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                 : new String[]{String.valueOf(type), grp, ex, String.valueOf(limit)};
         try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
             while (c.moveToNext()) out.add(fromCursor(c));
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
     }
 
@@ -909,7 +919,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             cv.put("bytes_total", r.bytesTotal);
             cv.put("updated_at", System.currentTimeMillis());
             db.insertWithOnConflict("downloads", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
 
     public DownloadRecord getDownload(String url) {
@@ -921,7 +931,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     new String[]{url})) {
                 if (c.moveToFirst()) return downloadFromCursor(c);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return null;
     }
 
@@ -935,7 +945,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     null)) {
                 while (c.moveToNext()) out.add(downloadFromCursor(c));
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
     }
 
@@ -943,7 +953,7 @@ public class CatalogDb extends SQLiteOpenHelper {
         if (url == null || url.isEmpty()) return;
         try {
             getWritableDatabase().delete("downloads", "url=?", new String[]{url});
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
 
     private DownloadRecord downloadFromCursor(Cursor c) {
@@ -995,7 +1005,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             }
             out.put("favorites", favs);
             out.put("progress", progs);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
     }
 
@@ -1004,7 +1014,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             SQLiteDatabase db = getWritableDatabase();
             db.delete("favorites", null, null);
             db.delete("progress", null, null);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         if (st != null) importSyncJson(st);
     }
 
@@ -1110,7 +1120,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     toDelete.add(id);
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
 
         if (!toDelete.isEmpty()) {
             db.beginTransactionNonExclusive();
@@ -1126,7 +1136,7 @@ public class CatalogDb extends SQLiteOpenHelper {
             } finally {
                 db.endTransaction();
             }
-            try { rebuildSeriesIndex(db); } catch (Exception ignored) {}
+            try { rebuildSeriesIndex(db); } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         }
         ApiClient.prefs(ctx).edit().putInt("catalog_clean_ver", 2).apply();
         return !toDelete.isEmpty();
@@ -1152,7 +1162,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                     out.add(new Object[]{c.getLong(0), n});
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
     }
 
@@ -1175,7 +1185,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                 Item it = fromCursor(c);
                 byId.put(it.id, it);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         for (Long id : ids) {
             Item it = byId.get(id);
             if (it != null) out.add(it);
@@ -1202,7 +1212,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                 Item it = fromCursor(c);
                 byName.put(it.seriesName != null ? it.seriesName : it.name, it);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         for (String n : names) {
             Item it = byName.get(n);
             if (it != null) out.add(it);
