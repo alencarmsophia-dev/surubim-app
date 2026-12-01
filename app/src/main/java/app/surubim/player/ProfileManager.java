@@ -58,7 +58,7 @@ public class ProfileManager {
         if (ctx == null) return;
         ApiClient.prefs(ctx).edit()
                 .remove("dual_profiles_json")
-                .remove("active_profile_id")
+                .remove("active_profile_id").remove("prof_snap_p1").remove("prof_snap_p2").remove("prof_live_p1").remove("prof_live_p2")
                 .apply();
     }
 
@@ -154,7 +154,9 @@ public class ProfileManager {
             JSONObject prevSnap = null;
             try {
                 prevSnap = CatalogDb.get(ctx).exportSyncJson();
-                sp.edit().putString("prof_snap_" + prevPid, prevSnap.toString()).apply();
+                sp.edit().putString("prof_snap_" + prevPid, prevSnap.toString())
+                        .putString("prof_live_" + prevPid, CatalogDb.get(ctx).exportLiveRecentJson().toString())
+                        .apply();
             } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
             if (prevSnap != null) {
                 CloudSyncHelper.pushExplicitAsync(ctx, prevPid, prevSnap);
@@ -168,6 +170,10 @@ public class ProfileManager {
                 String saved = sp.getString("prof_snap_" + targetPid, "");
                 JSONObject targetSnap = (!saved.isEmpty() && saved.startsWith("{")) ? new JSONObject(saved) : null;
                 CatalogDb.get(ctx).replaceSyncJson(targetSnap);
+                String savedLive = sp.getString("prof_live_" + targetPid, "");
+                if (!savedLive.isEmpty() && savedLive.startsWith("[")) {
+                    CatalogDb.get(ctx).replaceLiveRecentJson(new JSONArray(savedLive));
+                }
             } catch (Exception ignored) {
                 CatalogDb.get(ctx).replaceSyncJson(null);
             }

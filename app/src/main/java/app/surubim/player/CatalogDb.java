@@ -1009,7 +1009,51 @@ public class CatalogDb extends SQLiteOpenHelper {
         return out;
     }
 
-    public synchronized void replaceSyncJson(JSONObject st) {
+    public synchronized public JSONArray exportLiveRecentJson() {
+        JSONArray arr = new JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT url, name, logo, grp, watched_at FROM live_recent ORDER BY watched_at DESC LIMIT 20", null)) {
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("u", c.getString(0));
+                o.put("n", c.getString(1));
+                o.put("l", c.getString(2));
+                o.put("g", c.getString(3));
+                o.put("at", c.getLong(4));
+                arr.put(o);
+            }
+        } catch (Exception ignored) {}
+        return arr;
+    }
+
+    public void replaceLiveRecentJson(JSONArray arr) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("live_recent", null, null);
+            if (arr != null) {
+                for (int i = 0; i < arr.length() && i < 20; i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String u = o.optString("u", "");
+                    if (u.isEmpty()) continue;
+                    ContentValues cv = new ContentValues();
+                    cv.put("url", u);
+                    cv.put("name", o.optString("n", ""));
+                    cv.put("logo", o.optString("l", ""));
+                    cv.put("grp", o.optString("g", ""));
+                    cv.put("watched_at", o.optLong("at", System.currentTimeMillis()));
+                    db.insertWithOnConflict("live_recent", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                }
+            }
+            db.setTransactionSuccessful();
+        } catch (Exception ignored) {
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    void replaceSyncJson(JSONObject st) {
         try {
             SQLiteDatabase db = getWritableDatabase();
             db.delete("favorites", null, null);
