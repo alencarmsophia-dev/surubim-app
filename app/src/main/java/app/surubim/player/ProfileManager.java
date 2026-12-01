@@ -54,6 +54,14 @@ public class ProfileManager {
         return Color.parseColor("#1A150B");
     }
 
+    public static void clear(Context ctx) {
+        if (ctx == null) return;
+        ApiClient.prefs(ctx).edit()
+                .remove(PREF_PROFILES)
+                .remove(PREF_ACTIVE)
+                .apply();
+    }
+
     public static void saveProfilesFromJson(Context ctx, JSONArray arr) {
         SharedPreferences sp = ApiClient.prefs(ctx);
         if (arr == null || arr.length() < 2) {
