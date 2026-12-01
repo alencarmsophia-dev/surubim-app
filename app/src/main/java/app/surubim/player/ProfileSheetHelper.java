@@ -236,11 +236,17 @@ public class ProfileSheetHelper {
                 .setTitle("Desconectar da conta?")
                 .setMessage("Você precisará informar usuário e senha para entrar novamente.")
                 .setPositiveButton("Desconectar", (d, w) -> {
-                    ApiClient.prefs(act).edit()
+                    final android.content.Context appCtx = act.getApplicationContext();
+                    ApiClient.prefs(appCtx).edit()
                             .remove("token")
                             .putBoolean("catalog_ready", false)
                             .apply();
-                    CatalogDb.get(act).clearAll();
+                    ProfileManager.clear(appCtx);
+                    AppExecutors.io(() -> {
+                        try { CatalogDb.get(appCtx).clearAll(); } catch (Exception e) {
+                            android.util.Log.w("SurubimApp", "logout clearAll err: " + e.getMessage());
+                        }
+                    });
                     Intent i = new Intent(act, LoginActivity.class);
                     i.putExtra("force_login", true);
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);

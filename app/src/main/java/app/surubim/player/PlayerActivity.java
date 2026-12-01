@@ -785,6 +785,10 @@ public class PlayerActivity extends AppCompatActivity {
         player = new ExoPlayer.Builder(this, rf)
                 .setLoadControl(lc)
                 .setMediaSourceFactory(msf)
+                .setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+                        .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                        .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(), true)
                 .build();
         playerView.setPlayer(player);
 
