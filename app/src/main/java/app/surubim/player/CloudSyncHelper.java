@@ -58,7 +58,7 @@ public class CloudSyncHelper {
                 JSONObject j = new JSONObject(sb.toString());
                 JSONArray profs = j.optJSONArray("profiles");
                 boolean hadDual = ProfileManager.hasDualProfiles(app);
-                if (profs != null && profs.length() >= 2) {
+                if (j.has("profiles")) {
                     ProfileManager.saveProfilesFromJson(app, profs);
                 }
                 JSONObject st = j.optJSONObject("state");

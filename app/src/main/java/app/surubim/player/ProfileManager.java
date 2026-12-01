@@ -57,7 +57,7 @@ public class ProfileManager {
     public static void saveProfilesFromJson(Context ctx, JSONArray arr) {
         SharedPreferences sp = ApiClient.prefs(ctx);
         if (arr == null || arr.length() < 2) {
-            sp.edit().remove("dual_profiles_json").apply();
+            sp.edit().remove("dual_profiles_json").remove("active_profile_id").apply();
             return;
         }
         sp.edit().putString("dual_profiles_json", arr.toString()).apply();
