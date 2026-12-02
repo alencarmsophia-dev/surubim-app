@@ -628,12 +628,12 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void loadHomeContent() {
         AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
-            List<CatalogDb.Item> cont = db.getContinueAll(12);
-            List<CatalogDb.Item> favs = db.getFavoritesByType(1);
-            favs.addAll(db.getFavoritesByType(2));
-            List<CatalogDb.Item> movies = db.queryPage(1, "Todos", 18, 0);
-            List<CatalogDb.Item> series = db.queryPage(2, "Todos", 18, 0);
-            List<CatalogDb.Item> live = db.queryPage(0, "Todos", 16, 0);
+            List<CatalogDb.Item> cont = filterAdultItems(db.getContinueAll(12));
+            List<CatalogDb.Item> favs = filterAdultItems(db.getFavoritesByType(1));
+            favs.addAll(filterAdultItems(db.getFavoritesByType(2)));
+            List<CatalogDb.Item> movies = filterAdultItems(db.queryPage(1, "Todos", 18, 0));
+            List<CatalogDb.Item> series = filterAdultItems(db.queryPage(2, "Todos", 18, 0));
+            List<CatalogDb.Item> live = filterAdultItems(db.queryPage(0, "Todos", 16, 0));
 
             List<String> topMovieNames = TmdbClient.fetchTrendingTitlesSync(this, 1);
             List<String> topSeriesNames = TmdbClient.fetchTrendingTitlesSync(this, 2);
@@ -1205,7 +1205,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 bucketCounts.put(bName, 0);
             }
             for (CatalogDb.CategoryCount cc : raw) {
-                if (hideAdult && ADULT_RE.matcher(cc.name).find()) continue;
+                if (hideAdult && AdultContentFilter.isAdultGroup(cc.name)) continue;
                 String b = SportsGuideHelper.bucketForGroup(cc.name);
                 List<String> grpList = bucketMap.get(b);
                 if (grpList != null) {
@@ -1220,8 +1220,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 int cnt = bucketCounts.get(bName);
                 if (cnt > 0) consolidated.add(new CatalogDb.CategoryCount(bName, cnt));
             }
-            List<CatalogDb.Item> favs = db.getFavoritesByType(0);
-            List<CatalogDb.Item> recs = db.getLiveRecent(20);
+            List<CatalogDb.Item> favs = filterAdultItems(db.getFavoritesByType(0));
+            List<CatalogDb.Item> recs = filterAdultItems(db.getLiveRecent(20));
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 liveBucketRawGroups.clear();
@@ -1672,10 +1672,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
             List<GenreRailData> rails = new ArrayList<>();
 
-            List<CatalogDb.Item> cont = db.getContinueByType(type, 10);
+            List<CatalogDb.Item> cont = filterAdultItems(db.getContinueByType(type, 10));
             if (!cont.isEmpty()) rails.add(new GenreRailData("Continuar assistindo", cont));
 
-            List<CatalogDb.Item> favs = db.getFavoritesByType(type);
+            List<CatalogDb.Item> favs = filterAdultItems(db.getFavoritesByType(type));
             if (!favs.isEmpty()) rails.add(new GenreRailData("Minha Lista", favs));
 
             List<String> groups = db.getGroups(type);
@@ -1686,15 +1686,15 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 if (rawG == null || rawG.trim().isEmpty()) continue;
                 String label = cleanGroup(rawG);
                 if (label.equalsIgnoreCase("Todos") || label.equalsIgnoreCase("Favoritos")) continue;
-                if (hideAdult && ADULT_RE.matcher(rawG).find()) continue;
-                List<CatalogDb.Item> items = db.queryPage(type, rawG, 12, 0);
+                if (hideAdult && AdultContentFilter.isAdultGroup(rawG)) continue;
+                List<CatalogDb.Item> items = filterAdultItems(db.queryPage(type, rawG, 12, 0));
                 if (items.size() >= 3) {
                     rails.add(new GenreRailData(label, items));
                     added++;
                 }
             }
             if (rails.isEmpty()) {
-                List<CatalogDb.Item> fallback = db.queryPage(type, "Todos", 18, 0);
+                List<CatalogDb.Item> fallback = filterAdultItems(db.queryPage(type, "Todos", 18, 0));
                 if (!fallback.isEmpty()) rails.add(new GenreRailData(type == 1 ? "Destaques" : "Séries em Destaque", fallback));
             }
 
@@ -2039,8 +2039,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             CatalogDb db = CatalogDb.get(this);
             // Camada 1: busca local fuzzy (acentos, pontuacao, romanos e erros de digitacao)
             List<CatalogDb.Item> res = (ft == -1)
-                    ? SmartSearchHelper.searchAll(db, q, 90)
-                    : SmartSearchHelper.searchByType(db, ft, q, 90);
+                    ? filterAdultItems(SmartSearchHelper.searchAll(db, q, 90))
+                    : filterAdultItems(SmartSearchHelper.searchByType(db, ft, q, 90));
             int vodCount = 0;
             for (CatalogDb.Item it : res) if (it.type == 1 || it.type == 2) vodCount++;
             final boolean wantTmdb = (ft != 0) && (q.length() >= 3) && (vodCount < 3);
@@ -2067,8 +2067,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     allQ.add(q);
                     allQ.addAll(aliases);
                     List<CatalogDb.Item> res2 = (ft == -1)
-                            ? SmartSearchHelper.searchAll(db, allQ, 90)
-                            : SmartSearchHelper.searchByType(db, ft, allQ, 90);
+                            ? filterAdultItems(SmartSearchHelper.searchAll(db, allQ, 90))
+                            : filterAdultItems(SmartSearchHelper.searchByType(db, ft, allQ, 90));
                     final boolean added = res2.size() > res.size();
                     final String aliasLabel = aliases.get(0);
                     runOnUiThread(() -> {
@@ -2955,4 +2955,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         return -1L;
     }
 
+
+    private List<CatalogDb.Item> filterAdultItems(List<CatalogDb.Item> src) {
+        if (src == null || src.isEmpty() || !AdultContentFilter.isEnabled(this)) return src;
+        List<CatalogDb.Item> out = new ArrayList<>(src.size());
+        for (CatalogDb.Item it : src) {
+            if (!AdultContentFilter.isAdultItem(it)) out.add(it);
+        }
+        return out;
+    }
 }
