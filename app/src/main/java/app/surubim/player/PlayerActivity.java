@@ -286,7 +286,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         // Botão minimalista de desbloquear tela (quando bloqueada)
         btnUnlockWrap = new FrameLayout(this);
-        btnUnlockWrap.setBackgroundResource(R.drawable.bg_player_center_btn);
+        btnUnlockWrap.setBackground(null);
         ImageView icUn = new ImageView(this);
         icUn.setImageResource(R.drawable.ic_unlock);
         icUn.setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
@@ -421,7 +421,7 @@ public class PlayerActivity extends AppCompatActivity {
                 resetHudTimer();
             }
         });
-        btnPlayPause.setBackgroundResource(R.drawable.bg_player_center_btn);
+        btnPlayPause.setBackground(null);
         centerControls.addView(btnPlayPause, new LinearLayout.LayoutParams(dp(66), dp(66)));
 
         if (currentType != 0) {
@@ -594,8 +594,13 @@ public class PlayerActivity extends AppCompatActivity {
     private ImageButton makeIconBtn(int resId, View.OnClickListener click) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(resId);
-        b.setBackgroundResource(R.drawable.bg_player_icon_btn);
+        b.setBackground(null);
         b.setScaleType(ImageView.ScaleType.CENTER);
+        b.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) v.setAlpha(0.55f);
+            else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) v.setAlpha(1f);
+            return false;
+        });
         b.setOnClickListener(click);
         return b;
     }
@@ -609,8 +614,15 @@ public class PlayerActivity extends AppCompatActivity {
     private ImageButton makeCircleTransport(int resId, int sizeDp, int padDp, View.OnClickListener click) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(resId);
-        b.setBackgroundResource(R.drawable.bg_player_icon_btn);
-        b.setScaleType(ImageView.ScaleType.CENTER);
+        b.setBackground(null);
+        b.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int pad = dp(Math.max(4, (sizeDp - padDp) / 2 - 4));
+        b.setPadding(pad, pad, pad, pad);
+        b.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) { v.setAlpha(0.55f); v.setScaleX(0.92f); v.setScaleY(0.92f); }
+            else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) { v.setAlpha(1f); v.setScaleX(1f); v.setScaleY(1f); }
+            return false;
+        });
         b.setOnClickListener(click);
         return b;
     }

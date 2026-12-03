@@ -1784,15 +1784,12 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         dlEmptyBox.setGravity(Gravity.CENTER);
         dlEmptyBox.setPadding(dp(36), dp(36), dp(36), dp(36));
 
-        FrameLayout ring = new FrameLayout(this);
-        ring.setBackgroundResource(R.drawable.bg_emblem_ring);
         ImageView icDl = new ImageView(this);
         icDl.setImageResource(R.drawable.ic_download);
         icDl.setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
-        ring.addView(icDl, new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(44), dp(44));
         rlp.gravity = Gravity.CENTER_HORIZONTAL;
-        dlEmptyBox.addView(ring, rlp);
+        dlEmptyBox.addView(icDl, rlp);
 
         TextView eTitle = new TextView(this);
         eTitle.setText("Nenhum download ainda");

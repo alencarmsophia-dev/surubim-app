@@ -1,8 +1,11 @@
 package app.surubim.player;
 
+import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -14,11 +17,14 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputFilter;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -27,15 +33,34 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
- * Tela original de seleção e edição de Perfis (Conta Dupla) para Fire TV:
- * - Avatares vetoriais exclusivos SURUBIM (medalhão geométrico com cor própria e inicial)
- * - Edição de nome e cor diretamente pelo controle da TV (sincroniza na nuvem)
- * - Zero tremor no foco DPAD
+ * Tela de seleção e edição de Perfis (Conta Dupla) para Celular:
+ * - Tela cheia real (edge-to-edge, sem vazar fundo da Home no topo/status bar)
+ * - Banner cinematográfico mesclado em degradê na parte inferior com transição lenta e suave (sem texto/botões)
+ * - Avatares vetoriais exclusivos SURUBIM
  */
 public class ProfilePickerHelper {
+
+    private static final String PREF_BANNERS = "surubim_profile_banners";
+    private static final String KEY_URLS = "urls_json";
+    private static final String KEY_TS = "urls_ts";
+    private static final long BANNER_TTL_MS = 12L * 60L * 60L * 1000L;
+    private static final String[] TMDB_KEYS = {
+            "1924847c6443ccece618e3d11fd1157c",
+            "2e4bd757fb3c9abfc765e99a37fd8cec",
+            "b95bdc9e0ea55b5e22569d1caf0a47c9"
+    };
 
     public static class AvatarCrestView extends View {
         private String colorKey;
@@ -79,18 +104,15 @@ public class ProfilePickerHelper {
             int lightC = ProfileManager.accentLightColor(colorKey);
             int darkC = ProfileManager.darkSurfaceColor(colorKey);
 
-            // Fundo medalhão profundo com gradiente sutil
             bgPaint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
                     blend(darkC, mainC, 0.24f), darkC, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, r, bgPaint);
 
-            // Anel metálico externo
             ringPaint.setStrokeWidth(Math.max(2f, r * 0.055f));
             ringPaint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
                     lightC, mainC, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, r - ringPaint.getStrokeWidth(), ringPaint);
 
-            // Arcos geométricos arquiteturais internos (identidade original SURUBIM)
             float innerR = r * 0.74f;
             oval.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR);
             arcPaint.setStrokeWidth(Math.max(1.5f, r * 0.032f));
@@ -98,7 +120,6 @@ public class ProfilePickerHelper {
             canvas.drawArc(oval, -52f, 104f, false, arcPaint);
             canvas.drawArc(oval, 128f, 104f, false, arcPaint);
 
-            // Monograma central nítido
             textPaint.setTextSize(r * 0.88f);
             textPaint.setColor(Color.parseColor("#F7F9FC"));
             Paint.FontMetrics fm = textPaint.getFontMetrics();
@@ -116,6 +137,29 @@ public class ProfilePickerHelper {
         }
     }
 
+    private static void applyEdgeToEdgeWindow(Dialog dlg) {
+        Window w = dlg.getWindow();
+        if (w == null) return;
+        w.setBackgroundDrawable(new ColorDrawable(Color.parseColor("#06080D")));
+        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+        w.setStatusBarColor(Color.parseColor("#06080D"));
+        w.setNavigationBarColor(Color.parseColor("#04060A"));
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(lp);
+        }
+    }
+
+    private static int getStatusBarHeight(Context ctx) {
+        int resId = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return resId > 0 ? ctx.getResources().getDimensionPixelSize(resId) : dp(ctx, 28);
+    }
+
     public static void showPickerDialog(final Activity act, final Runnable onSelected) {
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
         final List<ProfileManager.Profile> profiles = ProfileManager.getProfiles(act);
@@ -129,39 +173,86 @@ public class ProfilePickerHelper {
         dlg.setCancelable(true);
 
         final FrameLayout root = new FrameLayout(act);
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{ Color.parseColor("#0D1018"), Color.parseColor("#06080D"), Color.parseColor("#04060A") }
-        );
-        root.setBackground(bg);
+        root.setBackgroundColor(Color.parseColor("#06080D"));
 
+        // ==================== CAMADA 1: BANNER CINEMATOGRÁFICO MESCLADO EMBAIXO ====================
+        // Sem texto, sem botões, sem bordas quadradas — degradê suave conectando ao fundo obsidian
+        int screenH = act.getResources().getDisplayMetrics().heightPixels;
+        int bannerH = Math.max(dp(act, 260), Math.round(screenH * 0.45f));
+
+        final FrameLayout bannerStage = new FrameLayout(act);
+        bannerStage.setClickable(false);
+        bannerStage.setFocusable(false);
+
+        final ImageView imgA = new ImageView(act);
+        imgA.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        imgA.setAlpha(0f);
+        bannerStage.addView(imgA, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final ImageView imgB = new ImageView(act);
+        imgB.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        imgB.setAlpha(0f);
+        bannerStage.addView(imgB, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Degradê superior suave (funde o banner organicamente no fundo #06080D sem linha reta!)
+        View topBlend = new View(act);
+        topBlend.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{
+                        Color.parseColor("#FF06080D"),
+                        Color.parseColor("#F506080D"),
+                        Color.parseColor("#B806080D"),
+                        Color.parseColor("#3806080D"),
+                        Color.parseColor("#0006080D")
+                }
+        ));
+        bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.56f), Gravity.TOP));
+
+        // Vinheta inferior sutil para acabamento cinematográfico
+        View botBlend = new View(act);
+        botBlend.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{
+                        Color.parseColor("#D804060A"),
+                        Color.parseColor("#5504060A"),
+                        Color.parseColor("#0004060A")
+                }
+        ));
+        bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.28f), Gravity.BOTTOM));
+
+        root.addView(bannerStage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.BOTTOM));
+
+        // ==================== CAMADA 2: CONTEÚDO DOS PERFIS (ACIMA DO BANNER) ====================
         final LinearLayout content = new LinearLayout(act);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(act, 20), dp(act, 54), dp(act, 20), dp(act, 36));
+        int topPad = getStatusBarHeight(act) + dp(act, 30);
+        content.setPadding(dp(act, 20), topPad, dp(act, 20), dp(act, 24));
         root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Topo: S dourado + SURUBIM
         LinearLayout brandRow = new LinearLayout(act);
         brandRow.setOrientation(LinearLayout.HORIZONTAL);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
-        // Cabeçalho limpo SURUBIM no celular
         TextView brand = new TextView(act);
         brand.setText("SURUBIM");
         brand.setTextColor(Color.parseColor("#F3F5FA"));
         brand.setTextSize(15.5f);
         brand.setLetterSpacing(0.24f);
         brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        brand.setPadding(dp(act, 10), 0, 0, 0);
         brandRow.addView(brand);
         content.addView(brandRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final TextView heading = new TextView(act);
         heading.setText("Quem está assistindo?");
         heading.setTextColor(Color.parseColor("#F4F6FA"));
-        heading.setTextSize(23f);
+        heading.setTextSize(22f);
         heading.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        heading.setPadding(0, dp(act, 32), 0, dp(act, 28));
+        heading.setPadding(0, dp(act, 24), 0, dp(act, 22));
         content.addView(heading, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final LinearLayout cardsRow = new LinearLayout(act);
@@ -179,8 +270,8 @@ public class ProfilePickerHelper {
         btnEdit.setFocusable(true);
         if (Build.VERSION.SDK_INT >= 26) btnEdit.setDefaultFocusHighlightEnabled(false);
         btnEdit.setBackground(makePillBg(act));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 42));
-        elp.topMargin = dp(act, 30);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 40));
+        elp.topMargin = dp(act, 22);
         content.addView(btnEdit, elp);
 
         final Runnable[] renderRef = new Runnable[1];
@@ -195,21 +286,21 @@ public class ProfilePickerHelper {
                 LinearLayout card = new LinearLayout(act);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setGravity(Gravity.CENTER_HORIZONTAL);
-                card.setPadding(dp(act, 16), dp(act, 20), dp(act, 16), dp(act, 18));
+                card.setPadding(dp(act, 16), dp(act, 18), dp(act, 16), dp(act, 16));
                 card.setFocusable(true);
                 card.setClickable(true);
                 if (Build.VERSION.SDK_INT >= 26) card.setDefaultFocusHighlightEnabled(false);
                 card.setBackground(makeProfileCardBg(act, pr.color));
 
                 AvatarCrestView avatar = new AvatarCrestView(act, pr.color, pr.name);
-                card.addView(avatar, new LinearLayout.LayoutParams(dp(act, 84), dp(act, 84)));
+                card.addView(avatar, new LinearLayout.LayoutParams(dp(act, 80), dp(act, 80)));
 
                 TextView tvName = new TextView(act);
                 tvName.setText(pr.name);
                 tvName.setTextColor(Color.parseColor("#F4F6FA"));
-                tvName.setTextSize(18f);
+                tvName.setTextSize(17.5f);
                 tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                tvName.setPadding(0, dp(act, 16), 0, dp(act, 4));
+                tvName.setPadding(0, dp(act, 14), 0, dp(act, 4));
                 card.addView(tvName);
 
                 TextView tvSub = new TextView(act);
@@ -232,7 +323,7 @@ public class ProfilePickerHelper {
                     }
                 });
 
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(act, 148), ViewGroup.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(act, 146), ViewGroup.LayoutParams.WRAP_CONTENT);
                 if (i > 0) clp.leftMargin = dp(act, 14);
                 cardsRow.addView(card, clp);
                 if (i == 0) firstCard = card;
@@ -247,9 +338,163 @@ public class ProfilePickerHelper {
             renderRef[0].run();
         });
 
+        // ==================== SLIDESHOW LENTO E SUAVE DOS BANNERS EMBAIXO ====================
+        final Handler slideHandler = new Handler(Looper.getMainLooper());
+        final boolean[] alive = { true };
+        final List<String> bannerUrls = new ArrayList<>();
+        final int[] curIdx = { 0 };
+        final boolean[] useA = { true };
+        final Runnable[] cycleTask = new Runnable[1];
+
+        cycleTask[0] = () -> {
+            if (!alive[0] || !dlg.isShowing() || bannerUrls.isEmpty()) return;
+            String nextUrl = bannerUrls.get(curIdx[0] % bannerUrls.size());
+            curIdx[0] = (curIdx[0] + 1) % bannerUrls.size();
+
+            ImageLoader.get(act).loadHeroWithCallback(nextUrl, bmp -> {
+                if (!alive[0] || !dlg.isShowing() || bmp == null) {
+                    if (alive[0] && dlg.isShowing()) slideHandler.postDelayed(cycleTask[0], 3500L);
+                    return;
+                }
+                ImageView inView = useA[0] ? imgA : imgB;
+                ImageView outView = useA[0] ? imgB : imgA;
+                useA[0] = !useA[0];
+
+                inView.animate().cancel();
+                outView.animate().cancel();
+                inView.setImageBitmap(bmp);
+                inView.setAlpha(0f);
+                inView.setScaleX(1.0f);
+                inView.setScaleY(1.0f);
+                inView.bringToFront();
+                topBlend.bringToFront();
+                botBlend.bringToFront();
+
+                // Transição bem lenta e suave (1.8s crossfade independente + leve zoom panorâmico de 9s)
+                ObjectAnimator fadeIn = ObjectAnimator.ofFloat(inView, "alpha", 0f, 0.78f);
+                fadeIn.setDuration(1800L);
+                fadeIn.start();
+                inView.animate()
+                        .scaleX(1.06f)
+                        .scaleY(1.06f)
+                        .setDuration(9000L)
+                        .start();
+                ObjectAnimator fadeOut = ObjectAnimator.ofFloat(outView, "alpha", outView.getAlpha(), 0f);
+                fadeOut.setDuration(1800L);
+                fadeOut.start();
+
+                slideHandler.postDelayed(cycleTask[0], 7500L);
+            });
+        };
+
+        dlg.setOnDismissListener(d -> {
+            alive[0] = false;
+            slideHandler.removeCallbacksAndMessages(null);
+            imgA.animate().cancel();
+            imgB.animate().cancel();
+        });
+
         dlg.setContentView(root);
+        applyEdgeToEdgeWindow(dlg);
         dlg.show();
         renderRef[0].run();
+
+        // Carrega cache instantâneo (0ms!) e renova em segundo plano se necessário
+        List<String> cached = readCachedBanners(act);
+        if (!cached.isEmpty()) {
+            Collections.shuffle(cached);
+            bannerUrls.addAll(cached);
+            slideHandler.post(cycleTask[0]);
+        }
+        refreshBannersAsync(act, fresh -> {
+            if (!alive[0] || !dlg.isShowing() || fresh == null || fresh.isEmpty()) return;
+            boolean wasEmpty = bannerUrls.isEmpty();
+            bannerUrls.clear();
+            bannerUrls.addAll(fresh);
+            Collections.shuffle(bannerUrls);
+            if (wasEmpty) {
+                curIdx[0] = 0;
+                slideHandler.post(cycleTask[0]);
+            }
+        });
+    }
+
+    private interface BannerListCallback {
+        void onResult(List<String> urls);
+    }
+
+    private static List<String> readCachedBanners(Context ctx) {
+        List<String> out = new ArrayList<>();
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE);
+            String raw = sp.getString(KEY_URLS, "");
+            if (raw != null && !raw.isEmpty()) {
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    String u = arr.optString(i, "");
+                    if (u.startsWith("http")) out.add(u);
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static void refreshBannersAsync(final Context ctx, final BannerListCallback cb) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE);
+            long ts = sp.getLong(KEY_TS, 0L);
+            if (ts > 0 && (System.currentTimeMillis() - ts) < BANNER_TTL_MS && !readCachedBanners(ctx).isEmpty()) {
+                return;
+            }
+        } catch (Exception ignored) {}
+
+        AppExecutors.io(() -> {
+            List<String> fetched = new ArrayList<>();
+            for (String key : TMDB_KEYS) {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL("https://api.themoviedb.org/3/trending/all/week?api_key=" + key + "&language=pt-BR");
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(4500);
+                    conn.setReadTimeout(4500);
+                    conn.setRequestProperty("Accept", "application/json");
+                    if (conn.getResponseCode() == 200) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                        JSONObject json = new JSONObject(sb.toString());
+                        JSONArray res = json.optJSONArray("results");
+                        if (res != null) {
+                            for (int i = 0; i < res.length() && fetched.size() < 12; i++) {
+                                JSONObject item = res.optJSONObject(i);
+                                if (item == null) continue;
+                                String bp = item.optString("backdrop_path", "");
+                                if (bp != null && bp.startsWith("/") && !bp.equals("null")) {
+                                    fetched.add("https://image.tmdb.org/t/p/w780" + bp);
+                                }
+                            }
+                        }
+                        if (!fetched.isEmpty()) break;
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+            if (!fetched.isEmpty()) {
+                try {
+                    JSONArray arr = new JSONArray();
+                    for (String u : fetched) arr.put(u);
+                    ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE).edit()
+                            .putString(KEY_URLS, arr.toString())
+                            .putLong(KEY_TS, System.currentTimeMillis())
+                            .apply();
+                } catch (Exception ignored) {}
+                new Handler(Looper.getMainLooper()).post(() -> cb.onResult(fetched));
+            }
+        });
     }
 
     private static void showEditProfileDialog(final Activity act, final ProfileManager.Profile pr, final Runnable onSaved) {
@@ -387,9 +632,9 @@ public class ProfilePickerHelper {
         foc.setStroke(dp(ctx, 2), accent);
 
         GradientDrawable norm = new GradientDrawable();
-        norm.setColor(Color.parseColor("#0E131D"));
+        norm.setColor(Color.parseColor("#E60E131D"));
         norm.setCornerRadius(dp(ctx, 22));
-        norm.setStroke(dp(ctx, 2), Color.parseColor("#182030"));
+        norm.setStroke(dp(ctx, 2), Color.parseColor("#1D2638"));
 
         StateListDrawable sld = new StateListDrawable();
         sld.addState(new int[]{ android.R.attr.state_focused }, foc);
@@ -404,7 +649,7 @@ public class ProfilePickerHelper {
         foc.setStroke(dp(ctx, 2), Color.parseColor("#D9A441"));
 
         GradientDrawable norm = new GradientDrawable();
-        norm.setColor(Color.parseColor("#121722"));
+        norm.setColor(Color.parseColor("#E6121722"));
         norm.setCornerRadius(dp(ctx, 22));
         norm.setStroke(dp(ctx, 2), Color.parseColor("#222C40"));
 
@@ -418,9 +663,8 @@ public class ProfilePickerHelper {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
     }
 
-
     private static class MiniGoldSView extends View {
-        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Path path = new android.graphics.Path();
         private final int accentColor;
         private final int lightColor;
@@ -432,7 +676,7 @@ public class ProfilePickerHelper {
         }
 
         @Override
-        protected void onDraw(android.graphics.Canvas c) {
+        protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
             float s = Math.min(w, h) / 100f;
@@ -441,11 +685,10 @@ public class ProfilePickerHelper {
             c.save();
             c.translate(ox, oy);
             c.scale(s, s);
-            paint.setStyle(android.graphics.Paint.Style.FILL);
-            paint.setShader(new android.graphics.LinearGradient(
-                    15f, 8f, 85f, 92f, lightColor, accentColor, android.graphics.Shader.TileMode.CLAMP));
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(
+                    15f, 8f, 85f, 92f, lightColor, accentColor, Shader.TileMode.CLAMP));
             path.reset();
-            // Stylized geometric Surubim S mark (3 sleek diagonal ribbons)
             path.moveTo(22f, 20f); path.lineTo(78f, 20f); path.lineTo(68f, 34f); path.lineTo(12f, 34f); path.close();
             path.moveTo(20f, 43f); path.lineTo(80f, 43f); path.lineTo(70f, 57f); path.lineTo(10f, 57f); path.close();
             path.moveTo(22f, 66f); path.lineTo(78f, 66f); path.lineTo(68f, 80f); path.lineTo(12f, 80f); path.close();
@@ -470,7 +713,7 @@ public class ProfilePickerHelper {
         overlay.setCancelable(false);
 
         FrameLayout bg = new FrameLayout(act);
-        bg.setBackgroundColor(Color.parseColor("#F206080D"));
+        bg.setBackgroundColor(Color.parseColor("#FF06080D"));
 
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -492,10 +735,7 @@ public class ProfilePickerHelper {
         bg.addView(box, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         overlay.setContentView(bg);
-        if (overlay.getWindow() != null) {
-            overlay.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            overlay.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        }
+        applyEdgeToEdgeWindow(overlay);
         try { overlay.show(); } catch (Exception ignored) {}
 
         bg.setAlpha(0f);
@@ -504,7 +744,7 @@ public class ProfilePickerHelper {
                 .withEndAction(() -> sView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(260).start())
                 .start();
 
-        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final Handler h = new Handler(Looper.getMainLooper());
         h.postDelayed(() -> {
             if (!act.isFinishing() && !act.isDestroyed()) {
                 ProfileManager.switchToProfile(act, target.id, onSelected);
@@ -520,5 +760,4 @@ public class ProfilePickerHelper {
             } catch (Exception ignored) {}
         }, 620L);
     }
-
 }
