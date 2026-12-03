@@ -21,9 +21,11 @@ public class ProfileManager {
         public String user;
         public String pass;
         public boolean isBase;
+        public String avatar;
     }
 
     public static final String[] COLORS = { "gold", "sapphire", "emerald", "ruby", "amethyst" };
+    public static final String[] AVATARS = { "", "astro", "cat", "fox", "robot", "lion", "owl" };
 
     private static final Pattern PATH_CREDS = Pattern.compile(
             "^(https?://[^/?#\\s]+/(?:(?:live|movie|series|timeshift)/)?)([^/?#]+)/([^/?#]+)(/.*)$",
@@ -58,7 +60,7 @@ public class ProfileManager {
         if (ctx == null) return;
         ApiClient.prefs(ctx).edit()
                 .remove("dual_profiles_json")
-                .remove("active_profile_id").remove("prof_snap_p1").remove("prof_snap_p2").remove("prof_live_p1").remove("prof_live_p2")
+                .remove("active_profile_id").remove("prof_avatar_p1").remove("prof_avatar_p2").remove("prof_snap_p1").remove("prof_snap_p2").remove("prof_live_p1").remove("prof_live_p2")
                 .apply();
     }
 
@@ -90,7 +92,8 @@ public class ProfileManager {
                 p.user = o.optString("u", "");
                 p.pass = o.optString("p", "");
                 p.isBase = o.optBoolean("is_base", i == 0);
-                if (!p.user.isEmpty() && !p.pass.isEmpty()) out.add(p);
+                                p.avatar = getAvatarId(ctx, p.id);
+if (!p.user.isEmpty() && !p.pass.isEmpty()) out.add(p);
             }
         } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
@@ -209,5 +212,22 @@ public class ProfileManager {
             return m.group(1) + active.user + "/" + active.pass + m.group(4);
         }
         return out;
+    }
+
+    public static String getAvatarId(Context ctx, String profileId) {
+        if (ctx == null || profileId == null || profileId.isEmpty()) return "";
+        try {
+            return ApiClient.prefs(ctx).getString("prof_avatar_" + profileId, "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static void setAvatarId(Context ctx, String profileId, String avatarId) {
+        if (ctx == null || profileId == null || profileId.isEmpty()) return;
+        try {
+            String clean = avatarId != null ? avatarId.trim() : "";
+            ApiClient.prefs(ctx).edit().putString("prof_avatar_" + profileId, clean).apply();
+        } catch (Exception ignored) {}
     }
 }

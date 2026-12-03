@@ -8,6 +8,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import java.util.Map;
+import java.util.HashMap;
+import android.widget.HorizontalScrollView;
+import android.graphics.Path;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -64,18 +69,27 @@ public class ProfilePickerHelper {
     };
 
     public static class AvatarCrestView extends View {
+        private static final Map<String, Bitmap> AVATAR_BMP_CACHE = new HashMap<>();
         private String colorKey;
         private String initial;
+        private String avatarId;
         private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final RectF oval = new RectF();
+        private final Path clipPath = new Path();
 
         public AvatarCrestView(Context ctx, String colorKey, String name) {
+            this(ctx, colorKey, name, "");
+        }
+
+        public AvatarCrestView(Context ctx, String colorKey, String name, String avatarId) {
             super(ctx);
             this.colorKey = colorKey != null ? colorKey : "gold";
             this.initial = extractInitial(name);
+            this.avatarId = avatarId != null ? avatarId : "";
             ringPaint.setStyle(Paint.Style.STROKE);
             arcPaint.setStyle(Paint.Style.STROKE);
             arcPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -84,9 +98,42 @@ public class ProfilePickerHelper {
         }
 
         public void update(String colorKey, String name) {
+            update(colorKey, name, this.avatarId);
+        }
+
+        public void update(String colorKey, String name, String avatarId) {
             this.colorKey = colorKey != null ? colorKey : "gold";
             this.initial = extractInitial(name);
+            this.avatarId = avatarId != null ? avatarId : "";
             invalidate();
+        }
+
+        private static int avatarResId(String id) {
+            if ("astro".equals(id)) return R.drawable.av_astro;
+            if ("cat".equals(id)) return R.drawable.av_cat;
+            if ("fox".equals(id)) return R.drawable.av_fox;
+            if ("robot".equals(id)) return R.drawable.av_robot;
+            if ("lion".equals(id)) return R.drawable.av_lion;
+            if ("owl".equals(id)) return R.drawable.av_owl;
+            return 0;
+        }
+
+        private static Bitmap getAvatarBitmap(Context ctx, String id) {
+            int resId = avatarResId(id);
+            if (resId == 0 || ctx == null) return null;
+            synchronized (AVATAR_BMP_CACHE) {
+                Bitmap b = AVATAR_BMP_CACHE.get(id);
+                if (b != null && !b.isRecycled()) return b;
+                try {
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                    b = BitmapFactory.decodeResource(ctx.getResources(), resId, opts);
+                    if (b != null) AVATAR_BMP_CACHE.put(id, b);
+                    return b;
+                } catch (Exception ignored) {
+                    return null;
+                }
+            }
         }
 
         private static String extractInitial(String name) {
@@ -104,15 +151,34 @@ public class ProfilePickerHelper {
             int mainC = ProfileManager.primaryColor(colorKey);
             int lightC = ProfileManager.accentLightColor(colorKey);
             int darkC = ProfileManager.darkSurfaceColor(colorKey);
+            float stroke = Math.max(2f, r * 0.055f);
+
+            Bitmap avBmp = getAvatarBitmap(getContext(), avatarId);
+            if (avBmp != null && !avBmp.isRecycled()) {
+                float imgR = r - stroke * 0.5f;
+                clipPath.reset();
+                clipPath.addCircle(cx, cy, imgR, Path.Direction.CW);
+                canvas.save();
+                canvas.clipPath(clipPath);
+                oval.set(cx - imgR, cy - imgR, cx + imgR, cy + imgR);
+                canvas.drawBitmap(avBmp, null, oval, bmpPaint);
+                canvas.restore();
+
+                ringPaint.setStrokeWidth(stroke);
+                ringPaint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
+                        lightC, mainC, Shader.TileMode.CLAMP));
+                canvas.drawCircle(cx, cy, r - stroke, ringPaint);
+                return;
+            }
 
             bgPaint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
                     blend(darkC, mainC, 0.24f), darkC, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, r, bgPaint);
 
-            ringPaint.setStrokeWidth(Math.max(2f, r * 0.055f));
+            ringPaint.setStrokeWidth(stroke);
             ringPaint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
                     lightC, mainC, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, r - ringPaint.getStrokeWidth(), ringPaint);
+            canvas.drawCircle(cx, cy, r - stroke, ringPaint);
 
             float innerR = r * 0.74f;
             oval.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR);
@@ -328,7 +394,7 @@ public class ProfilePickerHelper {
                 if (Build.VERSION.SDK_INT >= 26) card.setDefaultFocusHighlightEnabled(false);
                 card.setBackground(makeProfileCardBg(act, pr.color));
 
-                AvatarCrestView avatar = new AvatarCrestView(act, pr.color, pr.name);
+                AvatarCrestView avatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
                 card.addView(avatar, new LinearLayout.LayoutParams(dp(act, 80), dp(act, 80)));
 
                 TextView tvName = new TextView(act);
@@ -685,6 +751,61 @@ public class ProfilePickerHelper {
         }
         box.addView(colorRow);
 
+        TextView lblAvatar = new TextView(act);
+        lblAvatar.setText("Foto do perfil");
+        lblAvatar.setTextColor(Color.parseColor("#8A94A6"));
+        lblAvatar.setTextSize(12.5f);
+        lblAvatar.setPadding(0, dp(act, 16), 0, dp(act, 10));
+        box.addView(lblAvatar);
+
+        final String[] pickedAvatar = { pr.avatar != null ? pr.avatar : "" };
+        HorizontalScrollView avScroll = new HorizontalScrollView(act);
+        avScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout avRow = new LinearLayout(act);
+        avRow.setOrientation(LinearLayout.HORIZONTAL);
+        avRow.setPadding(dp(act, 2), dp(act, 4), dp(act, 2), dp(act, 4));
+        final FrameLayout[] avWraps = new FrameLayout[ProfileManager.AVATARS.length];
+        final AvatarCrestView[] avViews = new AvatarCrestView[ProfileManager.AVATARS.length];
+
+        for (int i = 0; i < ProfileManager.AVATARS.length; i++) {
+            final String ak = ProfileManager.AVATARS[i];
+            final FrameLayout wrap = new FrameLayout(act);
+            wrap.setPadding(dp(act, 3), dp(act, 3), dp(act, 3), dp(act, 3));
+            wrap.setFocusable(true);
+            wrap.setClickable(true);
+            if (Build.VERSION.SDK_INT >= 26) wrap.setDefaultFocusHighlightEnabled(false);
+
+            final AvatarCrestView avv = new AvatarCrestView(act, pickedColor[0], pr.name, ak);
+            wrap.addView(avv, new FrameLayout.LayoutParams(dp(act, 48), dp(act, 48), Gravity.CENTER));
+            avWraps[i] = wrap;
+            avViews[i] = avv;
+
+            final Runnable refreshAvBorders = () -> {
+                for (int k = 0; k < avWraps.length; k++) {
+                    boolean sel = ProfileManager.AVATARS[k].equals(pickedAvatar[0]);
+                    GradientDrawable gd = new GradientDrawable();
+                    gd.setShape(GradientDrawable.OVAL);
+                    gd.setColor(Color.TRANSPARENT);
+                    if (sel) gd.setStroke(dp(act, 2), Color.parseColor("#E8BC66"));
+                    else if (avWraps[k].hasFocus()) gd.setStroke(dp(act, 2), Color.parseColor("#94A3B8"));
+                    avWraps[k].setBackground(gd);
+                }
+            };
+
+            wrap.setOnFocusChangeListener((v, has) -> refreshAvBorders.run());
+            wrap.setOnClickListener(v -> {
+                pickedAvatar[0] = ak;
+                refreshAvBorders.run();
+            });
+
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(act, 54), dp(act, 54));
+            if (i > 0) alp.leftMargin = dp(act, 10);
+            avRow.addView(wrap, alp);
+            if (i == ProfileManager.AVATARS.length - 1) refreshAvBorders.run();
+        }
+        avScroll.addView(avRow);
+        box.addView(avScroll, new LinearLayout.LayoutParams(dp(act, 280), ViewGroup.LayoutParams.WRAP_CONTENT));
+
         LinearLayout btnRow = new LinearLayout(act);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.END);
@@ -710,6 +831,7 @@ public class ProfilePickerHelper {
         btnOk.setOnClickListener(v -> {
             String nm = etName.getText().toString().trim();
             if (nm.isEmpty()) nm = pr.name;
+            ProfileManager.setAvatarId(act, pr.id, pickedAvatar[0]);
             ProfileManager.updateProfileLocal(act, pr.id, nm, pickedColor[0]);
             CloudSyncHelper.updateProfileRemoteAsync(act, pr.id, nm, pickedColor[0]);
             ed.dismiss();
