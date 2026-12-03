@@ -1,21 +1,17 @@
 package app.surubim.player;
 
 import android.animation.ObjectAnimator;
-import android.view.animation.LinearInterpolator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import java.util.Map;
-import java.util.HashMap;
-import android.widget.HorizontalScrollView;
-import android.graphics.Path;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -34,6 +30,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -43,18 +40,21 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Tela de seleção e edição de Perfis (Conta Dupla) para Celular:
- * - Tela cheia real (edge-to-edge, sem vazar fundo da Home no topo/status bar)
- * - Banner cinematográfico mesclado em degradê na parte inferior com transição lenta e suave (sem texto/botões)
- * - Avatares vetoriais exclusivos SURUBIM
+ * Seletor de Perfis Cinema Original SURUBIM para Celular:
+ * - Integrado nativamente ao fim da vinheta oficial (SurubimIntroView + plim), sem segunda tela de carregamento
+ * - Avatares limpos flutuantes (sem caixotes retangulares) + álbum WebP de 6 avatares
+ * - Banner TMDB Top 10 ocupando os 66% inferiores com fusão obsidian contínua em 6 paradas (zero corte seco)
  */
 public class ProfilePickerHelper {
 
@@ -67,6 +67,13 @@ public class ProfilePickerHelper {
             "2e4bd757fb3c9abfc765e99a37fd8cec",
             "b95bdc9e0ea55b5e22569d1caf0a47c9"
     };
+
+    private static volatile List<String> cachedUrlsMem = new ArrayList<>();
+    private static volatile Bitmap preloadedFirstBmp = null;
+    private static volatile String preloadedFirstUrl = null;
+    private static volatile boolean warmupStarted = false;
+    private static volatile boolean warmupDone = false;
+    private static final List<Runnable> readyWaiters = new ArrayList<>();
 
     public static class AvatarCrestView extends View {
         private static final Map<String, Bitmap> AVATAR_BMP_CACHE = new HashMap<>();
@@ -204,44 +211,189 @@ public class ProfilePickerHelper {
         }
     }
 
-    private static class LoadingRingView extends View {
-        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF oval = new RectF();
-
-        LoadingRingView(Context ctx) {
-            super(ctx);
-            trackPaint.setStyle(Paint.Style.STROKE);
-            trackPaint.setColor(Color.parseColor("#24FFFFFF"));
-            arcPaint.setStyle(Paint.Style.STROKE);
-            arcPaint.setStrokeCap(Paint.Cap.ROUND);
-            arcPaint.setColor(Color.parseColor("#E8BC66"));
+    public static void warmupBanners(final Context ctx) {
+        if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        if (preloadedFirstBmp != null && !preloadedFirstBmp.isRecycled() && !cachedUrlsMem.isEmpty()) {
+            warmupDone = true;
+            return;
         }
+        if (warmupStarted) return;
+        warmupStarted = true;
+        warmupDone = false;
 
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float stroke = Math.max(2.5f, Math.min(w, h) * 0.08f);
-            trackPaint.setStrokeWidth(stroke);
-            arcPaint.setStrokeWidth(stroke);
-            float pad = stroke * 0.8f;
-            oval.set(pad, pad, w - pad, h - pad);
-            canvas.drawArc(oval, 0f, 360f, false, trackPaint);
-            canvas.drawArc(oval, -90f, 115f, false, arcPaint);
+        AppExecutors.io(() -> {
+            try {
+                List<String> urls = readCachedBanners(appCtx);
+                boolean stale = isBannerCacheStale(appCtx);
+                if (urls.isEmpty()) {
+                    urls = fetchBannersFromTmdb(appCtx);
+                } else if (stale) {
+                    AppExecutors.io(() -> fetchBannersFromTmdb(appCtx));
+                }
+                if (!urls.isEmpty()) {
+                    List<String> shuffled = new ArrayList<>(urls);
+                    Collections.shuffle(shuffled);
+                    cachedUrlsMem = shuffled;
+                    for (int i = 0; i < Math.min(3, shuffled.size()); i++) {
+                        String u = shuffled.get(i);
+                        Bitmap bmp = downloadBackdropRgb565(u);
+                        if (bmp != null) {
+                            preloadedFirstBmp = bmp;
+                            preloadedFirstUrl = u;
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                warmupDone = true;
+                notifyReadyWaiters();
+            }
+        });
+    }
+
+    public static void waitUntilBannerReady(final Activity act, final long maxWaitMs, final Runnable onReady) {
+        if (onReady == null) return;
+        if (warmupDone || (preloadedFirstBmp != null && !preloadedFirstBmp.isRecycled())) {
+            onReady.run();
+            return;
+        }
+        warmupBanners(act);
+        final Handler h = new Handler(Looper.getMainLooper());
+        final boolean[] fired = { false };
+        final Runnable fireOnce = () -> {
+            if (fired[0]) return;
+            fired[0] = true;
+            h.removeCallbacksAndMessages(null);
+            onReady.run();
+        };
+        synchronized (readyWaiters) {
+            if (warmupDone) {
+                h.post(fireOnce);
+                return;
+            }
+            readyWaiters.add(() -> h.post(fireOnce));
+        }
+        h.postDelayed(fireOnce, Math.max(400L, maxWaitMs));
+    }
+
+    private static void notifyReadyWaiters() {
+        List<Runnable> copy;
+        synchronized (readyWaiters) {
+            if (readyWaiters.isEmpty()) return;
+            copy = new ArrayList<>(readyWaiters);
+            readyWaiters.clear();
+        }
+        for (Runnable r : copy) {
+            try { r.run(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static boolean isBannerCacheStale(Context ctx) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE);
+            long ts = sp.getLong(KEY_TS, 0L);
+            return ts <= 0L || (System.currentTimeMillis() - ts) >= BANNER_TTL_MS;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private static List<String> readCachedBanners(Context ctx) {
+        List<String> out = new ArrayList<>();
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE);
+            String raw = sp.getString(KEY_URLS, "");
+            if (raw == null || !raw.startsWith("[")) return out;
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length() && out.size() < 10; i++) {
+                String u = arr.optString(i, "");
+                if (!u.isEmpty()) out.add(u);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static List<String> fetchBannersFromTmdb(Context ctx) {
+        List<String> fetched = new ArrayList<>();
+        for (String key : TMDB_KEYS) {
+            HttpURLConnection c = null;
+            try {
+                URL u = new URL("https://api.themoviedb.org/3/trending/all/week?language=pt-BR&api_key=" + key);
+                c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(4500);
+                c.setReadTimeout(4500);
+                c.setRequestProperty("Accept", "application/json");
+                if (c.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    JSONObject json = new JSONObject(sb.toString());
+                    JSONArray res = json.optJSONArray("results");
+                    if (res != null) {
+                        for (int i = 0; i < res.length() && fetched.size() < 10; i++) {
+                            JSONObject item = res.optJSONObject(i);
+                            if (item == null) continue;
+                            String bp = item.optString("backdrop_path", "");
+                            if (bp != null && !bp.isEmpty() && !"null".equals(bp)) {
+                                fetched.add("https://image.tmdb.org/t/p/w780" + bp);
+                            }
+                        }
+                    }
+                    if (!fetched.isEmpty()) break;
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
+            }
+        }
+        if (!fetched.isEmpty() && ctx != null) {
+            try {
+                JSONArray arr = new JSONArray();
+                for (String u : fetched) arr.put(u);
+                ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE).edit()
+                        .putString(KEY_URLS, arr.toString())
+                        .putLong(KEY_TS, System.currentTimeMillis())
+                        .apply();
+            } catch (Exception ignored) {}
+        }
+        return fetched;
+    }
+
+    private static Bitmap downloadBackdropRgb565(String urlStr) {
+        if (urlStr == null || urlStr.isEmpty()) return null;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setConnectTimeout(4500);
+            c.setReadTimeout(5000);
+            if (c.getResponseCode() != 200) return null;
+            InputStream is = c.getInputStream();
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
+            is.close();
+            return bmp;
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
         }
     }
 
     private static void applyEdgeToEdgeWindow(Dialog dlg) {
         Window w = dlg.getWindow();
         if (w == null) return;
-        w.setBackgroundDrawable(new ColorDrawable(Color.parseColor("#06080D")));
+        w.setBackgroundDrawable(new ColorDrawable(Color.parseColor("#05070C")));
         w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
-        w.setStatusBarColor(Color.parseColor("#06080D"));
+        w.setStatusBarColor(Color.parseColor("#05070C"));
         w.setNavigationBarColor(Color.parseColor("#04060A"));
         if (Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams lp = w.getAttributes();
@@ -268,19 +420,12 @@ public class ProfilePickerHelper {
         dlg.setCancelable(true);
 
         final FrameLayout root = new FrameLayout(act);
-        root.setBackgroundColor(Color.parseColor("#06080D"));
+        root.setBackgroundColor(Color.parseColor("#05070C"));
 
-        // Palco completo do seletor (banner + perfis), revelado suavemente só após o 1º banner carregar
-        final FrameLayout pickerStage = new FrameLayout(act);
-        pickerStage.setAlpha(0f);
-        pickerStage.setVisibility(View.INVISIBLE);
-        root.addView(pickerStage, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // ==================== CAMADA 1: BANNER CINEMATOGRÁFICO MESCLADO EMBAIXO ====================
-        // Sem texto, sem botões, sem bordas quadradas — degradê suave conectando ao fundo obsidian
+        // ==================== CAMADA 1: BANNER ATMOSFÉRICO CONTÍNUO (66% INFERIORES) ====================
+        // Sem linha de corte e sem buraco preto no meio — degradê orgânico de 6 paradas sob os perfis
         int screenH = act.getResources().getDisplayMetrics().heightPixels;
-        int bannerH = Math.max(dp(act, 260), Math.round(screenH * 0.45f));
+        int bannerH = Math.max(dp(act, 360), Math.round(screenH * 0.66f));
 
         final FrameLayout bannerStage = new FrameLayout(act);
         bannerStage.setClickable(false);
@@ -298,125 +443,178 @@ public class ProfilePickerHelper {
         bannerStage.addView(imgB, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Degradê superior suave (funde o banner organicamente no fundo #06080D sem linha reta!)
-        View topBlend = new View(act);
+        final View topBlend = new View(act);
         topBlend.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
-                        Color.parseColor("#FF06080D"),
-                        Color.parseColor("#F506080D"),
-                        Color.parseColor("#B806080D"),
-                        Color.parseColor("#3806080D"),
-                        Color.parseColor("#0006080D")
+                        Color.parseColor("#FF05070C"),
+                        Color.parseColor("#F705070C"),
+                        Color.parseColor("#DE05070C"),
+                        Color.parseColor("#9E05070C"),
+                        Color.parseColor("#4205070C"),
+                        Color.parseColor("#0005070C")
                 }
         ));
         bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.56f), Gravity.TOP));
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.66f), Gravity.TOP));
 
-        // Vinheta inferior sutil para acabamento cinematográfico
-        View botBlend = new View(act);
+        final View botBlend = new View(act);
         botBlend.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
                 new int[]{
                         Color.parseColor("#D804060A"),
-                        Color.parseColor("#5504060A"),
+                        Color.parseColor("#6604060A"),
                         Color.parseColor("#0004060A")
                 }
         ));
         bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.28f), Gravity.BOTTOM));
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.24f), Gravity.BOTTOM));
 
-        pickerStage.addView(bannerStage, new FrameLayout.LayoutParams(
+        root.addView(bannerStage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.BOTTOM));
 
-        // ==================== CAMADA 2: CONTEÚDO DOS PERFIS (ACIMA DO BANNER) ====================
+        // ==================== CAMADA 2: LAYOUT LIMPO E MODERNO DE PERFIS (SEM CAIXOTES!) ====================
         final LinearLayout content = new LinearLayout(act);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        int topPad = getStatusBarHeight(act) + dp(act, 30);
-        content.setPadding(dp(act, 20), topPad, dp(act, 20), dp(act, 24));
-        pickerStage.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        int topPad = getStatusBarHeight(act) + dp(act, 36);
+        content.setPadding(dp(act, 24), topPad, dp(act, 24), dp(act, 24));
+        content.setAlpha(0f);
+        root.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout brandRow = new LinearLayout(act);
-        brandRow.setOrientation(LinearLayout.HORIZONTAL);
-        brandRow.setGravity(Gravity.CENTER_VERTICAL);
+        // Marca SURUBIM minimalista no topo
         TextView brand = new TextView(act);
         brand.setText("SURUBIM");
-        brand.setTextColor(Color.parseColor("#F3F5FA"));
-        brand.setTextSize(15.5f);
-        brand.setLetterSpacing(0.24f);
+        brand.setTextColor(Color.parseColor("#E8BC66"));
+        brand.setTextSize(14.5f);
+        brand.setLetterSpacing(0.32f);
         brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        brandRow.addView(brand);
-        content.addView(brandRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(brand, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final TextView heading = new TextView(act);
         heading.setText("Quem está assistindo?");
-        heading.setTextColor(Color.parseColor("#F4F6FA"));
-        heading.setTextSize(22f);
+        heading.setTextColor(Color.parseColor("#F8FAFC"));
+        heading.setTextSize(24f);
         heading.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        heading.setPadding(0, dp(act, 24), 0, dp(act, 22));
-        content.addView(heading, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        heading.setPadding(0, dp(act, 20), 0, dp(act, 34));
+        content.addView(heading, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final LinearLayout cardsRow = new LinearLayout(act);
-        cardsRow.setOrientation(LinearLayout.HORIZONTAL);
-        cardsRow.setGravity(Gravity.CENTER);
-        content.addView(cardsRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final LinearLayout profilesRow = new LinearLayout(act);
+        profilesRow.setOrientation(LinearLayout.HORIZONTAL);
+        profilesRow.setGravity(Gravity.CENTER);
+        profilesRow.setClipChildren(false);
+        profilesRow.setClipToPadding(false);
+        content.addView(profilesRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final boolean[] editMode = { false };
         final Button btnEdit = new Button(act);
         btnEdit.setText("Editar perfis");
         btnEdit.setAllCaps(false);
-        btnEdit.setTextColor(Color.parseColor("#C8D1E2"));
+        btnEdit.setTextColor(Color.parseColor("#DCE3F0"));
         btnEdit.setTextSize(13.5f);
-        btnEdit.setPadding(dp(act, 24), 0, dp(act, 24), 0);
+        btnEdit.setPadding(dp(act, 26), 0, dp(act, 26), 0);
         btnEdit.setFocusable(true);
         if (Build.VERSION.SDK_INT >= 26) btnEdit.setDefaultFocusHighlightEnabled(false);
-        btnEdit.setBackground(makePillBg(act));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 40));
-        elp.topMargin = dp(act, 22);
+
+        GradientDrawable ghostPill = new GradientDrawable();
+        ghostPill.setColor(Color.parseColor("#1AFFFFFF"));
+        ghostPill.setCornerRadius(dp(act, 99));
+        ghostPill.setStroke(dp(act, 1), Color.parseColor("#33FFFFFF"));
+        btnEdit.setBackground(ghostPill);
+
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 38));
+        elp.topMargin = dp(act, 34);
         content.addView(btnEdit, elp);
 
         final Runnable[] renderRef = new Runnable[1];
         renderRef[0] = () -> {
-            cardsRow.removeAllViews();
+            profilesRow.removeAllViews();
             List<ProfileManager.Profile> curList = ProfileManager.getProfiles(act);
             String activeId = ProfileManager.getActiveProfileId(act);
-            View firstCard = null;
 
             for (int i = 0; i < curList.size(); i++) {
                 final ProfileManager.Profile pr = curList.get(i);
-                LinearLayout card = new LinearLayout(act);
-                card.setOrientation(LinearLayout.VERTICAL);
-                card.setGravity(Gravity.CENTER_HORIZONTAL);
-                card.setPadding(dp(act, 16), dp(act, 18), dp(act, 16), dp(act, 16));
-                card.setFocusable(true);
-                card.setClickable(true);
-                if (Build.VERSION.SDK_INT >= 26) card.setDefaultFocusHighlightEnabled(false);
-                card.setBackground(makeProfileCardBg(act, pr.color));
+                final boolean isActive = pr.id.equals(activeId);
+
+                // Item limpo flutuante (ZERO caixote retangular!)
+                final LinearLayout item = new LinearLayout(act);
+                item.setOrientation(LinearLayout.VERTICAL);
+                item.setGravity(Gravity.CENTER_HORIZONTAL);
+                item.setPadding(dp(act, 8), dp(act, 6), dp(act, 8), dp(act, 6));
+                item.setClickable(true);
+                item.setFocusable(true);
+                item.setClipChildren(false);
+                item.setClipToPadding(false);
+                if (Build.VERSION.SDK_INT >= 26) item.setDefaultFocusHighlightEnabled(false);
+
+                // Halo suave apenas no perfil ativo ou modo edição
+                FrameLayout avWrap = new FrameLayout(act);
+                avWrap.setPadding(dp(act, 4), dp(act, 4), dp(act, 4), dp(act, 4));
+                if (isActive || editMode[0]) {
+                    GradientDrawable halo = new GradientDrawable();
+                    halo.setShape(GradientDrawable.OVAL);
+                    halo.setColor(Color.TRANSPARENT);
+                    halo.setStroke(dp(act, 2), editMode[0] ? Color.parseColor("#E8BC66") : ProfileManager.primaryColor(pr.color));
+                    avWrap.setBackground(halo);
+                }
 
                 AvatarCrestView avatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
-                card.addView(avatar, new LinearLayout.LayoutParams(dp(act, 80), dp(act, 80)));
+                avWrap.addView(avatar, new FrameLayout.LayoutParams(dp(act, 96), dp(act, 96), Gravity.CENTER));
+                item.addView(avWrap, new LinearLayout.LayoutParams(dp(act, 104), dp(act, 104)));
 
                 TextView tvName = new TextView(act);
                 tvName.setText(pr.name);
-                tvName.setTextColor(Color.parseColor("#F4F6FA"));
-                tvName.setTextSize(17.5f);
+                tvName.setTextColor(Color.parseColor("#F8FAFC"));
+                tvName.setTextSize(17f);
                 tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                tvName.setPadding(0, dp(act, 14), 0, dp(act, 4));
-                card.addView(tvName);
+                tvName.setPadding(0, dp(act, 14), 0, dp(act, 6));
+                tvName.setShadowLayer(8f, 0f, 2f, Color.parseColor("#AA000000"));
+                item.addView(tvName);
 
-                TextView tvSub = new TextView(act);
                 if (editMode[0]) {
-                    tvSub.setText("Alterar nome e cor");
-                    tvSub.setTextColor(Color.parseColor("#E6BE6A"));
-                } else {
-                    tvSub.setText(pr.id.equals(activeId) ? "Perfil ativo" : "Entrar");
-                    tvSub.setTextColor(Color.parseColor(pr.id.equals(activeId) ? "#D9A441" : "#7E899E"));
+                    TextView tag = new TextView(act);
+                    tag.setText("EDITAR");
+                    tag.setTextColor(Color.parseColor("#E8BC66"));
+                    tag.setTextSize(10.5f);
+                    tag.setLetterSpacing(0.14f);
+                    tag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    tag.setPadding(dp(act, 10), dp(act, 3), dp(act, 10), dp(act, 3));
+                    GradientDrawable tagBg = new GradientDrawable();
+                    tagBg.setColor(Color.parseColor("#26E8BC66"));
+                    tagBg.setCornerRadius(dp(act, 99));
+                    tag.setBackground(tagBg);
+                    item.addView(tag);
+                } else if (isActive) {
+                    TextView tag = new TextView(act);
+                    tag.setText("ATIVO");
+                    tag.setTextColor(Color.parseColor("#E8BC66"));
+                    tag.setTextSize(10f);
+                    tag.setLetterSpacing(0.16f);
+                    tag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    tag.setPadding(dp(act, 10), dp(act, 3), dp(act, 10), dp(act, 3));
+                    GradientDrawable tagBg = new GradientDrawable();
+                    tagBg.setColor(Color.parseColor("#22D9A441"));
+                    tagBg.setCornerRadius(dp(act, 99));
+                    tag.setBackground(tagBg);
+                    item.addView(tag);
                 }
-                tvSub.setTextSize(12f);
-                card.addView(tvSub);
 
-                card.setOnClickListener(v -> {
+                item.setOnTouchListener((v, ev) -> {
+                    int a = ev.getAction();
+                    if (a == android.view.MotionEvent.ACTION_DOWN) {
+                        v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(100L).start();
+                    } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(140L).start();
+                    }
+                    return false;
+                });
+
+                item.setOnClickListener(v -> {
                     if (editMode[0]) {
                         showEditProfileDialog(act, pr, () -> renderRef[0].run());
                     } else {
@@ -425,14 +623,13 @@ public class ProfilePickerHelper {
                     }
                 });
 
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(act, 146), ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (i > 0) clp.leftMargin = dp(act, 14);
-                cardsRow.addView(card, clp);
-                if (i == 0) firstCard = card;
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                        dp(act, 136), ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) ilp.leftMargin = dp(act, 24);
+                profilesRow.addView(item, ilp);
             }
-            heading.setText(editMode[0] ? "Selecione um perfil para editar" : "Quem está assistindo?");
-            btnEdit.setText(editMode[0] ? "Concluir edição" : "Editar perfis");
-            if (firstCard != null) firstCard.requestFocus();
+            heading.setText(editMode[0] ? "Toque no perfil para editar" : "Quem está assistindo?");
+            btnEdit.setText(editMode[0] ? "Concluir" : "Editar perfis");
         };
 
         btnEdit.setOnClickListener(v -> {
@@ -440,246 +637,105 @@ public class ProfilePickerHelper {
             renderRef[0].run();
         });
 
-        // ==================== SLIDESHOW LENTO E SUAVE DOS BANNERS EMBAIXO ====================
+        // ==================== SLIDESHOW LENTO E SUAVE (1º BANNER JÁ DECODIFICADO!) ====================
         final Handler slideHandler = new Handler(Looper.getMainLooper());
         final boolean[] alive = { true };
-        final List<String> bannerUrls = new ArrayList<>();
+        final List<String> bannerUrls = new ArrayList<>(cachedUrlsMem);
         final int[] curIdx = { 0 };
         final boolean[] useA = { true };
         final Runnable[] cycleTask = new Runnable[1];
 
         cycleTask[0] = () -> {
             if (!alive[0] || !dlg.isShowing() || bannerUrls.isEmpty()) return;
-            String nextUrl = bannerUrls.get(curIdx[0] % bannerUrls.size());
+            final String nextUrl = bannerUrls.get(curIdx[0] % bannerUrls.size());
             curIdx[0] = (curIdx[0] + 1) % bannerUrls.size();
 
-            ImageLoader.get(act).loadHeroWithCallback(nextUrl, bmp -> {
-                if (!alive[0] || !dlg.isShowing() || bmp == null) {
-                    if (alive[0] && dlg.isShowing()) slideHandler.postDelayed(cycleTask[0], 3500L);
-                    return;
-                }
-                ImageView inView = useA[0] ? imgA : imgB;
-                ImageView outView = useA[0] ? imgB : imgA;
-                useA[0] = !useA[0];
+            AppExecutors.io(() -> {
+                final Bitmap bmp = downloadBackdropRgb565(nextUrl);
+                slideHandler.post(() -> {
+                    if (!alive[0] || !dlg.isShowing()) return;
+                    if (bmp == null) {
+                        slideHandler.postDelayed(cycleTask[0], 3500L);
+                        return;
+                    }
+                    ImageView inView = useA[0] ? imgA : imgB;
+                    ImageView outView = useA[0] ? imgB : imgA;
+                    useA[0] = !useA[0];
 
-                inView.animate().cancel();
-                outView.animate().cancel();
-                inView.setImageBitmap(bmp);
-                inView.setAlpha(0f);
-                inView.setScaleX(1.0f);
-                inView.setScaleY(1.0f);
-                inView.bringToFront();
-                topBlend.bringToFront();
-                botBlend.bringToFront();
+                    inView.animate().cancel();
+                    outView.animate().cancel();
+                    inView.setImageBitmap(bmp);
+                    inView.setAlpha(0f);
+                    inView.setScaleX(1.0f);
+                    inView.setScaleY(1.0f);
+                    inView.bringToFront();
+                    topBlend.bringToFront();
+                    botBlend.bringToFront();
 
-                // Transição bem lenta e suave (1.8s crossfade independente + leve zoom panorâmico de 9s)
-                ObjectAnimator fadeIn = ObjectAnimator.ofFloat(inView, "alpha", 0f, 0.78f);
-                fadeIn.setDuration(1800L);
-                fadeIn.start();
-                inView.animate()
-                        .scaleX(1.06f)
-                        .scaleY(1.06f)
-                        .setDuration(9000L)
-                        .start();
-                ObjectAnimator fadeOut = ObjectAnimator.ofFloat(outView, "alpha", outView.getAlpha(), 0f);
-                fadeOut.setDuration(1800L);
-                fadeOut.start();
+                    ObjectAnimator fadeIn = ObjectAnimator.ofFloat(inView, "alpha", 0f, 0.78f);
+                    fadeIn.setDuration(1900L);
+                    fadeIn.start();
+                    inView.animate().scaleX(1.05f).scaleY(1.05f).setDuration(9500L).start();
 
-                slideHandler.postDelayed(cycleTask[0], 7500L);
-            });
-        };
+                    ObjectAnimator fadeOut = ObjectAnimator.ofFloat(outView, "alpha", outView.getAlpha(), 0f);
+                    fadeOut.setDuration(1900L);
+                    fadeOut.start();
 
-        // ==================== CAMADA 3: ANIMAÇÃO DE CARREGAMENTO (PRÉ-CARREGA 1º BANNER) ====================
-        final LinearLayout preloadOverlay = new LinearLayout(act);
-        preloadOverlay.setOrientation(LinearLayout.VERTICAL);
-        preloadOverlay.setGravity(Gravity.CENTER);
-        preloadOverlay.setBackgroundColor(Color.parseColor("#06080D"));
-        preloadOverlay.setClickable(true);
-
-        TextView loadBrand = new TextView(act);
-        loadBrand.setText("SURUBIM");
-        loadBrand.setTextColor(Color.parseColor("#E8BC66"));
-        loadBrand.setTextSize(17f);
-        loadBrand.setLetterSpacing(0.28f);
-        loadBrand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        preloadOverlay.addView(loadBrand, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        final LoadingRingView loadRing = new LoadingRingView(act);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34));
-        rlp.topMargin = dp(act, 20);
-        preloadOverlay.addView(loadRing, rlp);
-
-        root.addView(preloadOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        final ObjectAnimator ringSpin = ObjectAnimator.ofFloat(loadRing, "rotation", 0f, 360f);
-        ringSpin.setDuration(950L);
-        ringSpin.setRepeatCount(ObjectAnimator.INFINITE);
-        ringSpin.setInterpolator(new LinearInterpolator());
-
-        final boolean[] revealed = { false };
-        final Runnable[] revealFallback = new Runnable[1];
-
-        final java.util.function.Consumer<Bitmap> revealPicker = (firstBmp) -> {
-            if (!alive[0] || !dlg.isShowing() || revealed[0]) return;
-            revealed[0] = true;
-            if (revealFallback[0] != null) slideHandler.removeCallbacks(revealFallback[0]);
-
-            if (firstBmp != null) {
-                imgA.setImageBitmap(firstBmp);
-                imgA.setAlpha(0.78f);
-                imgA.setScaleX(1.0f);
-                imgA.setScaleY(1.0f);
-                imgA.bringToFront();
-                topBlend.bringToFront();
-                botBlend.bringToFront();
-                useA[0] = false;
-                imgA.animate().scaleX(1.06f).scaleY(1.06f).setDuration(9000L).start();
-                slideHandler.postDelayed(cycleTask[0], 7500L);
-            } else if (!bannerUrls.isEmpty()) {
-                slideHandler.post(cycleTask[0]);
-            }
-
-            pickerStage.setVisibility(View.VISIBLE);
-            pickerStage.animate().alpha(1f).setDuration(380L).start();
-            preloadOverlay.animate().alpha(0f).setDuration(320L).withEndAction(() -> {
-                ringSpin.cancel();
-                preloadOverlay.setVisibility(View.GONE);
-            }).start();
-        };
-
-        revealFallback[0] = () -> revealPicker.accept(null);
-
-        final Runnable startFirstBannerPreload = () -> {
-            if (!alive[0] || !dlg.isShowing() || revealed[0] || bannerUrls.isEmpty()) return;
-            String firstUrl = bannerUrls.get(0);
-            curIdx[0] = 1 % bannerUrls.size();
-            ImageLoader.get(act).loadHeroWithCallback(firstUrl, bmp -> {
-                if (!alive[0] || !dlg.isShowing() || revealed[0]) return;
-                revealPicker.accept(bmp);
+                    slideHandler.postDelayed(cycleTask[0], 8000L);
+                });
             });
         };
 
         dlg.setOnDismissListener(d -> {
             alive[0] = false;
-            ringSpin.cancel();
             slideHandler.removeCallbacksAndMessages(null);
             imgA.animate().cancel();
             imgB.animate().cancel();
-            pickerStage.animate().cancel();
-            preloadOverlay.animate().cancel();
+            content.animate().cancel();
         });
+
+        // Pinta o 1º banner já pré-carregado ANTES de dlg.show() (zero flash preto!)
+        if (preloadedFirstBmp != null && !preloadedFirstBmp.isRecycled()) {
+            imgA.setImageBitmap(preloadedFirstBmp);
+            imgA.setAlpha(0.78f);
+            useA[0] = false;
+            if (preloadedFirstUrl != null) {
+                for (int i = 0; i < bannerUrls.size(); i++) {
+                    if (bannerUrls.get(i).equals(preloadedFirstUrl)) {
+                        curIdx[0] = (i + 1) % bannerUrls.size();
+                        break;
+                    }
+                }
+            }
+        }
 
         dlg.setContentView(root);
         applyEdgeToEdgeWindow(dlg);
         dlg.show();
         renderRef[0].run();
-        ringSpin.start();
 
-        // Timeout de segurança (2.6s) para nunca travar em internet lenta ou offline
-        slideHandler.postDelayed(revealFallback[0], 2600L);
+        // Revelação suave da tela de perfis logo após a vinheta oficial
+        content.animate().alpha(1f).setDuration(380L).start();
 
-        // Pré-carrega o 1º banner antes de revelar os perfis; renova lista em segundo plano se TTL > 12h
-        List<String> cached = readCachedBanners(act);
-        if (!cached.isEmpty()) {
-            Collections.shuffle(cached);
-            bannerUrls.addAll(cached);
-            startFirstBannerPreload.run();
-        }
-        refreshBannersAsync(act, fresh -> {
-            if (!alive[0] || !dlg.isShowing() || fresh == null || fresh.isEmpty()) return;
-            boolean wasEmpty = bannerUrls.isEmpty();
-            bannerUrls.clear();
-            bannerUrls.addAll(fresh);
-            Collections.shuffle(bannerUrls);
-            if (wasEmpty) {
-                curIdx[0] = 0;
-                if (!revealed[0]) {
-                    startFirstBannerPreload.run();
-                } else {
+        if (preloadedFirstBmp != null && !preloadedFirstBmp.isRecycled()) {
+            imgA.animate().scaleX(1.05f).scaleY(1.05f).setDuration(9500L).start();
+            if (bannerUrls.size() > 1) {
+                slideHandler.postDelayed(cycleTask[0], 8000L);
+            }
+        } else if (!bannerUrls.isEmpty()) {
+            slideHandler.post(cycleTask[0]);
+        } else {
+            warmupBanners(act);
+            waitUntilBannerReady(act, 4500L, () -> {
+                if (!alive[0] || !dlg.isShowing()) return;
+                if (!cachedUrlsMem.isEmpty()) {
+                    bannerUrls.clear();
+                    bannerUrls.addAll(cachedUrlsMem);
+                    curIdx[0] = 0;
                     slideHandler.post(cycleTask[0]);
                 }
-            }
-        });
-    }
-
-    private interface BannerListCallback {
-        void onResult(List<String> urls);
-    }
-
-    private static List<String> readCachedBanners(Context ctx) {
-        List<String> out = new ArrayList<>();
-        try {
-            SharedPreferences sp = ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE);
-            String raw = sp.getString(KEY_URLS, "");
-            if (raw != null && !raw.isEmpty()) {
-                JSONArray arr = new JSONArray(raw);
-                for (int i = 0; i < arr.length(); i++) {
-                    String u = arr.optString(i, "");
-                    if (u.startsWith("http")) out.add(u);
-                }
-            }
-        } catch (Exception ignored) {}
-        return out;
-    }
-
-    private static void refreshBannersAsync(final Context ctx, final BannerListCallback cb) {
-        try {
-            SharedPreferences sp = ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE);
-            long ts = sp.getLong(KEY_TS, 0L);
-            if (ts > 0 && (System.currentTimeMillis() - ts) < BANNER_TTL_MS && !readCachedBanners(ctx).isEmpty()) {
-                return;
-            }
-        } catch (Exception ignored) {}
-
-        AppExecutors.io(() -> {
-            List<String> fetched = new ArrayList<>();
-            for (String key : TMDB_KEYS) {
-                HttpURLConnection conn = null;
-                try {
-                    URL url = new URL("https://api.themoviedb.org/3/trending/all/week?api_key=" + key + "&language=pt-BR");
-                    conn = (HttpURLConnection) url.openConnection();
-                    conn.setConnectTimeout(4500);
-                    conn.setReadTimeout(4500);
-                    conn.setRequestProperty("Accept", "application/json");
-                    if (conn.getResponseCode() == 200) {
-                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                        StringBuilder sb = new StringBuilder();
-                        String line;
-                        while ((line = br.readLine()) != null) sb.append(line);
-                        br.close();
-                        JSONObject json = new JSONObject(sb.toString());
-                        JSONArray res = json.optJSONArray("results");
-                        if (res != null) {
-                            for (int i = 0; i < res.length() && fetched.size() < 12; i++) {
-                                JSONObject item = res.optJSONObject(i);
-                                if (item == null) continue;
-                                String bp = item.optString("backdrop_path", "");
-                                if (bp != null && bp.startsWith("/") && !bp.equals("null")) {
-                                    fetched.add("https://image.tmdb.org/t/p/w780" + bp);
-                                }
-                            }
-                        }
-                        if (!fetched.isEmpty()) break;
-                    }
-                } catch (Exception ignored) {
-                } finally {
-                    if (conn != null) conn.disconnect();
-                }
-            }
-            if (!fetched.isEmpty()) {
-                try {
-                    JSONArray arr = new JSONArray();
-                    for (String u : fetched) arr.put(u);
-                    ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE).edit()
-                            .putString(KEY_URLS, arr.toString())
-                            .putLong(KEY_TS, System.currentTimeMillis())
-                            .apply();
-                } catch (Exception ignored) {}
-                new Handler(Looper.getMainLooper()).post(() -> cb.onResult(fetched));
-            }
-        });
+            });
+        }
     }
 
     private static void showEditProfileDialog(final Activity act, final ProfileManager.Profile pr, final Runnable onSaved) {

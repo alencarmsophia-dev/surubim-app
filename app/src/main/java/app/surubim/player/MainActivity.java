@@ -179,14 +179,14 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
         buildUi();
         if (ProfileManager.hasDualProfiles(this)) {
-            maybeShowProfilePicker();
+            ProfilePickerHelper.warmupBanners(this);
         }
         checkExpiryWarning();
         checkVersionAsync();
         checkMobileUpdateAsync();
         loadHomeContent();
         handlePairDeepLink(getIntent());
-        CloudSyncHelper.pullAsync(this, () -> { loadHomeContent(); maybeShowProfilePicker(); });
+        CloudSyncHelper.pullAsync(this, () -> { loadHomeContent(); if (startupCurtainDismissed) maybeShowProfilePicker(); else if (ProfileManager.hasDualProfiles(this)) ProfilePickerHelper.warmupBanners(this); });
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
     }
@@ -1614,6 +1614,21 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void dismissStartupCurtain() {
         if (startupCurtainDismissed || startupCurtain == null) return;
         startupCurtainDismissed = true;
+        if (!profilePickedThisSession && ProfileManager.hasDualProfiles(this)) {
+            // Aguarda suavemente na própria vinheta oficial (até +3.5s se necessário) até o 1º banner estar pronto em RAM
+            ProfilePickerHelper.waitUntilBannerReady(this, 3500L, () -> {
+                if (isFinishing() || isDestroyed()) return;
+                profilePickedThisSession = true;
+                ProfilePickerHelper.showPickerDialog(this, this::loadHomeContent);
+                handler.postDelayed(() -> {
+                    if (startupCurtain == null) return;
+                    View iv = startupCurtain.findViewWithTag("sb_intro_view");
+                    if (iv instanceof SurubimIntroView) ((SurubimIntroView) iv).stopIntro();
+                    startupCurtain.setVisibility(View.GONE);
+                }, 260);
+            });
+            return;
+        }
         startupCurtain.animate().alpha(0f).scaleX(1.04f).scaleY(1.04f).setDuration(420).withEndAction(() -> {
             View iv = startupCurtain.findViewWithTag("sb_intro_view");
             if (iv instanceof SurubimIntroView) ((SurubimIntroView) iv).stopIntro();
