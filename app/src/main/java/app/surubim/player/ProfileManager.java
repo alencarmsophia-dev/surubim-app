@@ -25,7 +25,7 @@ public class ProfileManager {
     }
 
     public static final String[] COLORS = { "gold", "sapphire", "emerald", "ruby", "amethyst" };
-    public static final String[] AVATARS = { "", "astro", "cat", "fox", "robot", "lion", "owl" };
+    public static final String[] AVATARS = { "lion", "astro", "cat", "fox", "robot", "owl", "mono" };
 
     private static final Pattern PATH_CREDS = Pattern.compile(
             "^(https?://[^/?#\\s]+/(?:(?:live|movie|series|timeshift)/)?)([^/?#]+)/([^/?#]+)(/.*)$",
@@ -214,12 +214,18 @@ if (!p.user.isEmpty() && !p.pass.isEmpty()) out.add(p);
         return out;
     }
 
+    public static String defaultAvatarFor(String profileId) {
+        return "p2".equals(profileId) ? "astro" : "lion";
+    }
+
     public static String getAvatarId(Context ctx, String profileId) {
-        if (ctx == null || profileId == null || profileId.isEmpty()) return "";
+        String def = defaultAvatarFor(profileId);
+        if (ctx == null || profileId == null || profileId.isEmpty()) return def;
         try {
-            return ApiClient.prefs(ctx).getString("prof_avatar_" + profileId, "");
+            String saved = ApiClient.prefs(ctx).getString("prof_avatar_" + profileId, "");
+            return (saved == null || saved.isEmpty()) ? def : saved;
         } catch (Exception e) {
-            return "";
+            return def;
         }
     }
 

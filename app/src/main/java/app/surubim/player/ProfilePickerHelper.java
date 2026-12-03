@@ -59,7 +59,7 @@ import java.util.Map;
 public class ProfilePickerHelper {
 
     private static final String PREF_BANNERS = "surubim_profile_banners";
-    private static final String KEY_URLS = "urls_json";
+    private static final String KEY_URLS = "urls_hd_json";
     private static final String KEY_TS = "urls_ts";
     private static final long BANNER_TTL_MS = 12L * 60L * 60L * 1000L;
     private static final String[] TMDB_KEYS = {
@@ -133,7 +133,7 @@ public class ProfilePickerHelper {
                 if (b != null && !b.isRecycled()) return b;
                 try {
                     BitmapFactory.Options opts = new BitmapFactory.Options();
-                    opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                    opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
                     b = BitmapFactory.decodeResource(ctx.getResources(), resId, opts);
                     if (b != null) AVATAR_BMP_CACHE.put(id, b);
                     return b;
@@ -339,7 +339,7 @@ public class ProfilePickerHelper {
                             if (item == null) continue;
                             String bp = item.optString("backdrop_path", "");
                             if (bp != null && !bp.isEmpty() && !"null".equals(bp)) {
-                                fetched.add("https://image.tmdb.org/t/p/w780" + bp);
+                                fetched.add("https://image.tmdb.org/t/p/w1280" + bp);
                             }
                         }
                     }
@@ -373,7 +373,7 @@ public class ProfilePickerHelper {
             if (c.getResponseCode() != 200) return null;
             InputStream is = c.getInputStream();
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
             is.close();
             return bmp;
@@ -504,31 +504,34 @@ public class ProfilePickerHelper {
 
         final LinearLayout profilesRow = new LinearLayout(act);
         profilesRow.setOrientation(LinearLayout.HORIZONTAL);
-        profilesRow.setGravity(Gravity.CENTER);
+        profilesRow.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
         profilesRow.setClipChildren(false);
         profilesRow.setClipToPadding(false);
         content.addView(profilesRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final boolean[] editMode = { false };
-        final Button btnEdit = new Button(act);
+        final TextView btnEdit = new TextView(act);
         btnEdit.setText("Editar perfis");
-        btnEdit.setAllCaps(false);
-        btnEdit.setTextColor(Color.parseColor("#DCE3F0"));
-        btnEdit.setTextSize(13.5f);
-        btnEdit.setPadding(dp(act, 26), 0, dp(act, 26), 0);
+        btnEdit.setTextColor(Color.parseColor("#CBD5E1"));
+        btnEdit.setTextSize(13f);
+        btnEdit.setLetterSpacing(0.06f);
+        btnEdit.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        btnEdit.setGravity(Gravity.CENTER);
+        btnEdit.setPadding(dp(act, 22), dp(act, 9), dp(act, 22), dp(act, 9));
+        btnEdit.setClickable(true);
         btnEdit.setFocusable(true);
         if (Build.VERSION.SDK_INT >= 26) btnEdit.setDefaultFocusHighlightEnabled(false);
 
         GradientDrawable ghostPill = new GradientDrawable();
-        ghostPill.setColor(Color.parseColor("#1AFFFFFF"));
+        ghostPill.setColor(Color.parseColor("#14FFFFFF"));
         ghostPill.setCornerRadius(dp(act, 99));
-        ghostPill.setStroke(dp(act, 1), Color.parseColor("#33FFFFFF"));
+        ghostPill.setStroke(dp(act, 1), Color.parseColor("#2BFFFFFF"));
         btnEdit.setBackground(ghostPill);
 
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 38));
-        elp.topMargin = dp(act, 34);
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.topMargin = dp(act, 28);
         content.addView(btnEdit, elp);
 
         final Runnable[] renderRef = new Runnable[1];
@@ -552,56 +555,43 @@ public class ProfilePickerHelper {
                 item.setClipToPadding(false);
                 if (Build.VERSION.SDK_INT >= 26) item.setDefaultFocusHighlightEnabled(false);
 
-                // Halo suave apenas no perfil ativo ou modo edição
-                FrameLayout avWrap = new FrameLayout(act);
-                avWrap.setPadding(dp(act, 4), dp(act, 4), dp(act, 4), dp(act, 4));
-                if (isActive || editMode[0]) {
-                    GradientDrawable halo = new GradientDrawable();
-                    halo.setShape(GradientDrawable.OVAL);
-                    halo.setColor(Color.TRANSPARENT);
-                    halo.setStroke(dp(act, 2), editMode[0] ? Color.parseColor("#E8BC66") : ProfileManager.primaryColor(pr.color));
-                    avWrap.setBackground(halo);
-                }
-
+                // Avatar circular único limpo (sem anel duplo!)
                 AvatarCrestView avatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
-                avWrap.addView(avatar, new FrameLayout.LayoutParams(dp(act, 96), dp(act, 96), Gravity.CENTER));
-                item.addView(avWrap, new LinearLayout.LayoutParams(dp(act, 104), dp(act, 104)));
+                avatar.setAlpha((isActive || editMode[0]) ? 1.0f : 0.86f);
+                LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(act, 98), dp(act, 98));
+                avLp.gravity = Gravity.CENTER_HORIZONTAL;
+                item.addView(avatar, avLp);
 
                 TextView tvName = new TextView(act);
                 tvName.setText(pr.name);
-                tvName.setTextColor(Color.parseColor("#F8FAFC"));
-                tvName.setTextSize(17f);
+                tvName.setGravity(Gravity.CENTER);
+                tvName.setTextColor(Color.parseColor((isActive || editMode[0]) ? "#F8FAFC" : "#CBD5E1"));
+                tvName.setTextSize(16.5f);
                 tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                tvName.setPadding(0, dp(act, 14), 0, dp(act, 6));
+                tvName.setPadding(0, dp(act, 12), 0, dp(act, 6));
                 tvName.setShadowLayer(8f, 0f, 2f, Color.parseColor("#AA000000"));
-                item.addView(tvName);
+                LinearLayout.LayoutParams nmLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                nmLp.gravity = Gravity.CENTER_HORIZONTAL;
+                item.addView(tvName, nmLp);
 
-                if (editMode[0]) {
+                if (editMode[0] || isActive) {
                     TextView tag = new TextView(act);
-                    tag.setText("EDITAR");
+                    tag.setText(editMode[0] ? "EDITAR" : "ATIVO");
+                    tag.setGravity(Gravity.CENTER);
                     tag.setTextColor(Color.parseColor("#E8BC66"));
-                    tag.setTextSize(10.5f);
-                    tag.setLetterSpacing(0.14f);
-                    tag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    tag.setPadding(dp(act, 10), dp(act, 3), dp(act, 10), dp(act, 3));
-                    GradientDrawable tagBg = new GradientDrawable();
-                    tagBg.setColor(Color.parseColor("#26E8BC66"));
-                    tagBg.setCornerRadius(dp(act, 99));
-                    tag.setBackground(tagBg);
-                    item.addView(tag);
-                } else if (isActive) {
-                    TextView tag = new TextView(act);
-                    tag.setText("ATIVO");
-                    tag.setTextColor(Color.parseColor("#E8BC66"));
-                    tag.setTextSize(10f);
+                    tag.setTextSize(9.5f);
                     tag.setLetterSpacing(0.16f);
                     tag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                     tag.setPadding(dp(act, 10), dp(act, 3), dp(act, 10), dp(act, 3));
                     GradientDrawable tagBg = new GradientDrawable();
-                    tagBg.setColor(Color.parseColor("#22D9A441"));
+                    tagBg.setColor(Color.parseColor("#24D9A441"));
                     tagBg.setCornerRadius(dp(act, 99));
                     tag.setBackground(tagBg);
-                    item.addView(tag);
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    tLp.gravity = Gravity.CENTER_HORIZONTAL;
+                    item.addView(tag, tLp);
                 }
 
                 item.setOnTouchListener((v, ev) -> {
@@ -814,7 +804,7 @@ public class ProfilePickerHelper {
         lblAvatar.setPadding(0, dp(act, 16), 0, dp(act, 10));
         box.addView(lblAvatar);
 
-        final String[] pickedAvatar = { pr.avatar != null ? pr.avatar : "" };
+        final String[] pickedAvatar = { (pr.avatar != null && !pr.avatar.isEmpty()) ? pr.avatar : ProfileManager.defaultAvatarFor(pr.id) };
         HorizontalScrollView avScroll = new HorizontalScrollView(act);
         avScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout avRow = new LinearLayout(act);
