@@ -163,6 +163,37 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private final FrameLayout[] navPills = new FrameLayout[5];
     private final ImageView[] navIcons = new ImageView[5];
     private final TextView[] navLabels = new TextView[5];
+    private final java.util.List<FrameLayout> topProfileBtns = new java.util.ArrayList<>();
+
+    private FrameLayout makeTopProfileBtn() {
+        FrameLayout btn = new FrameLayout(this);
+        btn.setOnClickListener(v -> ProfileSheetHelper.show(this));
+        topProfileBtns.add(btn);
+        bindProfileBtn(btn, ProfileManager.getActiveProfile(this));
+        return btn;
+    }
+
+    private void bindProfileBtn(FrameLayout btn, ProfileManager.Profile ap) {
+        if (btn == null) return;
+        btn.removeAllViews();
+        if (ap != null) {
+            btn.setBackground(null);
+            ProfilePickerHelper.AvatarCrestView av = new ProfilePickerHelper.AvatarCrestView(this, ap.color, ap.name, ap.avatar);
+            btn.addView(av, new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER));
+        } else {
+            btn.setBackgroundResource(R.drawable.bg_avatar);
+            ImageView ic = new ImageView(this);
+            ic.setImageResource(R.drawable.ic_profile);
+            btn.addView(ic, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
+        }
+    }
+
+    public void refreshTopProfileAvatars() {
+        ProfileManager.Profile ap = ProfileManager.getActiveProfile(this);
+        for (FrameLayout btn : topProfileBtns) {
+            bindProfileBtn(btn, ap);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -234,6 +265,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.postDelayed(heroTick, 6500);
         handler.postDelayed(noticePollTick, 600000);
         if (activeTab == 4) refreshDownloads();
+        refreshTopProfileAvatars();
         maybeShowExpiryReminder();
     }
 
@@ -437,12 +469,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         sblp.rightMargin = dp(10);
         topBar.addView(searchBtn, sblp);
 
-        FrameLayout avatarBtn = new FrameLayout(this);
-        avatarBtn.setBackgroundResource(R.drawable.bg_avatar);
-        ImageView icProf = new ImageView(this);
-        icProf.setImageResource(R.drawable.ic_profile);
-        avatarBtn.addView(icProf, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
-        avatarBtn.setOnClickListener(v -> ProfileSheetHelper.show(this));
+        FrameLayout avatarBtn = makeTopProfileBtn();
         topBar.addView(avatarBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
         hero.addView(topBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
@@ -632,6 +659,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void loadHomeContent() {
+        refreshTopProfileAvatars();
         AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
             List<CatalogDb.Item> cont = filterAdultItems(db.getContinueAll(12));
@@ -986,12 +1014,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         sblp.rightMargin = dp(10);
         hdr.addView(sBtn, sblp);
 
-        FrameLayout pBtn = new FrameLayout(this);
-        pBtn.setBackgroundResource(R.drawable.bg_avatar);
-        ImageView icP = new ImageView(this);
-        icP.setImageResource(R.drawable.ic_profile);
-        pBtn.addView(icP, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
-        pBtn.setOnClickListener(v -> ProfileSheetHelper.show(this));
+        FrameLayout pBtn = makeTopProfileBtn();
         btnCleanDl = new TextView(this);
         btnCleanDl.setText("Limpar concluídos");
         btnCleanDl.setTextColor(Color.parseColor("#D9A441"));
@@ -1656,12 +1679,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         sblp.rightMargin = dp(10);
         hdr.addView(sBtn, sblp);
 
-        FrameLayout prof = new FrameLayout(this);
-        prof.setBackgroundResource(R.drawable.bg_avatar);
-        ImageView icP = new ImageView(this);
-        icP.setImageResource(R.drawable.ic_profile);
-        prof.addView(icP, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
-        prof.setOnClickListener(v -> ProfileSheetHelper.show(this));
+        FrameLayout prof = makeTopProfileBtn();
         hdr.addView(prof, new LinearLayout.LayoutParams(dp(38), dp(38)));
         wrap.addView(hdr);
 
@@ -1781,12 +1799,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tCol.addView(tvDlStorage);
         hdr.addView(tCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        FrameLayout pBtn = new FrameLayout(this);
-        pBtn.setBackgroundResource(R.drawable.bg_avatar);
-        ImageView icP = new ImageView(this);
-        icP.setImageResource(R.drawable.ic_profile);
-        pBtn.addView(icP, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
-        pBtn.setOnClickListener(v -> ProfileSheetHelper.show(this));
+        FrameLayout pBtn = makeTopProfileBtn();
         hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
         wrap.addView(hdr);
 

@@ -116,6 +116,7 @@ public class ProfileSheetHelper {
             addRow(act, group, R.drawable.ic_profile, "Trocar Perfil (" + curNm + ")", "Alternar entre perfis ou editar nome e cor", true, v -> {
                 dlg.dismiss();
                 ProfilePickerHelper.showPickerDialog(act, () -> {
+                    if (act instanceof MainActivity) ((MainActivity) act).refreshTopProfileAvatars();
                     if (act instanceof MainActivity) act.recreate();
                 });
             });
