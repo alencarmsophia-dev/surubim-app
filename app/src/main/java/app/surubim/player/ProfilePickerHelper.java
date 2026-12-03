@@ -31,6 +31,8 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.text.TextUtils;
+import android.widget.ScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -422,10 +424,15 @@ public class ProfilePickerHelper {
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#05070C"));
 
-        // ==================== CAMADA 1: BANNER ATMOSFÉRICO CONTÍNUO (66% INFERIORES) ====================
-        // Sem linha de corte e sem buraco preto no meio — degradê orgânico de 6 paradas sob os perfis
-        int screenH = act.getResources().getDisplayMetrics().heightPixels;
-        int bannerH = Math.max(dp(act, 360), Math.round(screenH * 0.66f));
+        // ==================== CAMADA 1: BANNER ATMOSFÉRICO RESPONSIVO (RETRATO / PAISAGEM / TABLET) ====================
+        final android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
+        final int screenW = dm.widthPixels;
+        final int screenH = dm.heightPixels;
+        final float screenWDp = screenW / Math.max(1f, dm.density);
+        final boolean isLandscape = screenW > screenH;
+        final boolean isCompact = !isLandscape && screenWDp < 350f;
+        final boolean isTablet = Math.min(screenW, screenH) / Math.max(1f, dm.density) >= 560f;
+        final int bannerH = isLandscape ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(dp(act, 280), Math.round(screenH * 0.64f));
 
         final FrameLayout bannerStage = new FrameLayout(act);
         bannerStage.setClickable(false);
@@ -445,7 +452,7 @@ public class ProfilePickerHelper {
 
         final View topBlend = new View(act);
         topBlend.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
+                isLandscape ? GradientDrawable.Orientation.LEFT_RIGHT : GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
                         Color.parseColor("#FF05070C"),
                         Color.parseColor("#F705070C"),
@@ -455,8 +462,13 @@ public class ProfilePickerHelper {
                         Color.parseColor("#0005070C")
                 }
         ));
-        bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.66f), Gravity.TOP));
+        if (isLandscape) {
+            bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
+                    Math.round(screenW * 0.62f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
+        } else {
+            bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.66f), Gravity.TOP));
+        }
 
         final View botBlend = new View(act);
         botBlend.setBackground(new GradientDrawable(
@@ -467,20 +479,28 @@ public class ProfilePickerHelper {
                         Color.parseColor("#0004060A")
                 }
         ));
+        int botH = isLandscape ? Math.round(screenH * 0.30f) : Math.round(bannerH * 0.24f);
         bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.24f), Gravity.BOTTOM));
+                ViewGroup.LayoutParams.MATCH_PARENT, botH, Gravity.BOTTOM));
 
         root.addView(bannerStage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.BOTTOM));
 
-        // ==================== CAMADA 2: LAYOUT LIMPO E MODERNO DE PERFIS (SEM CAIXOTES!) ====================
+        // ==================== CAMADA 2: LAYOUT RESPONSIVO DE PERFIS (320dp A TABLET / PAISAGEM) ====================
+        ScrollView contentScroll = new ScrollView(act);
+        contentScroll.setFillViewport(true);
+        contentScroll.setVerticalScrollBarEnabled(false);
+
         final LinearLayout content = new LinearLayout(act);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER_HORIZONTAL);
-        int topPad = getStatusBarHeight(act) + dp(act, 36);
-        content.setPadding(dp(act, 24), topPad, dp(act, 24), dp(act, 24));
+        content.setGravity(isLandscape ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER_HORIZONTAL);
+        int sidePad = dp(act, isLandscape ? 44 : (isCompact ? 14 : 24));
+        int topPad = isLandscape ? dp(act, 24) : (getStatusBarHeight(act) + dp(act, isCompact ? 20 : 36));
+        content.setPadding(sidePad, topPad, sidePad, dp(act, 24));
         content.setAlpha(0f);
-        root.addView(content, new FrameLayout.LayoutParams(
+        contentScroll.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(contentScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Marca SURUBIM minimalista no topo
@@ -555,18 +575,21 @@ public class ProfilePickerHelper {
                 item.setClipToPadding(false);
                 if (Build.VERSION.SDK_INT >= 26) item.setDefaultFocusHighlightEnabled(false);
 
-                // Avatar circular único limpo (sem anel duplo!)
+                // Avatar circular único limpo e proporcional (320dp -> Tablet)
+                int avDp = isTablet ? 112 : (isCompact ? 80 : (isLandscape ? 88 : 98));
                 AvatarCrestView avatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
                 avatar.setAlpha((isActive || editMode[0]) ? 1.0f : 0.86f);
-                LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(act, 98), dp(act, 98));
+                LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(act, avDp), dp(act, avDp));
                 avLp.gravity = Gravity.CENTER_HORIZONTAL;
                 item.addView(avatar, avLp);
 
                 TextView tvName = new TextView(act);
                 tvName.setText(pr.name);
                 tvName.setGravity(Gravity.CENTER);
+                tvName.setMaxLines(1);
+                tvName.setEllipsize(TextUtils.TruncateAt.END);
                 tvName.setTextColor(Color.parseColor((isActive || editMode[0]) ? "#F8FAFC" : "#CBD5E1"));
-                tvName.setTextSize(16.5f);
+                tvName.setTextSize(isCompact ? 15f : 16.5f);
                 tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                 tvName.setPadding(0, dp(act, 12), 0, dp(act, 6));
                 tvName.setShadowLayer(8f, 0f, 2f, Color.parseColor("#AA000000"));
@@ -613,9 +636,11 @@ public class ProfilePickerHelper {
                     }
                 });
 
+                int itemDp = isTablet ? 156 : (isCompact ? 114 : (isLandscape ? 124 : 136));
+                int gapDp = isTablet ? 32 : (isCompact ? 12 : 24);
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                        dp(act, 136), ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (i > 0) ilp.leftMargin = dp(act, 24);
+                        dp(act, itemDp), ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) ilp.leftMargin = dp(act, gapDp);
                 profilesRow.addView(item, ilp);
             }
             heading.setText(editMode[0] ? "Toque no perfil para editar" : "Quem está assistindo?");
@@ -761,7 +786,8 @@ public class ProfilePickerHelper {
         inBg.setCornerRadius(dp(act, 12));
         inBg.setStroke(dp(act, 1), Color.parseColor("#2E3B56"));
         etName.setBackground(inBg);
-        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(dp(act, 268), dp(act, 46));
+        int modalFieldW = Math.min(dp(act, 300), Math.max(dp(act, 210), act.getResources().getDisplayMetrics().widthPixels - dp(act, 92)));
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(modalFieldW, dp(act, 46));
         inLp.topMargin = dp(act, 14);
         box.addView(etName, inLp);
 
@@ -850,7 +876,7 @@ public class ProfilePickerHelper {
             if (i == ProfileManager.AVATARS.length - 1) refreshAvBorders.run();
         }
         avScroll.addView(avRow);
-        box.addView(avScroll, new LinearLayout.LayoutParams(dp(act, 280), ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(avScroll, new LinearLayout.LayoutParams(modalFieldW, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout btnRow = new LinearLayout(act);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -889,7 +915,10 @@ public class ProfilePickerHelper {
         btnRow.addView(btnOk, okLp);
         box.addView(btnRow, brlp);
 
-        ed.setContentView(box);
+        ScrollView edScroll = new ScrollView(act);
+        edScroll.setVerticalScrollBarEnabled(false);
+        edScroll.addView(box);
+        ed.setContentView(edScroll);
         if (ed.getWindow() != null) ed.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         ed.show();
     }
