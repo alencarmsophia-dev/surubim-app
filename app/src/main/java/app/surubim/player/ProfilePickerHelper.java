@@ -61,7 +61,7 @@ import java.util.Map;
 public class ProfilePickerHelper {
 
     private static final String PREF_BANNERS = "surubim_profile_banners";
-    private static final String KEY_URLS = "urls_hd_json";
+    private static final String KEY_URLS = "urls_hd_rel_json";
     private static final String KEY_TS = "urls_ts";
     private static final long BANNER_TTL_MS = 12L * 60L * 60L * 1000L;
     private static final String[] TMDB_KEYS = {
@@ -319,38 +319,54 @@ public class ProfilePickerHelper {
 
     private static List<String> fetchBannersFromTmdb(Context ctx) {
         List<String> fetched = new ArrayList<>();
+        String todayStr = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
         for (String key : TMDB_KEYS) {
-            HttpURLConnection c = null;
-            try {
-                URL u = new URL("https://api.themoviedb.org/3/trending/all/week?language=pt-BR&api_key=" + key);
-                c = (HttpURLConnection) u.openConnection();
-                c.setConnectTimeout(4500);
-                c.setReadTimeout(4500);
-                c.setRequestProperty("Accept", "application/json");
-                if (c.getResponseCode() == 200) {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    br.close();
-                    JSONObject json = new JSONObject(sb.toString());
-                    JSONArray res = json.optJSONArray("results");
-                    if (res != null) {
-                        for (int i = 0; i < res.length() && fetched.size() < 10; i++) {
-                            JSONObject item = res.optJSONObject(i);
-                            if (item == null) continue;
-                            String bp = item.optString("backdrop_path", "");
-                            if (bp != null && !bp.isEmpty() && !"null".equals(bp)) {
-                                fetched.add("https://image.tmdb.org/t/p/w1280" + bp);
+            for (int page = 1; page <= 2 && fetched.size() < 10; page++) {
+                HttpURLConnection c = null;
+                try {
+                    URL u = new URL("https://api.themoviedb.org/3/trending/all/week?language=pt-BR&page=" + page + "&api_key=" + key);
+                    c = (HttpURLConnection) u.openConnection();
+                    c.setConnectTimeout(4500);
+                    c.setReadTimeout(4500);
+                    c.setRequestProperty("Accept", "application/json");
+                    if (c.getResponseCode() == 200) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                        JSONObject json = new JSONObject(sb.toString());
+                        JSONArray res = json.optJSONArray("results");
+                        if (res != null) {
+                            for (int i = 0; i < res.length() && fetched.size() < 10; i++) {
+                                JSONObject item = res.optJSONObject(i);
+                                if (item == null) continue;
+                                String mt = item.optString("media_type", "movie");
+                                if ("person".equals(mt)) continue;
+                                // Bloqueia qualquer título ainda não lançado ou sem votos reais
+                                String dateRaw = "tv".equals(mt)
+                                        ? item.optString("first_air_date", "")
+                                        : item.optString("release_date", "");
+                                if (dateRaw == null || dateRaw.length() < 10) continue;
+                                if (dateRaw.substring(0, 10).compareTo(todayStr) > 0) continue;
+                                if (item.optInt("vote_count", 0) < 25) continue;
+                                String bp = item.optString("backdrop_path", "");
+                                if (bp != null && !bp.isEmpty() && !"null".equals(bp)) {
+                                    String fullUrl = "https://image.tmdb.org/t/p/w1280" + bp;
+                                    if (!fetched.contains(fullUrl)) fetched.add(fullUrl);
+                                }
                             }
                         }
+                    } else {
+                        break;
                     }
-                    if (!fetched.isEmpty()) break;
+                } catch (Exception ignored) {
+                    break;
+                } finally {
+                    if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
                 }
-            } catch (Exception ignored) {
-            } finally {
-                if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
             }
+            if (!fetched.isEmpty()) break;
         }
         if (!fetched.isEmpty() && ctx != null) {
             try {
