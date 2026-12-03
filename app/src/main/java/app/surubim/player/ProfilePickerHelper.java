@@ -1,6 +1,7 @@
 package app.surubim.player;
 
 import android.animation.ObjectAnimator;
+import android.view.animation.LinearInterpolator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -137,6 +138,34 @@ public class ProfilePickerHelper {
         }
     }
 
+    private static class LoadingRingView extends View {
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF oval = new RectF();
+
+        LoadingRingView(Context ctx) {
+            super(ctx);
+            trackPaint.setStyle(Paint.Style.STROKE);
+            trackPaint.setColor(Color.parseColor("#24FFFFFF"));
+            arcPaint.setStyle(Paint.Style.STROKE);
+            arcPaint.setStrokeCap(Paint.Cap.ROUND);
+            arcPaint.setColor(Color.parseColor("#E8BC66"));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float stroke = Math.max(2.5f, Math.min(w, h) * 0.08f);
+            trackPaint.setStrokeWidth(stroke);
+            arcPaint.setStrokeWidth(stroke);
+            float pad = stroke * 0.8f;
+            oval.set(pad, pad, w - pad, h - pad);
+            canvas.drawArc(oval, 0f, 360f, false, trackPaint);
+            canvas.drawArc(oval, -90f, 115f, false, arcPaint);
+        }
+    }
+
     private static void applyEdgeToEdgeWindow(Dialog dlg) {
         Window w = dlg.getWindow();
         if (w == null) return;
@@ -174,6 +203,13 @@ public class ProfilePickerHelper {
 
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#06080D"));
+
+        // Palco completo do seletor (banner + perfis), revelado suavemente só após o 1º banner carregar
+        final FrameLayout pickerStage = new FrameLayout(act);
+        pickerStage.setAlpha(0f);
+        pickerStage.setVisibility(View.INVISIBLE);
+        root.addView(pickerStage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // ==================== CAMADA 1: BANNER CINEMATOGRÁFICO MESCLADO EMBAIXO ====================
         // Sem texto, sem botões, sem bordas quadradas — degradê suave conectando ao fundo obsidian
@@ -224,7 +260,7 @@ public class ProfilePickerHelper {
         bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.28f), Gravity.BOTTOM));
 
-        root.addView(bannerStage, new FrameLayout.LayoutParams(
+        pickerStage.addView(bannerStage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.BOTTOM));
 
         // ==================== CAMADA 2: CONTEÚDO DOS PERFIS (ACIMA DO BANNER) ====================
@@ -233,7 +269,7 @@ public class ProfilePickerHelper {
         content.setGravity(Gravity.CENTER_HORIZONTAL);
         int topPad = getStatusBarHeight(act) + dp(act, 30);
         content.setPadding(dp(act, 20), topPad, dp(act, 20), dp(act, 24));
-        root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pickerStage.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout brandRow = new LinearLayout(act);
         brandRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -387,24 +423,103 @@ public class ProfilePickerHelper {
             });
         };
 
+        // ==================== CAMADA 3: ANIMAÇÃO DE CARREGAMENTO (PRÉ-CARREGA 1º BANNER) ====================
+        final LinearLayout preloadOverlay = new LinearLayout(act);
+        preloadOverlay.setOrientation(LinearLayout.VERTICAL);
+        preloadOverlay.setGravity(Gravity.CENTER);
+        preloadOverlay.setBackgroundColor(Color.parseColor("#06080D"));
+        preloadOverlay.setClickable(true);
+
+        TextView loadBrand = new TextView(act);
+        loadBrand.setText("SURUBIM");
+        loadBrand.setTextColor(Color.parseColor("#E8BC66"));
+        loadBrand.setTextSize(17f);
+        loadBrand.setLetterSpacing(0.28f);
+        loadBrand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        preloadOverlay.addView(loadBrand, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final LoadingRingView loadRing = new LoadingRingView(act);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34));
+        rlp.topMargin = dp(act, 20);
+        preloadOverlay.addView(loadRing, rlp);
+
+        root.addView(preloadOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final ObjectAnimator ringSpin = ObjectAnimator.ofFloat(loadRing, "rotation", 0f, 360f);
+        ringSpin.setDuration(950L);
+        ringSpin.setRepeatCount(ObjectAnimator.INFINITE);
+        ringSpin.setInterpolator(new LinearInterpolator());
+
+        final boolean[] revealed = { false };
+        final Runnable[] revealFallback = new Runnable[1];
+
+        final java.util.function.Consumer<Bitmap> revealPicker = (firstBmp) -> {
+            if (!alive[0] || !dlg.isShowing() || revealed[0]) return;
+            revealed[0] = true;
+            if (revealFallback[0] != null) slideHandler.removeCallbacks(revealFallback[0]);
+
+            if (firstBmp != null) {
+                imgA.setImageBitmap(firstBmp);
+                imgA.setAlpha(0.78f);
+                imgA.setScaleX(1.0f);
+                imgA.setScaleY(1.0f);
+                imgA.bringToFront();
+                topBlend.bringToFront();
+                botBlend.bringToFront();
+                useA[0] = false;
+                imgA.animate().scaleX(1.06f).scaleY(1.06f).setDuration(9000L).start();
+                slideHandler.postDelayed(cycleTask[0], 7500L);
+            } else if (!bannerUrls.isEmpty()) {
+                slideHandler.post(cycleTask[0]);
+            }
+
+            pickerStage.setVisibility(View.VISIBLE);
+            pickerStage.animate().alpha(1f).setDuration(380L).start();
+            preloadOverlay.animate().alpha(0f).setDuration(320L).withEndAction(() -> {
+                ringSpin.cancel();
+                preloadOverlay.setVisibility(View.GONE);
+            }).start();
+        };
+
+        revealFallback[0] = () -> revealPicker.accept(null);
+
+        final Runnable startFirstBannerPreload = () -> {
+            if (!alive[0] || !dlg.isShowing() || revealed[0] || bannerUrls.isEmpty()) return;
+            String firstUrl = bannerUrls.get(0);
+            curIdx[0] = 1 % bannerUrls.size();
+            ImageLoader.get(act).loadHeroWithCallback(firstUrl, bmp -> {
+                if (!alive[0] || !dlg.isShowing() || revealed[0]) return;
+                revealPicker.accept(bmp);
+            });
+        };
+
         dlg.setOnDismissListener(d -> {
             alive[0] = false;
+            ringSpin.cancel();
             slideHandler.removeCallbacksAndMessages(null);
             imgA.animate().cancel();
             imgB.animate().cancel();
+            pickerStage.animate().cancel();
+            preloadOverlay.animate().cancel();
         });
 
         dlg.setContentView(root);
         applyEdgeToEdgeWindow(dlg);
         dlg.show();
         renderRef[0].run();
+        ringSpin.start();
 
-        // Carrega cache instantâneo (0ms!) e renova em segundo plano se necessário
+        // Timeout de segurança (2.6s) para nunca travar em internet lenta ou offline
+        slideHandler.postDelayed(revealFallback[0], 2600L);
+
+        // Pré-carrega o 1º banner antes de revelar os perfis; renova lista em segundo plano se TTL > 12h
         List<String> cached = readCachedBanners(act);
         if (!cached.isEmpty()) {
             Collections.shuffle(cached);
             bannerUrls.addAll(cached);
-            slideHandler.post(cycleTask[0]);
+            startFirstBannerPreload.run();
         }
         refreshBannersAsync(act, fresh -> {
             if (!alive[0] || !dlg.isShowing() || fresh == null || fresh.isEmpty()) return;
@@ -414,7 +529,11 @@ public class ProfilePickerHelper {
             Collections.shuffle(bannerUrls);
             if (wasEmpty) {
                 curIdx[0] = 0;
-                slideHandler.post(cycleTask[0]);
+                if (!revealed[0]) {
+                    startFirstBannerPreload.run();
+                } else {
+                    slideHandler.post(cycleTask[0]);
+                }
             }
         });
     }

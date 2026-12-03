@@ -174,7 +174,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             finish();
             return;
         }
+        if (savedInstanceState != null) {
+            profilePickedThisSession = savedInstanceState.getBoolean("profile_picked", false);
+        }
         buildUi();
+        if (ProfileManager.hasDualProfiles(this)) {
+            maybeShowProfilePicker();
+        }
         checkExpiryWarning();
         checkVersionAsync();
         checkMobileUpdateAsync();
@@ -2884,7 +2890,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         } catch (Exception e) { return 0L; }
     }
 
-    private static boolean profilePickedThisSession = false;
+    private boolean profilePickedThisSession = false;
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean("profile_picked", profilePickedThisSession);
+    }
 
     private void maybeShowProfilePicker() {
         if (profilePickedThisSession || isFinishing() || isDestroyed()) return;
