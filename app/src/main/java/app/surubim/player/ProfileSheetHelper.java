@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
@@ -153,6 +154,13 @@ public class ProfileSheetHelper {
             act.startActivity(i);
         });
 
+        addDivider(act, group);
+        addRow(act, group, R.drawable.ic_settings, "Sobre nós",
+                "Conheça a história, novidades e canais oficiais", true, v -> {
+                    dlg.dismiss();
+                    confirmOpenAbout(act);
+                });
+
         sheet.addView(group, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Botão discreto e claro de Desconectar
@@ -261,4 +269,19 @@ public class ProfileSheetHelper {
     private static int dp(Context ctx, int v) {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
     }
+
+    public static void confirmOpenAbout(final Activity act) {
+        new AlertDialog.Builder(act)
+                .setTitle("Abrir no navegador?")
+                .setMessage("Você será redirecionado para a página oficial Sobre Nós do Sistema SURUBIM no navegador do seu celular.")
+                .setPositiveButton("Abrir site", (d, w) -> {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://surubim-online.vercel.app/quem-somos"));
+                        act.startActivity(i);
+                    } catch (Exception ignored) {}
+                })
+                .setNegativeButton("Agora não", null)
+                .show();
+    }
+
 }
