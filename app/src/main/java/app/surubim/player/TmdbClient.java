@@ -197,13 +197,11 @@ public class TmdbClient {
         String[] ty = cleanTitleAndYear(rawTitle);
         String clean = ty[0];
         String year = ty[1];
-        if (year.isEmpty() && groupHint != null && !groupHint.isEmpty()) {
-            year = extractYearHint(groupHint);
-        }
+        // Nunca forçar o ano do nome da categoria (ex.: "Lançamentos 2026") no TMDB
         if (clean.length() < 2) return null;
 
         final String kind = (type == 2) ? "tv" : "movie";
-        final String cacheKey = "v3:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (year.isEmpty() ? "" : (":" + year));
+        final String cacheKey = "v4:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (year.isEmpty() ? "" : (":" + year));
 
         CatalogDb.TmdbEntry cached = CatalogDb.get(ctx).getTmdbCache(cacheKey);
         if (cached != null) {
@@ -342,11 +340,11 @@ public class TmdbClient {
         List<String> omdbKeys = getOmdbKeys(ctx);
         if (omdbKeys.isEmpty()) return;
         String[] ty = cleanTitleAndYear(rawTitle);
-        String hintYear = !ty[1].isEmpty() ? ty[1] : extractYearHint(groupHint);
+        String hintYear = ty[1];
         String clean = ty[0], year = (entry.year != null && !entry.year.isEmpty()) ? entry.year : hintYear;
         if (clean.length() < 2) return;
         final String kind = (type == 2) ? "tv" : "movie";
-        final String cacheKey = "v3:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (hintYear.isEmpty() ? "" : (":" + hintYear));
+        final String cacheKey = "v4:" + kind + ":" + clean.toLowerCase(Locale.ROOT) + (hintYear.isEmpty() ? "" : (":" + hintYear));
 
         for (int i = 0; i < Math.min(omdbKeys.size(), 3); i++) {
             HttpURLConnection conn = null;
