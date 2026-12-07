@@ -163,6 +163,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private final FrameLayout[] navPills = new FrameLayout[5];
     private final ImageView[] navIcons = new ImageView[5];
     private final TextView[] navLabels = new TextView[5];
+    private final LinearLayout[] navItems = new LinearLayout[5];
+    private boolean lastKidsUiState = false;
     private final java.util.List<FrameLayout> topProfileBtns = new java.util.ArrayList<>();
 
     private FrameLayout makeTopProfileBtn() {
@@ -192,6 +194,30 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         ProfileManager.Profile ap = ProfileManager.getActiveProfile(this);
         for (FrameLayout btn : topProfileBtns) {
             bindProfileBtn(btn, ap);
+        }
+        applyKidsUiState();
+    }
+
+    private void applyKidsUiState() {
+        boolean kids = ProfileManager.isKidsMode(this);
+        if (kids != lastKidsUiState) {
+            lastKidsUiState = kids;
+            loadedExpType = -1;
+            if (kids && searchFilterType == 0) searchFilterType = -1;
+        }
+        if (navItems[1] != null) navItems[1].setVisibility(kids ? View.GONE : View.VISIBLE);
+        if (tvHeroKicker != null) tvHeroKicker.setTextColor(Color.parseColor(kids ? "#38BDF8" : "#D9A441"));
+        if (kids && activeTab == 1) {
+            selectTab(0);
+        } else if (navIcons[0] != null) {
+            int accent = Color.parseColor(kids ? "#38BDF8" : "#D9A441");
+            for (int i = 0; i < 5; i++) {
+                if (navIcons[i] == null || navLabels[i] == null) continue;
+                boolean on = (i == activeTab);
+                int c = on ? accent : Color.parseColor("#7D879C");
+                navIcons[i].setColorFilter(c, PorterDuff.Mode.SRC_IN);
+                navLabels[i].setTextColor(c);
+            }
         }
     }
 
@@ -388,6 +414,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             tlp.topMargin = dp(3);
             item.addView(tv, tlp);
 
+            navItems[i] = item;
             navPills[i] = pill;
             navIcons[i] = iv;
             navLabels[i] = tv;
@@ -662,12 +689,20 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         refreshTopProfileAvatars();
         AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
+            final boolean kidsMode = ProfileManager.isKidsMode(this);
             List<CatalogDb.Item> cont = filterAdultItems(db.getContinueAll(12));
             List<CatalogDb.Item> favs = filterAdultItems(db.getFavoritesByType(1));
             favs.addAll(filterAdultItems(db.getFavoritesByType(2)));
-            List<CatalogDb.Item> movies = filterAdultItems(db.queryPage(1, "Todos", 18, 0));
-            List<CatalogDb.Item> series = filterAdultItems(db.queryPage(2, "Todos", 18, 0));
-            List<CatalogDb.Item> live = filterAdultItems(db.queryPage(0, "Todos", 16, 0));
+            List<CatalogDb.Item> movies;
+            List<CatalogDb.Item> series;
+            if (kidsMode) {
+                movies = collectKidsPool(db, 1, 24);
+                series = collectKidsPool(db, 2, 24);
+            } else {
+                movies = filterAdultItems(db.queryPage(1, "Todos", 18, 0));
+                series = filterAdultItems(db.queryPage(2, "Todos", 18, 0));
+            }
+            List<CatalogDb.Item> live = kidsMode ? new ArrayList<>() : filterAdultItems(db.queryPage(0, "Todos", 16, 0));
 
             List<String> topMovieNames = TmdbClient.fetchTrendingTitlesSync(this, 1);
             List<String> topSeriesNames = TmdbClient.fetchTrendingTitlesSync(this, 2);
@@ -692,23 +727,50 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
                 homeRailsBox.removeAllViews();
                 if (!cont.isEmpty()) addPosterRail("Continuar assistindo", cont, false);
-                if (!top10Movies.isEmpty()) addPosterRail("Top 10 Filmes em Alta", top10Movies, true);
-                if (!top10Series.isEmpty()) addPosterRail("Top 10 Séries em Alta", top10Series, true);
+                if (!top10Movies.isEmpty()) addPosterRail(kidsMode ? "Top 10 Filmes Kids" : "Top 10 Filmes em Alta", top10Movies, true);
+                if (!top10Series.isEmpty()) addPosterRail(kidsMode ? "Top 10 Séries Kids" : "Top 10 Séries em Alta", top10Series, true);
                 if (!favs.isEmpty()) addPosterRail("Minha Lista", favs, false);
-                if (!movies.isEmpty()) addPosterRail("Filmes em Destaque", movies, false);
-                if (!series.isEmpty()) addPosterRail("Séries em Destaque", series, false);
-                addTodayGamesHomeRail();
+                if (!movies.isEmpty()) addPosterRail(kidsMode ? "Filmes Kids" : "Filmes em Destaque", movies, false);
+                if (!series.isEmpty()) addPosterRail(kidsMode ? "Séries Kids" : "Séries em Destaque", series, false);
+                if (!kidsMode) addTodayGamesHomeRail();
             });
         });
+    }
+
+    private List<CatalogDb.Item> collectKidsPool(CatalogDb db, int type, int target) {
+        List<CatalogDb.Item> out = new ArrayList<>();
+        List<String> seen = new ArrayList<>();
+        List<String> groups = db.getGroups(type);
+        for (String g : groups) {
+            if (out.size() >= target) break;
+            if (!KidsContentFilter.isKidsGroupAllowed(g)) continue;
+            for (CatalogDb.Item it : KidsContentFilter.filterList(this, db.queryPage(type, g, 16, 0))) {
+                String k = (it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+                if (k != null && !seen.contains(k)) { seen.add(k); out.add(it); }
+                if (out.size() >= target) break;
+            }
+        }
+        if (out.size() < target) {
+            for (CatalogDb.Item it : KidsContentFilter.filterList(this, db.queryPage(type, "Todos", 260, 0))) {
+                String k = (it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+                if (k != null && !seen.contains(k)) { seen.add(k); out.add(it); }
+                if (out.size() >= target) break;
+            }
+        }
+        return out;
     }
 
     private List<CatalogDb.Item> matchCatalogTop10(CatalogDb db, int type, List<String> tmdbTitles, List<CatalogDb.Item> fallback) {
         List<CatalogDb.Item> out = new ArrayList<>();
         List<String> seen = new ArrayList<>();
+        boolean kidsMode = ProfileManager.isKidsMode(this);
+        boolean hideAdult = AdultContentFilter.isEnabled(this);
         for (String t : tmdbTitles) {
             if (out.size() >= 10) break;
             CatalogDb.Item hit = db.findFirstByTitle(type, t);
             if (hit != null) {
+                if (kidsMode && !KidsContentFilter.isAllowed(hit)) continue;
+                if (!kidsMode && hideAdult && AdultContentFilter.isAdultItem(hit)) continue;
                 String k = (hit.seriesName != null && !hit.seriesName.isEmpty()) ? hit.seriesName : hit.name;
                 if (!seen.contains(k)) { seen.add(k); out.add(hit); }
             }
@@ -751,7 +813,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             View d = new View(this);
             GradientDrawable gd = new GradientDrawable();
             gd.setCornerRadius(dp(4));
-            gd.setColor(i == idx ? Color.parseColor("#D9A441") : Color.parseColor("#55FFFFFF"));
+            gd.setColor(i == idx ? Color.parseColor(ProfileManager.isKidsMode(this) ? "#38BDF8" : "#D9A441") : Color.parseColor("#55FFFFFF"));
             d.setBackground(gd);
             d.setOnClickListener(v -> {
                 heroIdx = target;
@@ -853,7 +915,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // ==================== 2. AO VIVO (HUB DE CATEGORIAS + CANAIS LIMPOS) ====================
     private void addTodayGamesHomeRail() {
+        if (ProfileManager.isKidsMode(this)) return;
         SportsGuideHelper.fetchTodayMatchesAsync(matches -> {
+            if (ProfileManager.isKidsMode(this)) return;
             if (isFinishing() || isDestroyed() || homeRailsBox == null || matches == null || matches.isEmpty()) return;
 
             // Garante que nunca duplique a faixa "Jogos de Hoje" na Home
@@ -1317,6 +1381,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void openSportsHub(int initialTab) {
+        if (ProfileManager.isKidsMode(this)) return;
         lastSportsHubTab = initialTab;
         SportsHubHelper.open(this, initialTab, (filterKeywords, toastMsg) -> {
             selectTab(1);
@@ -1708,6 +1773,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
+            boolean kidsMode = ProfileManager.isKidsMode(this);
             boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
             List<GenreRailData> rails = new ArrayList<>();
 
@@ -1725,7 +1791,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 if (rawG == null || rawG.trim().isEmpty()) continue;
                 String label = cleanGroup(rawG);
                 if (label.equalsIgnoreCase("Todos") || label.equalsIgnoreCase("Favoritos")) continue;
-                if (hideAdult && AdultContentFilter.isAdultGroup(rawG)) continue;
+                if (kidsMode) { if (!KidsContentFilter.isKidsGroupAllowed(rawG)) continue; } else if (hideAdult && AdultContentFilter.isAdultGroup(rawG)) continue;
                 List<CatalogDb.Item> items = filterAdultItems(db.queryPage(type, rawG, 12, 0));
                 if (items.size() >= 3) {
                     rails.add(new GenreRailData(label, items));
@@ -1733,7 +1799,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 }
             }
             if (rails.isEmpty()) {
-                List<CatalogDb.Item> fallback = filterAdultItems(db.queryPage(type, "Todos", 18, 0));
+                List<CatalogDb.Item> fallback = kidsMode ? collectKidsPool(db, type, 24) : filterAdultItems(db.queryPage(type, "Todos", 18, 0));
                 if (!fallback.isEmpty()) rails.add(new GenreRailData(type == 1 ? "Destaques" : "Séries em Destaque", fallback));
             }
 
@@ -1991,8 +2057,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void renderSearchFilterPills() {
         searchFilterRow.removeAllViews();
-        int[] types = {-1, 1, 2, 0};
-        String[] labels = {"Tudo", "Filmes", "Séries", "Ao Vivo"};
+        boolean kids = ProfileManager.isKidsMode(this);
+        if (kids && searchFilterType == 0) searchFilterType = -1;
+        int[] types = kids ? new int[]{-1, 1, 2} : new int[]{-1, 1, 2, 0};
+        String[] labels = kids ? new String[]{"Tudo", "Filmes", "Séries"} : new String[]{"Tudo", "Filmes", "Séries", "Ao Vivo"};
         for (int i = 0; i < types.length; i++) {
             final int ft = types[i];
             boolean active = (ft == searchFilterType);
@@ -2016,6 +2084,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void openSearchOverlay() {
+        renderSearchFilterPills();
         searchOverlay.setVisibility(View.VISIBLE);
         etSearch.requestFocus();
     }
@@ -2130,10 +2199,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // ==================== NAVEGAÇÃO ENTRE ABAS ====================
     private void selectTab(int idx) {
+        boolean kids = ProfileManager.isKidsMode(this);
+        if (kids && idx == 1) idx = 0;
         activeTab = idx;
+        int accent = Color.parseColor(kids ? "#38BDF8" : "#D9A441");
         for (int i = 0; i < 5; i++) {
             boolean on = (i == idx);
-            int c = on ? Color.parseColor("#D9A441") : Color.parseColor("#7D879C");
+            int c = on ? accent : Color.parseColor("#7D879C");
             navPills[i].setBackgroundResource(on ? R.drawable.bg_nav_indicator : 0);
             navIcons[i].setColorFilter(c, PorterDuff.Mode.SRC_IN);
             navLabels[i].setTextColor(c);
@@ -2158,6 +2230,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void openItem(CatalogDb.Item it) {
         if (it == null) return;
+        if (ProfileManager.isKidsMode(this) && !KidsContentFilter.isAllowed(it)) return;
         if (it.type == 2) {
             Intent i = new Intent(this, SeriesActivity.class);
             i.putExtra("series_name", it.seriesName != null && !it.seriesName.isEmpty() ? it.seriesName : it.name);
@@ -2709,7 +2782,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             TextView tvRank = null;
             if (ranked) {
                 tvRank = new TextView(MainActivity.this);
-                tvRank.setTextColor(Color.parseColor("#D9A441"));
+                tvRank.setTextColor(Color.parseColor(ProfileManager.isKidsMode(MainActivity.this) ? "#38BDF8" : "#D9A441"));
                 tvRank.setTextSize(46);
                 tvRank.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
                 tvRank.setPadding(dp(2), 0, dp(2), 0);
@@ -2994,7 +3067,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
 
     private List<CatalogDb.Item> filterAdultItems(List<CatalogDb.Item> src) {
-        if (src == null || src.isEmpty() || !AdultContentFilter.isEnabled(this)) return src;
+        if (src == null || src.isEmpty()) return src;
+        if (ProfileManager.isKidsMode(this)) return KidsContentFilter.filterList(this, src);
+        if (!AdultContentFilter.isEnabled(this)) return src;
         List<CatalogDb.Item> out = new ArrayList<>(src.size());
         for (CatalogDb.Item it : src) {
             if (!AdultContentFilter.isAdultItem(it)) out.add(it);

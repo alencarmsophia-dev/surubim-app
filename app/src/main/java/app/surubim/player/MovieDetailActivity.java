@@ -121,7 +121,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         TextView kicker = new TextView(this);
         String grpClean = cleanGroup(movieGroup);
         kicker.setText(grpClean.isEmpty() ? "FILME" : ("FILME  ·  " + grpClean.toUpperCase()));
-        kicker.setTextColor(Color.parseColor("#D9A441"));
+        kicker.setTextColor(Color.parseColor(ProfileManager.isKidsMode(this) ? "#38BDF8" : "#D9A441"));
         kicker.setTextSize(10);
         kicker.setLetterSpacing(0.18f);
         kicker.setTypeface(Typeface.DEFAULT_BOLD);
@@ -406,7 +406,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
     private void styleUnderlineTab(TextView tv, View line, boolean active) {
         tv.setTextColor(active ? Color.WHITE : Color.parseColor("#7D879C"));
         tv.setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
-        line.setBackgroundColor(active ? Color.parseColor("#D9A441") : Color.TRANSPARENT);
+        line.setBackgroundColor(active ? Color.parseColor(ProfileManager.isKidsMode(this) ? "#38BDF8" : "#D9A441") : Color.TRANSPARENT);
     }
 
     private void switchSubTab(int idx) {
@@ -422,7 +422,8 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
 
     private void loadSimilarAsync() {
         AppExecutors.io(() -> {
-            List<CatalogDb.Item> rel = CatalogDb.get(this).getRelatedItems(1, movieGroup, movieUrl, 9);
+            List<CatalogDb.Item> rel = KidsContentFilter.filterList(this, CatalogDb.get(this).getRelatedItems(1, movieGroup, movieUrl, 18));
+            if (rel.size() > 9) rel = new java.util.ArrayList<>(rel.subList(0, 9));
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 similarGrid.removeAllViews();

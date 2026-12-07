@@ -604,7 +604,7 @@ public class ProfilePickerHelper {
                 tvName.setGravity(Gravity.CENTER);
                 tvName.setMaxLines(1);
                 tvName.setEllipsize(TextUtils.TruncateAt.END);
-                tvName.setTextColor(Color.parseColor((isActive || editMode[0]) ? "#F8FAFC" : "#CBD5E1"));
+                tvName.setTextColor(Color.parseColor(pr.isKids ? "#7DD3FC" : ((isActive || editMode[0]) ? "#F8FAFC" : "#CBD5E1")));
                 tvName.setTextSize(isCompact ? 15f : 16.5f);
                 tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                 tvName.setPadding(0, dp(act, 12), 0, dp(act, 6));
@@ -614,17 +614,18 @@ public class ProfilePickerHelper {
                 nmLp.gravity = Gravity.CENTER_HORIZONTAL;
                 item.addView(tvName, nmLp);
 
-                if (editMode[0] || isActive) {
+                if (editMode[0] || isActive || pr.isKids) {
                     TextView tag = new TextView(act);
-                    tag.setText(editMode[0] ? "EDITAR" : "ATIVO");
+                    String tagTxt = editMode[0] ? "EDITAR" : (pr.isKids ? (isActive ? "KIDS · ATIVO" : "KIDS") : "ATIVO");
+                    tag.setText(tagTxt);
                     tag.setGravity(Gravity.CENTER);
-                    tag.setTextColor(Color.parseColor("#E8BC66"));
+                    tag.setTextColor(Color.parseColor(pr.isKids ? "#7DD3FC" : "#E8BC66"));
                     tag.setTextSize(9.5f);
                     tag.setLetterSpacing(0.16f);
                     tag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                     tag.setPadding(dp(act, 10), dp(act, 3), dp(act, 10), dp(act, 3));
                     GradientDrawable tagBg = new GradientDrawable();
-                    tagBg.setColor(Color.parseColor("#24D9A441"));
+                    tagBg.setColor(Color.parseColor(pr.isKids ? "#2938BDF8" : "#24D9A441"));
                     tagBg.setCornerRadius(dp(act, 99));
                     tag.setBackground(tagBg);
                     LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(

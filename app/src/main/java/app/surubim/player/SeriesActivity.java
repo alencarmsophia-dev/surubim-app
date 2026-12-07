@@ -130,7 +130,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
 
         TextView kicker = new TextView(this);
         kicker.setText("SÉRIE");
-        kicker.setTextColor(Color.parseColor("#D9A441"));
+        kicker.setTextColor(Color.parseColor(ProfileManager.isKidsMode(this) ? "#38BDF8" : "#D9A441"));
         kicker.setTextSize(10);
         kicker.setLetterSpacing(0.18f);
         kicker.setTypeface(Typeface.DEFAULT_BOLD);
@@ -375,7 +375,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
     private void styleUnderlineTab(TextView tv, View line, boolean active) {
         tv.setTextColor(active ? Color.WHITE : Color.parseColor("#7D879C"));
         tv.setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
-        line.setBackgroundColor(active ? Color.parseColor("#D9A441") : Color.TRANSPARENT);
+        line.setBackgroundColor(active ? Color.parseColor(ProfileManager.isKidsMode(this) ? "#38BDF8" : "#D9A441") : Color.TRANSPARENT);
     }
 
     private void switchSubTab(int idx) {
@@ -395,7 +395,8 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
 
     private void loadSimilarAsync() {
         new Thread(() -> {
-            List<CatalogDb.Item> rel = CatalogDb.get(this).getRelatedItems(2, seriesGroup, seriesName, 9);
+            List<CatalogDb.Item> rel = KidsContentFilter.filterList(this, CatalogDb.get(this).getRelatedItems(2, seriesGroup, seriesName, 18));
+            if (rel.size() > 9) rel = new ArrayList<>(rel.subList(0, 9));
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 similarGrid.removeAllViews();
@@ -710,7 +711,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             topLine.setGravity(Gravity.CENTER_VERTICAL);
 
             TextView tvNum = new TextView(SeriesActivity.this);
-            tvNum.setTextColor(Color.parseColor("#D9A441"));
+            tvNum.setTextColor(Color.parseColor(ProfileManager.isKidsMode(SeriesActivity.this) ? "#38BDF8" : "#D9A441"));
             tvNum.setTextSize(11.5f);
             tvNum.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             tvNum.setPadding(0, 0, dp(8), 0);
