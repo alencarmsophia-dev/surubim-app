@@ -293,6 +293,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (activeTab == 4) refreshDownloads();
         refreshTopProfileAvatars();
         maybeShowExpiryReminder();
+        handler.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed() && startupCurtainDismissed) {
+                WhatsNewHelper.maybeShow(MainActivity.this);
+            }
+        }, 1400L);
     }
 
     @Override
