@@ -51,19 +51,43 @@ public class TmdbClient {
         void onResult(CatalogDb.TmdbEntry entry);
     }
 
+    private static final String[] BACKUP_TMDB_KEYS = new String[] {
+            "1924847c6443ccece618e3d11fd1157c",
+            "2e4bd757fb3c9abfc765e99a37fd8cec",
+            "b95bdc9e0ea55b5e22569d1caf0a47c9"
+    };
+
+    private static volatile String cachedRawTmdbKeys = null;
+    private static volatile List<String> cachedTmdbKeys = new ArrayList<>();
+
     private static List<String> getKeys(Context ctx) {
+        String raw = ApiClient.prefs(ctx).getString("tmdb_keys", "");
+        if (raw == null) raw = "";
+        if (raw.equals(cachedRawTmdbKeys) && !cachedTmdbKeys.isEmpty()) return cachedTmdbKeys;
         List<String> keys = new ArrayList<>();
         try {
-            String raw = ApiClient.prefs(ctx).getString("tmdb_keys", "");
-            if (raw != null && raw.startsWith("[")) {
+            if (raw.startsWith("[")) {
                 JSONArray arr = new JSONArray(raw);
                 for (int i = 0; i < arr.length(); i++) {
                     String k = arr.optString(i, "").trim();
-                    if (!k.isEmpty()) keys.add(k);
+                    if (!k.isEmpty() && !keys.contains(k)) keys.add(k);
                 }
             }
         } catch (Exception ignored) {}
+        for (String bk : BACKUP_TMDB_KEYS) {
+            if (bk != null && !bk.isEmpty() && !keys.contains(bk)) keys.add(bk);
+        }
+        cachedRawTmdbKeys = raw;
+        cachedTmdbKeys = keys;
         return keys;
+    }
+
+    private static String nextApiKey(List<String> keys) {
+        synchronized (RATE_LOCK) {
+            int idx = keyIdx % keys.size();
+            keyIdx = (idx + 1) % keys.size();
+            return keys.get(idx);
+        }
     }
 
     private static String[] cleanTitleAndYear(String rawTitle) {
@@ -218,11 +242,9 @@ public class TmdbClient {
         if (keys.isEmpty()) return null;
 
         CatalogDb.TmdbEntry emptyEntry = new CatalogDb.TmdbEntry();
-        for (int attempt = 0; attempt < Math.min(keys.size(), 3); attempt++) {
-            String apiKey;
-            synchronized (RATE_LOCK) {
-                apiKey = keys.get((keyIdx + attempt) % keys.size());
-            }
+        int maxAttempts = Math.min(keys.size(), 4);
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            String apiKey = nextApiKey(keys);
             waitRateSlot();
             HttpURLConnection conn = null;
             try {
@@ -238,8 +260,7 @@ public class TmdbClient {
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(7000);
                 int code = conn.getResponseCode();
-                if (code == 429) {
-                    synchronized (RATE_LOCK) { keyIdx = (keyIdx + 1) % keys.size(); }
+                if (code == 429 || code == 401 || code == 403 || code >= 500) {
                     continue;
                 }
                 if (code != 200) return null;
@@ -274,7 +295,7 @@ public class TmdbClient {
                 CatalogDb.get(ctx).saveTmdbCache(cacheKey, entry);
                 return entry;
             } catch (Exception ignored) {
-                return null;
+                if (attempt + 1 >= maxAttempts) return null;
             } finally {
                 if (conn != null) conn.disconnect();
             }
@@ -416,34 +437,7 @@ public class TmdbClient {
     public static void fetchTrendingTitles(final Context ctx, final int type, final TrendingCallback cb) {
         if (cb == null) return;
         EXEC.execute(() -> {
-            List<String> out = new ArrayList<>();
-            List<String> keys = getKeys(ctx);
-            if (!keys.isEmpty()) {
-                HttpURLConnection conn = null;
-                try {
-                    String kind = (type == 2) ? "tv" : "movie";
-                    String u = "https://api.themoviedb.org/3/trending/" + kind + "/week?api_key=" + keys.get(0) + "&language=pt-BR";
-                    conn = (HttpURLConnection) new URL(u).openConnection();
-                    conn.setConnectTimeout(6000);
-                    conn.setReadTimeout(7000);
-                    if (conn.getResponseCode() == 200) {
-                        StringBuilder sb = new StringBuilder();
-                        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                            String line; while ((line = br.readLine()) != null) sb.append(line);
-                        }
-                        JSONArray arr = new JSONObject(sb.toString()).optJSONArray("results");
-                        if (arr != null) {
-                            for (int i = 0; i < arr.length(); i++) {
-                                JSONObject o = arr.optJSONObject(i);
-                                if (o == null) continue;
-                                String t = type == 2 ? o.optString("name", "") : o.optString("title", "");
-                                if (!t.isEmpty()) out.add(t);
-                            }
-                        }
-                    }
-                } catch (Exception ignored) {
-                } finally { if (conn != null) conn.disconnect(); }
-            }
+            List<String> out = fetchTrendingTitlesSync(ctx, type);
             MAIN.post(() -> cb.onTitles(out));
         });
     }
@@ -453,30 +447,43 @@ public class TmdbClient {
         List<String> out = new ArrayList<>();
         List<String> keys = getKeys(ctx);
         if (keys.isEmpty()) return out;
-        HttpURLConnection conn = null;
-        try {
-            String kind = (type == 2) ? "tv" : "movie";
-            String u = "https://api.themoviedb.org/3/trending/" + kind + "/week?api_key=" + keys.get(0) + "&language=pt-BR";
-            conn = (HttpURLConnection) new URL(u).openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(7000);
-            if (conn.getResponseCode() == 200) {
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line; while ((line = br.readLine()) != null) sb.append(line);
+        String kind = (type == 2) ? "tv" : "movie";
+        int maxAttempts = Math.min(keys.size(), 4);
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            String apiKey = nextApiKey(keys);
+            waitRateSlot();
+            HttpURLConnection conn = null;
+            try {
+                String u = "https://api.themoviedb.org/3/trending/" + kind + "/week?api_key=" + apiKey + "&language=pt-BR";
+                conn = (HttpURLConnection) new URL(u).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(7000);
+                int code = conn.getResponseCode();
+                if (code == 429 || code == 401 || code == 403 || code >= 500) {
+                    continue;
                 }
-                JSONArray arr = new JSONObject(sb.toString()).optJSONArray("results");
-                if (arr != null) {
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject o = arr.optJSONObject(i);
-                        if (o == null) continue;
-                        String title = type == 2 ? o.optString("name", "") : o.optString("title", "");
-                        if (!title.isEmpty()) out.add(title);
+                if (code == 200) {
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                        String line; while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                    JSONArray arr = new JSONObject(sb.toString()).optJSONArray("results");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject o = arr.optJSONObject(i);
+                            if (o == null) continue;
+                            String title = type == 2 ? o.optString("name", "") : o.optString("title", "");
+                            if (!title.isEmpty()) out.add(title);
+                        }
                     }
                 }
+                return out;
+            } catch (Exception ignored) {
+                if (attempt + 1 >= maxAttempts) return out;
+            } finally {
+                if (conn != null) conn.disconnect();
             }
-        } catch (Exception ignored) {
-        } finally { if (conn != null) conn.disconnect(); }
+        }
         return out;
     }
 }
