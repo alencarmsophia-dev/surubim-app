@@ -26,3 +26,10 @@
 -dontwarn org.checkerframework.**
 -dontwarn com.google.errorprone.**
 -dontwarn kotlin.**
+
+# Preserva Workers do WorkManager (atualizacao automatica de catalogo em segundo plano)
+-keep public class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class androidx.work.** { *; }
+-dontwarn androidx.work.**

@@ -243,14 +243,8 @@ public class SettingsActivity extends AppCompatActivity {
         LinearLayout gSys = makeGroupCard();
         valUpdate = addGroupRow(gSys, "Atualizar aplicativo", "Versão instalada v" + getAppVersionName(), "Verificar", v -> checkAppUpdateNow());
         addGroupDivider(gSys);
-        addGroupRow(gSys, "Novidades da versão", "Veja o resumo das melhorias da v" + getAppVersionName(), "Abrir", v -> WhatsNewHelper.showNow(this));
-        addGroupDivider(gSys);
-        addGroupRow(gSys, "Sincronizar catálogo", "Atualiza a lista completa de filmes, séries e canais", "Atualizar", v -> {
-            ApiClient.prefs(this).edit().putBoolean("catalog_ready", false).apply();
-            Intent i = new Intent(this, SetupActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivity(i);
-            finish();
+        addGroupRow(gSys, "Sincronizar catálogo", "Atualiza em segundo plano sem travar (somente no Wi-Fi)", "Atualizar", v -> {
+            CatalogSyncManager.startForegroundWifiSync(this, true);
         });
         addGroupDivider(gSys);
         addGroupRow(gSys, "Limpar cache de imagens", "Libera espaço temporário sem apagar downloads", "Limpar", v -> {

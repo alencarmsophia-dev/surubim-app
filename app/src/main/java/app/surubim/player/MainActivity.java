@@ -89,11 +89,42 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     // Hero Banner HD (dual layer crossfade + swipe)
     private ImageView ivHeroBack, ivHeroFront;
     private TextView tvHeroKicker, tvHeroTitle, tvHeroMeta, tvHeroOver, tvHomeNotice, tvHeroFavLabel, tvLiveNoticeText;
+    private boolean showingSyncNotice = false;
+    private final CatalogSyncManager.Listener catalogSyncListener = new CatalogSyncManager.Listener() {
+        @Override
+        public void onCatalogSyncProgress(int percent, String stage) {
+            if (isFinishing() || isDestroyed() || tvHomeNotice == null) return;
+            showingSyncNotice = true;
+            String label = (percent > 0 && percent < 100)
+                    ? ("Atualizando catálogo no Wi-Fi... " + percent + "%")
+                    : (stage != null && !stage.isEmpty() ? stage : "Atualizando catálogo no Wi-Fi...");
+            tvHomeNotice.setText(label);
+            tvHomeNotice.setVisibility(View.VISIBLE);
+            tvHomeNotice.setOnClickListener(null);
+        }
+
+        @Override
+        public void onCatalogSyncFinished(boolean updated, String message) {
+            if (isFinishing() || isDestroyed()) return;
+            if (showingSyncNotice && tvHomeNotice != null) {
+                tvHomeNotice.setVisibility(View.GONE);
+                showingSyncNotice = false;
+            }
+            if (updated) {
+                loadHomeContent();
+            }
+        }
+    };
     private LinearLayout liveNoticeBar;
     private String currentNoticeId = "";
     private final Runnable noticePollTick = new Runnable() {
         @Override public void run() {
             checkExpiryWarning();
+        CatalogSyncManager.schedulePeriodicWifiSync(this);
+        CatalogSyncManager.addListener(catalogSyncListener);
+        if (CatalogSyncManager.isSyncing()) {
+            catalogSyncListener.onCatalogSyncProgress(CatalogSyncManager.getLastPercent(), CatalogSyncManager.getLastStage());
+        }
         checkVersionAsync();
             handler.postDelayed(this, 600000);
         }
@@ -310,6 +341,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     @Override
     protected void onDestroy() {
+        CatalogSyncManager.removeListener(catalogSyncListener);
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
     }
@@ -2269,15 +2301,18 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 if (r.code == 200 && r.json != null) {
                     int latest = r.json.optInt("version", cur);
                     if (latest > cur && cur > 0) {
-                        runOnUiThread(() -> {
-                            tvHomeNotice.setText("Novo catálogo disponível — toque para atualizar");
-                            tvHomeNotice.setVisibility(View.VISIBLE);
-                            tvHomeNotice.setOnClickListener(v -> {
-                                sp.edit().putBoolean("catalog_ready", false).apply();
-                                startActivity(new Intent(this, SetupActivity.class));
-                                finish();
+                        if (CatalogSyncManager.isOnWifi(this)) {
+                            CatalogSyncManager.startForegroundWifiSync(this, false);
+                        } else {
+                            CatalogSyncManager.scheduleOneTimeWifiSync(this, false);
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed() || tvHomeNotice == null) return;
+                                showingSyncNotice = true;
+                                tvHomeNotice.setText("Novo catálogo disponível — será atualizado automaticamente no Wi-Fi");
+                                tvHomeNotice.setVisibility(View.VISIBLE);
+                                tvHomeNotice.setOnClickListener(v -> CatalogSyncManager.startForegroundWifiSync(this, true));
                             });
-                        });
+                        }
                     }
                     final String expAt = r.json.optString("expires_at", "");
                     if (!expAt.isEmpty() && !"null".equals(expAt)) { sp.edit().putString("expires_at", expAt).apply(); runOnUiThread(this::checkExpiryWarning); }
