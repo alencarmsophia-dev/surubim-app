@@ -247,7 +247,7 @@ public final class SmartSearchHelper {
         return p1[lb];
     }
 
-    private static int scoreEntry(IndexEntry e, PreparedQuery pq, int[] p2, int[] p1, int[] cur) {
+    private static int scoreEntry(IndexEntry e, PreparedQuery pq, boolean allowFuzzy, int[] p2, int[] p1, int[] cur) {
         String sn = e.norm;
         if (sn.isEmpty()) return 0;
         String sc = e.canon;
@@ -255,36 +255,34 @@ public final class SmartSearchHelper {
         if (sn.equals(pq.qNorm) || sc.equals(pq.qCanon)) {
             base = 1000;
         } else if (sn.startsWith(pq.qNorm) || sc.startsWith(pq.qCanon)) {
-            base = 860;
-        } else if (sn.contains(pq.qNorm) || sc.contains(pq.qCanon)) {
-            base = 740;
+            base = 880;
+        } else if (pq.qNorm.length() >= 3 && (sn.contains(" " + pq.qNorm) || sc.contains(" " + pq.qCanon))) {
+            base = 790;
+        } else if (pq.qNorm.length() >= 4 && (sn.contains(pq.qNorm) || sc.contains(pq.qCanon))) {
+            base = 720;
         } else {
             String[] its = e.tokens;
             String[] qts = pq.qTokens;
             int qLen = qts.length;
             if (its.length == 0 || qLen == 0) return 0;
-            int need = (qLen <= 2) ? qLen : (int) Math.ceil(qLen * 0.75);
+            // Exige todas as palavras da busca (ou quase todas em buscas longas >= 4 palavras)
+            int need = (qLen <= 3) ? qLen : (qLen - 1);
             int matched = 0;
             int tokenPts = 0;
             for (int qi = 0; qi < qLen; qi++) {
                 String qt = qts[qi];
                 int qtLen = qt.length();
-                int maxD = qtLen >= 7 ? 2 : (qtLen >= 4 ? 1 : 0);
                 int best = 0;
                 for (String it : its) {
                     if (it.equals(qt)) { best = 100; break; }
-                    if (qtLen >= 2 && it.startsWith(qt)) {
-                        if (82 > best) best = 82;
+                    if (qtLen >= 3 && it.startsWith(qt)) {
+                        if (84 > best) best = 84;
                         continue;
                     }
-                    if (it.length() >= 3 && qt.startsWith(it)) {
-                        if (72 > best) best = 72;
-                        continue;
-                    }
-                    if (maxD > 0) {
-                        int d = editDist(qt, it, maxD, p2, p1, cur);
-                        if (d == 1 && 62 > best) best = 62;
-                        else if (d == 2 && 44 > best) best = 44;
+                    // Fuzzy (1 erro de digitacao) SOMENTE no fallback quando a busca direta nao achar nada
+                    if (allowFuzzy && qtLen >= 5 && !it.isEmpty() && it.charAt(0) == qt.charAt(0)) {
+                        int d = editDist(qt, it, 1, p2, p1, cur);
+                        if (d == 1 && 58 > best) best = 58;
                     }
                 }
                 if (best > 0) {
@@ -340,14 +338,30 @@ public final class SmartSearchHelper {
         int[] p2 = new int[64];
         int[] p1 = new int[64];
         int[] cur = new int[64];
+        // Passo 1: somente correspondencia direta (exata, prefixo ou todas as palavras)
         List<ScoredEntry> scored = new ArrayList<>();
         for (IndexEntry e : pool) {
             int best = 0;
             for (PreparedQuery pq : pqs) {
-                int s = scoreEntry(e, pq, p2, p1, cur);
+                int s = scoreEntry(e, pq, false, p2, p1, cur);
                 if (s > best) best = s;
             }
             if (best > 0) scored.add(new ScoredEntry(e, best));
+        }
+        // Passo 2: tolerancia a 1 erro de digitacao APENAS se Passo 1 nao encontrar nada
+        if (scored.isEmpty()) {
+            for (IndexEntry e : pool) {
+                int best = 0;
+                for (PreparedQuery pq : pqs) {
+                    int s = scoreEntry(e, pq, true, p2, p1, cur);
+                    if (s > best) best = s;
+                }
+                if (best > 0) scored.add(new ScoredEntry(e, best));
+            }
+            if (scored.size() > 12) {
+                Collections.sort(scored);
+                scored = new ArrayList<>(scored.subList(0, 12));
+            }
         }
         if (scored.isEmpty()) return Collections.emptyList();
         Collections.sort(scored);
@@ -416,8 +430,8 @@ public final class SmartSearchHelper {
                         + "&language=pt-BR&include_adult=false&page=1&query="
                         + URLEncoder.encode(rawQuery.trim(), "UTF-8");
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                conn.setConnectTimeout(4000);
-                conn.setReadTimeout(4500);
+                conn.setConnectTimeout(7500);
+                conn.setReadTimeout(8500);
                 conn.setRequestProperty("Accept", "application/json");
                 int code = conn.getResponseCode();
                 if (code == 429) {
@@ -442,7 +456,7 @@ public final class SmartSearchHelper {
                 Set<String> seenNorm = new HashSet<>();
                 seenNorm.add(qNorm);
                 LinkedHashSet<String> aliases = new LinkedHashSet<>();
-                for (int i = 0; i < results.length() && aliases.size() < 6; i++) {
+                for (int i = 0; i < results.length() && i < 3 && aliases.size() < 4; i++) {
                     JSONObject it = results.optJSONObject(i);
                     if (it == null) continue;
                     String mt = it.optString("media_type", "");
@@ -456,7 +470,7 @@ public final class SmartSearchHelper {
                     for (String c : cands) {
                         String t = c == null ? "" : c.trim();
                         String tn = normalize(t);
-                        if (tn.length() >= 2 && seenNorm.add(tn)) {
+                        if (tn.length() >= 3 && seenNorm.add(tn)) {
                             aliases.add(t);
                         }
                     }

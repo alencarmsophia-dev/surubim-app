@@ -2148,7 +2148,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     : filterAdultItems(SmartSearchHelper.searchByType(db, ft, q, 90));
             int vodCount = 0;
             for (CatalogDb.Item it : res) if (it.type == 1 || it.type == 2) vodCount++;
-            final boolean wantTmdb = (ft != 0) && (q.length() >= 3) && (vodCount < 3);
+            final boolean wantTmdb = (ft != 0) && (q.length() >= 3) && (vodCount == 0);
 
             runOnUiThread(() -> {
                 if (seq != searchSeq.get()) return;
