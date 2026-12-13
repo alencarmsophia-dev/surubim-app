@@ -120,12 +120,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private final Runnable noticePollTick = new Runnable() {
         @Override public void run() {
             checkExpiryWarning();
-        CatalogSyncManager.schedulePeriodicWifiSync(this);
-        CatalogSyncManager.addListener(catalogSyncListener);
-        if (CatalogSyncManager.isSyncing()) {
-            catalogSyncListener.onCatalogSyncProgress(CatalogSyncManager.getLastPercent(), CatalogSyncManager.getLastStage());
-        }
-        checkVersionAsync();
+            checkVersionAsync();
             handler.postDelayed(this, 600000);
         }
     };
@@ -270,6 +265,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             ProfilePickerHelper.warmupBanners(this);
         }
         checkExpiryWarning();
+        CatalogSyncManager.schedulePeriodicWifiSync(this);
+        CatalogSyncManager.addListener(catalogSyncListener);
+        if (CatalogSyncManager.isSyncing()) {
+            catalogSyncListener.onCatalogSyncProgress(CatalogSyncManager.getLastPercent(), CatalogSyncManager.getLastStage());
+        }
         checkVersionAsync();
         checkMobileUpdateAsync();
         loadHomeContent();
