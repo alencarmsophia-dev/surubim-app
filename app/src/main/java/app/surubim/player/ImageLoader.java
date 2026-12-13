@@ -32,7 +32,7 @@ public class ImageLoader {
 
     private final LruCache<String, Bitmap> memCache;
     private final File diskDir;
-    private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private final ExecutorService pool = Executors.newFixedThreadPool(6);
     private final Handler main = new Handler(Looper.getMainLooper());
 
     public interface LoadCallback {
@@ -61,6 +61,33 @@ public class ImageLoader {
 
     public void loadHero(final String url, final ImageView iv) {
         loadInternal(url, iv, 1280, 720, "hd_", true, null);
+    }
+
+
+    public Bitmap getCachedHero(final String url) {
+        if (url == null || !url.startsWith("http")) return null;
+        Bitmap cached = memCache.get("hd_" + md5(url));
+        return (cached != null && !cached.isRecycled()) ? cached : null;
+    }
+
+    public Bitmap prefetchPosterSync(final String url) {
+        if (url == null || !url.startsWith("http")) return null;
+        final String key = "p_" + md5(url);
+        Bitmap cached = memCache.get(key);
+        if (cached != null && !cached.isRecycled()) return cached;
+        Bitmap bmp = loadDiskOrNet(url, key, 440, 660);
+        if (bmp != null) memCache.put(key, bmp);
+        return bmp;
+    }
+
+    public Bitmap prefetchHeroSync(final String url) {
+        if (url == null || !url.startsWith("http")) return null;
+        final String key = "hd_" + md5(url);
+        Bitmap cached = memCache.get(key);
+        if (cached != null && !cached.isRecycled()) return cached;
+        Bitmap bmp = loadDiskOrNet(url, key, 1280, 720);
+        if (bmp != null) memCache.put(key, bmp);
+        return bmp;
     }
 
     public void loadHeroWithCallback(final String url, final LoadCallback cb) {

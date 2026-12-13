@@ -469,7 +469,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         startupShownAt = System.currentTimeMillis();
         startupCurtain = buildStartupCurtain();
         outer.addView(startupCurtain, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        handler.postDelayed(this::dismissStartupCurtain, 7500);
+        handler.postDelayed(this::dismissStartupCurtain, 11500);
 
         setContentView(outer);
     }
@@ -747,12 +747,30 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             List<CatalogDb.Item> top10Movies = matchCatalogTop10(db, 1, topMovieNames, movies);
             List<CatalogDb.Item> top10Series = matchCatalogTop10(db, 2, topSeriesNames, series);
 
+            movies = dedupByDisplayName(movies);
+            series = dedupByDisplayName(series);
+
             List<CatalogDb.Item> heroes = new ArrayList<>();
             for (int i = 0; i < Math.min(3, top10Movies.size()); i++) heroes.add(top10Movies.get(i));
             for (int i = 0; i < Math.min(3, top10Series.size()); i++) heroes.add(top10Series.get(i));
             if (heroes.isEmpty()) {
                 for (int i = 0; i < Math.min(5, movies.size()); i++) heroes.add(movies.get(i));
             }
+
+            List<CatalogDb.Item> priorityCards = new ArrayList<>();
+            List<CatalogDb.Item> deferredCards = new ArrayList<>();
+            collectPrewarmSplit(cont, 4, priorityCards, deferredCards);
+            collectPrewarmSplit(top10Movies, 5, priorityCards, deferredCards);
+            collectPrewarmSplit(top10Series, 5, priorityCards, deferredCards);
+            collectPrewarmSplit(movies, 4, priorityCards, deferredCards);
+            collectPrewarmSplit(series, 4, priorityCards, deferredCards);
+            collectPrewarmSplit(favs, 0, priorityCards, deferredCards);
+
+            // Pré-aquecimento estratégico na entrada (banners HD do Hero + capas visíveis da Home)
+            TmdbClient.prewarmHomeSync(this, heroes, priorityCards, deferredCards, startupCurtainDismissed ? 1200L : 5500L);
+
+            final List<CatalogDb.Item> finalMovies = movies;
+            final List<CatalogDb.Item> finalSeries = series;
 
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -767,11 +785,35 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 if (!top10Movies.isEmpty()) addPosterRail(kidsMode ? "Top 10 Filmes Kids" : "Top 10 Filmes em Alta", top10Movies, true);
                 if (!top10Series.isEmpty()) addPosterRail(kidsMode ? "Top 10 Séries Kids" : "Top 10 Séries em Alta", top10Series, true);
                 if (!favs.isEmpty()) addPosterRail("Minha Lista", favs, false);
-                if (!movies.isEmpty()) addPosterRail(kidsMode ? "Filmes Kids" : "Filmes em Destaque", movies, false);
-                if (!series.isEmpty()) addPosterRail(kidsMode ? "Séries Kids" : "Séries em Destaque", series, false);
+                if (!finalMovies.isEmpty()) addPosterRail(kidsMode ? "Filmes Kids" : "Filmes em Destaque", finalMovies, false);
+                if (!finalSeries.isEmpty()) addPosterRail(kidsMode ? "Séries Kids" : "Séries em Destaque", finalSeries, false);
                 if (!kidsMode) addTodayGamesHomeRail();
             });
         });
+    }
+
+    private static List<CatalogDb.Item> dedupByDisplayName(List<CatalogDb.Item> src) {
+        List<CatalogDb.Item> out = new ArrayList<>();
+        if (src == null) return out;
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (CatalogDb.Item it : src) {
+            if (it == null) continue;
+            String raw = (it.type == 2 && it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+            String key = raw == null ? "" : raw.toLowerCase(Locale.ROOT).replaceAll("\\[[^\\]]*\\]|\\([^)]*\\)", "").replaceAll("[^a-z0-9]+", " ").trim();
+            if (key.isEmpty() || seen.add(key)) out.add(it);
+        }
+        return out;
+    }
+
+    private static void collectPrewarmSplit(List<CatalogDb.Item> src, int prioCount,
+                                            List<CatalogDb.Item> prioOut, List<CatalogDb.Item> defOut) {
+        if (src == null) return;
+        for (int i = 0; i < src.size(); i++) {
+            CatalogDb.Item it = src.get(i);
+            if (it == null || it.type == 0) continue;
+            if (i < prioCount) prioOut.add(it);
+            else defOut.add(it);
+        }
     }
 
     private List<CatalogDb.Item> collectKidsPool(CatalogDb db, int type, int target) {
@@ -864,28 +906,27 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             heroDots.addView(d, dlp);
         }
 
-        // Crossfade HD real (w1280) sem embaçamento
+        // Crossfade HD real (w1280) sem embaçamento — com fast-path 0ms quando já pré-aquecido
         final int expectedIdx = idx;
+        CatalogDb.TmdbEntry preEntry = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
+        if (preEntry != null) {
+            applyHeroMeta(preEntry);
+            String preBg = (preEntry.backdrop != null && !preEntry.backdrop.isEmpty()) ? preEntry.backdrop
+                    : ((preEntry.poster != null && !preEntry.poster.isEmpty()) ? preEntry.poster : it.logo);
+            Bitmap preBmp = ImageLoader.get(this).getCachedHero(preBg);
+            if (preBmp != null) {
+                crossfadeHeroBitmap(preBmp);
+                startupHeroReady = true;
+                maybeDismissStartupCurtain();
+            }
+        }
         TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
             if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
             String bgUrl = null;
             if (entry != null) {
                 if (entry.backdrop != null && !entry.backdrop.isEmpty()) bgUrl = entry.backdrop;
                 else if (entry.poster != null && !entry.poster.isEmpty()) bgUrl = entry.poster;
-                StringBuilder meta = new StringBuilder();
-                if (entry.year != null && !entry.year.isEmpty()) meta.append(entry.year);
-                if (entry.rating != null && !entry.rating.isEmpty()) {
-                    if (meta.length() > 0) meta.append("  ·  ");
-                    meta.append("Nota ").append(entry.rating);
-                }
-                if (entry.runtime != null && !entry.runtime.isEmpty()) {
-                    if (meta.length() > 0) meta.append("  ·  ");
-                    meta.append(entry.runtime);
-                }
-                tvHeroMeta.setText(meta.toString());
-                if (entry.overview != null && !entry.overview.trim().isEmpty()) {
-                    tvHeroOver.setText(entry.overview.trim());
-                }
+                applyHeroMeta(entry);
             }
             if (bgUrl == null || bgUrl.isEmpty()) bgUrl = it.logo;
             if (bgUrl != null && bgUrl.startsWith("http")) {
@@ -895,8 +936,29 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     startupHeroReady = true;
                     maybeDismissStartupCurtain();
                 });
+            } else {
+                startupHeroReady = true;
+                maybeDismissStartupCurtain();
             }
         });
+    }
+
+    private void applyHeroMeta(CatalogDb.TmdbEntry entry) {
+        if (entry == null) return;
+        StringBuilder meta = new StringBuilder();
+        if (entry.year != null && !entry.year.isEmpty()) meta.append(entry.year);
+        if (entry.rating != null && !entry.rating.isEmpty()) {
+            if (meta.length() > 0) meta.append("  ·  ");
+            meta.append("Nota ").append(entry.rating);
+        }
+        if (entry.runtime != null && !entry.runtime.isEmpty()) {
+            if (meta.length() > 0) meta.append("  ·  ");
+            meta.append(entry.runtime);
+        }
+        tvHeroMeta.setText(meta.toString());
+        if (entry.overview != null && !entry.overview.trim().isEmpty()) {
+            tvHeroOver.setText(entry.overview.trim());
+        }
     }
 
     private void crossfadeHeroBitmap(Bitmap nextBmp) {
@@ -2860,7 +2922,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             CatalogDb.Item it = data.get(pos);
             h.tv.setText(it.name);
             if (h.tvRank != null) h.tvRank.setText(String.valueOf(pos + 1));
-            TmdbClient.loadCardPoster(MainActivity.this, it.type, it.name, it.logo, h.iv, null);
+            TmdbClient.loadCardPoster(MainActivity.this, it.type, it.name, it.grp, it.logo, h.iv, null);
             h.itemView.setOnClickListener(v -> openItem(it));
         }
 
@@ -2985,7 +3047,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 h.iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 h.iv.setPadding(0, 0, 0, 0);
                 h.tvBadge.setVisibility(View.GONE);
-                TmdbClient.loadCardPoster(MainActivity.this, it.type, it.name, it.logo, h.iv, null);
+                TmdbClient.loadCardPoster(MainActivity.this, it.type, it.name, it.grp, it.logo, h.iv, null);
             }
             h.itemView.setOnClickListener(v -> openItem(it));
         }
