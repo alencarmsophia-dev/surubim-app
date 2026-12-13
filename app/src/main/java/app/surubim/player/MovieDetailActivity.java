@@ -422,8 +422,8 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
 
     private void loadSimilarAsync() {
         AppExecutors.io(() -> {
-            List<CatalogDb.Item> rel = KidsContentFilter.filterList(this, CatalogDb.get(this).getRelatedItems(1, movieGroup, movieUrl, 18));
-            if (rel.size() > 9) rel = new java.util.ArrayList<>(rel.subList(0, 9));
+            List<CatalogDb.Item> rawRel = KidsContentFilter.filterList(this, CatalogDb.get(this).getRelatedItems(1, movieGroup, movieUrl, 18));
+            final List<CatalogDb.Item> rel = (rawRel.size() > 9) ? new java.util.ArrayList<>(rawRel.subList(0, 9)) : rawRel;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 similarGrid.removeAllViews();

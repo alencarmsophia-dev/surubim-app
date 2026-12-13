@@ -395,8 +395,8 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
 
     private void loadSimilarAsync() {
         new Thread(() -> {
-            List<CatalogDb.Item> rel = KidsContentFilter.filterList(this, CatalogDb.get(this).getRelatedItems(2, seriesGroup, seriesName, 18));
-            if (rel.size() > 9) rel = new ArrayList<>(rel.subList(0, 9));
+            List<CatalogDb.Item> rawRel = KidsContentFilter.filterList(this, CatalogDb.get(this).getRelatedItems(2, seriesGroup, seriesName, 18));
+            final List<CatalogDb.Item> rel = (rawRel.size() > 9) ? new java.util.ArrayList<>(rawRel.subList(0, 9)) : rawRel;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 similarGrid.removeAllViews();
