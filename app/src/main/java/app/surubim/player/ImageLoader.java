@@ -11,29 +11,35 @@ import android.widget.ImageView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Loader de imagens em alta definição para celular:
  * - Posters nítidos (até 440x660, ARGB_8888)
- * - Hero Banners e Backdrops em HD real (até 1280x720, ARGB_8888) sem embaçamento
- * - Transição suave com fade-in ao concluir o carregamento
+ * - Hero Banners e Backdrops em HD real (até 1280x720, RGB_565 opaco) sem embaçamento
+ * - Memória adaptativa para aparelhos de 1 GB RAM, escrita atômica em disco e trim com throttle
  */
 public class ImageLoader {
-    private static final int MAX_MEM_KB = 36 * 1024;
     private static final long MAX_DISK_BYTES = 90L * 1024L * 1024L;
+    private static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+    private static final long TRIM_INTERVAL_MS = 30_000L;
     private static ImageLoader instance;
 
     private final LruCache<String, Bitmap> memCache;
     private final File diskDir;
-    private final ExecutorService pool = Executors.newFixedThreadPool(6);
+    private final ExecutorService pool;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Object trimLock = new Object();
+    private volatile long lastTrimAt = 0L;
 
     public interface LoadCallback {
         void onBitmap(Bitmap bmp);
@@ -47,10 +53,18 @@ public class ImageLoader {
     private ImageLoader(Context ctx) {
         diskDir = new File(ctx.getCacheDir(), "posters_hd");
         if (!diskDir.exists()) diskDir.mkdirs();
-        memCache = new LruCache<String, Bitmap>(MAX_MEM_KB) {
+
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                4, 4, 30L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>());
+        exec.allowCoreThreadTimeOut(true);
+        pool = exec;
+
+        int maxMemKb = Math.min(24 * 1024, Math.max(8 * 1024, (int) (Runtime.getRuntime().maxMemory() / 1024 / 8)));
+        memCache = new LruCache<String, Bitmap>(maxMemKb) {
             @Override
             protected int sizeOf(String key, Bitmap value) {
-                return value.getByteCount() / 1024;
+                return Math.max(1, value.getAllocationByteCount() / 1024);
             }
         };
     }
@@ -62,7 +76,6 @@ public class ImageLoader {
     public void loadHero(final String url, final ImageView iv) {
         loadInternal(url, iv, 1280, 720, "hd_", true, null);
     }
-
 
     public Bitmap getCachedHero(final String url) {
         if (url == null || !url.startsWith("http")) return null;
@@ -110,6 +123,8 @@ public class ImageLoader {
 
     private void loadInternal(final String url, final ImageView iv, final int maxW, final int maxH,
                               final String prefix, final boolean keepPreviousWhileLoading, final LoadCallback cb) {
+        if (iv == null) return;
+        iv.animate().cancel();
         iv.setTag(url);
         if (!keepPreviousWhileLoading) {
             iv.setImageBitmap(null);
@@ -118,21 +133,26 @@ public class ImageLoader {
         final String key = prefix + md5(url);
         Bitmap cached = memCache.get(key);
         if (cached != null && !cached.isRecycled()) {
+            iv.animate().cancel();
             iv.setAlpha(1f);
             iv.setImageBitmap(cached);
             if (cb != null) cb.onBitmap(cached);
             return;
         }
+        final WeakReference<ImageView> ivRef = new WeakReference<>(iv);
         pool.execute(() -> {
-            if (!url.equals(iv.getTag())) return;
+            ImageView check = ivRef.get();
+            if (check == null || !url.equals(check.getTag())) return;
             Bitmap bmp = loadDiskOrNet(url, key, maxW, maxH);
             if (bmp != null) {
                 memCache.put(key, bmp);
                 main.post(() -> {
-                    if (url.equals(iv.getTag())) {
-                        iv.setAlpha(0f);
-                        iv.setImageBitmap(bmp);
-                        iv.animate().alpha(1f).setDuration(220).start();
+                    ImageView target = ivRef.get();
+                    if (target != null && url.equals(target.getTag())) {
+                        target.animate().cancel();
+                        target.setAlpha(0f);
+                        target.setImageBitmap(bmp);
+                        target.animate().alpha(1f).setDuration(220).start();
                         if (cb != null) cb.onBitmap(bmp);
                     }
                 });
@@ -148,6 +168,7 @@ public class ImageLoader {
             if (decoded != null) return decoded;
             f.delete();
         }
+        File tmp = new File(diskDir, key + "." + Thread.currentThread().getId() + ".tmp");
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -157,18 +178,36 @@ public class ImageLoader {
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Surubim/2.2");
             int code = c.getResponseCode();
             if (code != 200) return null;
-            try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(f)) {
+            boolean exceeded = false;
+            try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
                 byte[] buf = new byte[16384];
                 int n, total = 0;
-                while ((n = in.read(buf)) > 0 && total < 5 * 1024 * 1024) {
-                    out.write(buf, 0, n);
+                while ((n = in.read(buf)) > 0) {
                     total += n;
+                    if (total > MAX_IMAGE_BYTES) {
+                        exceeded = true;
+                        break;
+                    }
+                    out.write(buf, 0, n);
+                }
+            }
+            if (exceeded || !tmp.exists() || tmp.length() == 0) {
+                if (tmp.exists()) tmp.delete();
+                return null;
+            }
+            if (!tmp.renameTo(f)) {
+                if (f.exists() && f.length() > 0) {
+                    tmp.delete();
+                } else {
+                    Bitmap fallback = decodeSampled(tmp, maxW, maxH);
+                    tmp.delete();
+                    return fallback;
                 }
             }
             trimDiskIfNeeded();
             return decodeSampled(f, maxW, maxH);
         } catch (Exception e) {
-            if (f.exists()) f.delete();
+            if (tmp.exists()) tmp.delete();
             return null;
         } finally {
             if (c != null) c.disconnect();
@@ -188,7 +227,7 @@ public class ImageLoader {
             }
             BitmapFactory.Options o2 = new BitmapFactory.Options();
             o2.inSampleSize = sample;
-            o2.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            o2.inPreferredConfig = (maxW >= 600) ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeFile(f.getAbsolutePath(), o2);
         } catch (Throwable t) {
             return null;
@@ -196,19 +235,29 @@ public class ImageLoader {
     }
 
     private void trimDiskIfNeeded() {
-        try {
-            File[] files = diskDir.listFiles();
-            if (files == null || files.length < 180) return;
-            long sum = 0;
-            for (File f : files) sum += f.length();
-            if (sum <= MAX_DISK_BYTES) return;
-            Arrays.sort(files, Comparator.comparingLong(File::lastModified));
-            for (File f : files) {
-                sum -= f.length();
-                f.delete();
-                if (sum <= MAX_DISK_BYTES * 3 / 4) break;
-            }
-        } catch (Exception ignored) {}
+        long now = System.currentTimeMillis();
+        if (now - lastTrimAt < TRIM_INTERVAL_MS) return;
+        synchronized (trimLock) {
+            now = System.currentTimeMillis();
+            if (now - lastTrimAt < TRIM_INTERVAL_MS) return;
+            lastTrimAt = now;
+            try {
+                File[] files = diskDir.listFiles();
+                if (files == null || files.length < 180) return;
+                long sum = 0;
+                for (File f : files) {
+                    if (f != null && !f.getName().endsWith(".tmp")) sum += f.length();
+                }
+                if (sum <= MAX_DISK_BYTES) return;
+                Arrays.sort(files, Comparator.comparingLong(File::lastModified));
+                for (File f : files) {
+                    if (f == null || f.getName().endsWith(".tmp")) continue;
+                    sum -= f.length();
+                    f.delete();
+                    if (sum <= MAX_DISK_BYTES * 3 / 4) break;
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     private String md5(String s) {

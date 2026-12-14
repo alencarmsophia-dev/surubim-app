@@ -1,6 +1,7 @@
 package app.surubim.player;
 
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.EditorInfo;
@@ -47,11 +48,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.Map;
 import java.util.LinkedHashSet;
@@ -124,6 +129,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             handler.postDelayed(this, 600000);
         }
     };
+    private final Runnable whatsNewTick = new Runnable() {
+        @Override public void run() {
+            if (!isFinishing() && !isDestroyed() && startupCurtainDismissed) {
+                WhatsNewHelper.maybeShow(MainActivity.this);
+            }
+        }
+    };
     private ImageView ivHeroFavIcon;
     private LinearLayout heroPlayBtn, heroFavBtn, heroDots;
     private final List<CatalogDb.Item> heroItems = new ArrayList<>();
@@ -158,6 +170,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private TextView tvSportsHeroCount;
     private List<String> activeSportsChannelFilter = null;
     private String currentLiveCategory = null;
+    private Runnable pendingLiveFilter;
+    private final Set<String> liveFavUrls = Collections.synchronizedSet(new HashSet<>());
+    private volatile boolean liveFavUrlsLoaded = false;
 
     // Filmes / Séries — Carrosséis curados por gênero (sem botões de filtro, estilo streaming)
     private TextView tvExpTitle;
@@ -274,7 +289,12 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         checkMobileUpdateAsync();
         loadHomeContent();
         handlePairDeepLink(getIntent());
-        CloudSyncHelper.pullAsync(this, () -> { loadHomeContent(); if (startupCurtainDismissed) maybeShowProfilePicker(); else if (ProfileManager.hasDualProfiles(this)) ProfilePickerHelper.warmupBanners(this); });
+        CloudSyncHelper.pullAsync(this, () -> runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            loadHomeContent();
+            if (startupCurtainDismissed) maybeShowProfilePicker();
+            else if (ProfileManager.hasDualProfiles(this)) ProfilePickerHelper.warmupBanners(this);
+        }));
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
     }
@@ -324,11 +344,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (activeTab == 4) refreshDownloads();
         refreshTopProfileAvatars();
         maybeShowExpiryReminder();
-        handler.postDelayed(() -> {
-            if (!isFinishing() && !isDestroyed() && startupCurtainDismissed) {
-                WhatsNewHelper.maybeShow(MainActivity.this);
-            }
-        }, 1400L);
+        handler.removeCallbacks(whatsNewTick);
+        handler.postDelayed(whatsNewTick, 1400L);
     }
 
     @Override
@@ -337,6 +354,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         DownloadManagerHelper.get(this).removeListener(this);
         handler.removeCallbacks(heroTick);
         handler.removeCallbacks(noticePollTick);
+        handler.removeCallbacks(whatsNewTick);
+        if (pendingLiveFilter != null) handler.removeCallbacks(pendingLiveFilter);
     }
 
     @Override
@@ -652,7 +671,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                             : (heroIdx - 1 + heroItems.size()) % heroItems.size();
                     bindHero(heroIdx);
                     handler.removeCallbacks(heroTick);
-        handler.removeCallbacks(noticePollTick);
                     handler.postDelayed(heroTick, 6500);
                     heroSwiping = false;
                     return true;
@@ -871,18 +889,23 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tvHeroOver.setText("");
 
         heroPlayBtn.setOnClickListener(v -> openItem(it));
+        final int expectedFavIdx = idx;
         heroFavBtn.setOnClickListener(v -> AppExecutors.io(() -> {
             boolean nowFav = CatalogDb.get(this).toggleFavorite(it);
             CloudSyncHelper.pushAsync(this);
             runOnUiThread(() -> {
-                updateHeroFavVisual(nowFav);
+                if (isFinishing() || isDestroyed()) return;
+                if (heroIdx == expectedFavIdx) updateHeroFavVisual(nowFav);
                 Toast.makeText(this, nowFav ? "Salvo na Minha Lista" : "Removido da Minha Lista", Toast.LENGTH_SHORT).show();
             });
         }));
 
         AppExecutors.io(() -> {
             boolean fav = CatalogDb.get(this).isFavorite(it);
-            runOnUiThread(() -> updateHeroFavVisual(fav));
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || heroIdx != expectedFavIdx) return;
+                updateHeroFavVisual(fav);
+            });
         });
 
         // Indicadores centralizados e clicáveis
@@ -898,7 +921,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 heroIdx = target;
                 bindHero(target);
                 handler.removeCallbacks(heroTick);
-        handler.removeCallbacks(noticePollTick);
                 handler.postDelayed(heroTick, 6500);
             });
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(i == idx ? dp(24) : dp(7), dp(5));
@@ -1178,19 +1200,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         hdr.addView(sBtn, sblp);
 
         FrameLayout pBtn = makeTopProfileBtn();
-        btnCleanDl = new TextView(this);
-        btnCleanDl.setText("Limpar concluídos");
-        btnCleanDl.setTextColor(Color.parseColor("#D9A441"));
-        btnCleanDl.setTextSize(12);
-        btnCleanDl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        btnCleanDl.setPadding(dp(12), dp(7), dp(12), dp(7));
-        btnCleanDl.setBackgroundResource(R.drawable.bg_glass_btn);
-        btnCleanDl.setVisibility(View.GONE);
-        btnCleanDl.setOnClickListener(v -> confirmCleanCompletedDownloads());
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.rightMargin = dp(10);
-        hdr.addView(btnCleanDl, clp);
-
         hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
         liveCatHubWrap.addView(hdr);
 
@@ -1335,7 +1344,15 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         etLiveFilter.setPadding(dp(10), 0, 0, 0);
         etLiveFilter.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { applyLiveChannelFilter(s.toString()); }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                if (pendingLiveFilter != null) handler.removeCallbacks(pendingLiveFilter);
+                final String q = s != null ? s.toString() : "";
+                pendingLiveFilter = () -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    applyLiveChannelFilter(q);
+                };
+                handler.postDelayed(pendingLiveFilter, 180L);
+            }
             @Override public void afterTextChanged(Editable s) {}
         });
         filterBar.addView(etLiveFilter, new LinearLayout.LayoutParams(0, dp(42), 1f));
@@ -1402,17 +1419,29 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 List<String> grpList = bucketMap.get(b);
                 if (grpList != null) {
                     grpList.add(cc.name);
-                    bucketCounts.put(b, bucketCounts.get(b) + cc.count);
+                    Integer prevCnt = bucketCounts.get(b);
+                    bucketCounts.put(b, (prevCnt != null ? prevCnt : 0) + cc.count);
                 }
             }
-            final int sportsCount = bucketCounts.get(SportsGuideHelper.BUCKET_SPORTS);
+            Integer spCntObj = bucketCounts.get(SportsGuideHelper.BUCKET_SPORTS);
+            final int sportsCount = spCntObj != null ? spCntObj : 0;
             final List<CatalogDb.CategoryCount> consolidated = new ArrayList<>();
             for (String bName : SportsGuideHelper.BUCKET_ORDER) {
                 if (SportsGuideHelper.BUCKET_SPORTS.equals(bName)) continue; // Esportes fica no Banner Hero em destaque!
-                int cnt = bucketCounts.get(bName);
+                Integer cntObj = bucketCounts.get(bName);
+                int cnt = cntObj != null ? cntObj : 0;
                 if (cnt > 0) consolidated.add(new CatalogDb.CategoryCount(bName, cnt));
             }
             List<CatalogDb.Item> favs = filterAdultItems(db.getFavoritesByType(0));
+            Set<String> favUrlSet = new HashSet<>();
+            for (CatalogDb.Item fi : favs) {
+                if (fi != null && fi.url != null) favUrlSet.add(fi.url);
+            }
+            synchronized (liveFavUrls) {
+                liveFavUrls.clear();
+                liveFavUrls.addAll(favUrlSet);
+            }
+            liveFavUrlsLoaded = true;
             List<CatalogDb.Item> recs = filterAdultItems(db.getLiveRecent(20));
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -1505,7 +1534,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         etLiveFilter.setText("");
         liveCatHubWrap.setVisibility(View.GONE);
         liveChannelWrap.setVisibility(View.VISIBLE);
-        EpgHelper.ensureLoaded(() -> { if (liveChannelAdapter != null) liveChannelAdapter.notifyDataSetChanged(); });
+        EpgHelper.ensureLoaded(() -> runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (liveChannelAdapter != null) liveChannelAdapter.notifyDataSetChanged();
+        }));
         final boolean isSports = SportsGuideHelper.BUCKET_SPORTS.equals(bucketName);
         if (liveSportsWrap != null) liveSportsWrap.setVisibility(View.GONE);
 
@@ -1523,6 +1555,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     if (it.url != null && seen.add(it.url)) merged.add(it);
                 }
             }
+            List<CatalogDb.Item> liveFavsNow = db.getFavoritesByType(0);
+            Set<String> favUrlSet = new HashSet<>();
+            for (CatalogDb.Item fi : liveFavsNow) {
+                if (fi != null && fi.url != null) favUrlSet.add(fi.url);
+            }
+            synchronized (liveFavUrls) {
+                liveFavUrls.clear();
+                liveFavUrls.addAll(favUrlSet);
+            }
+            liveFavUrlsLoaded = true;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 liveCategoryChannelsAll.clear();
@@ -1964,6 +2006,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tCol.addView(tvDlStorage);
         hdr.addView(tCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        btnCleanDl = new TextView(this);
+        btnCleanDl.setText("Limpar concluídos");
+        btnCleanDl.setTextColor(Color.parseColor("#D9A441"));
+        btnCleanDl.setTextSize(12);
+        btnCleanDl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnCleanDl.setPadding(dp(12), dp(7), dp(12), dp(7));
+        btnCleanDl.setBackgroundResource(R.drawable.bg_glass_btn);
+        btnCleanDl.setVisibility(View.GONE);
+        btnCleanDl.setOnClickListener(v -> confirmCleanCompletedDownloads());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.rightMargin = dp(10);
+        hdr.addView(btnCleanDl, clp);
+
         FrameLayout pBtn = makeTopProfileBtn();
         hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
         wrap.addView(hdr);
@@ -2054,13 +2109,17 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 .setTitle("Liberar espaço")
                 .setMessage(msg)
                 .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Limpar", (d, w) -> {
+                .setPositiveButton("Limpar", (d, w) -> AppExecutors.io(() -> {
+                    DownloadManagerHelper dm = DownloadManagerHelper.get(MainActivity.this);
                     for (CatalogDb.DownloadRecord r : done) {
-                        DownloadManagerHelper.get(this).cancelOrDelete(r.url);
+                        dm.cancelOrDelete(r.url);
                     }
-                    Toast.makeText(this, "Espaço liberado com sucesso", Toast.LENGTH_SHORT).show();
-                    refreshDownloads();
-                })
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(MainActivity.this, "Espaço liberado com sucesso", Toast.LENGTH_SHORT).show();
+                        refreshDownloads();
+                    });
+                }))
                 .show();
     }
 
@@ -2245,7 +2304,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             final boolean wantTmdb = (ft != 0) && (q.length() >= 3) && (vodCount == 0);
 
             runOnUiThread(() -> {
-                if (seq != searchSeq.get()) return;
+                if (isFinishing() || isDestroyed() || seq != searchSeq.get()) return;
                 searchItems.clear();
                 searchItems.addAll(res);
                 searchAdapter.notifyDataSetChanged();
@@ -2271,7 +2330,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     final boolean added = res2.size() > res.size();
                     final String aliasLabel = aliases.get(0);
                     runOnUiThread(() -> {
-                        if (seq != searchSeq.get()) return;
+                        if (isFinishing() || isDestroyed() || seq != searchSeq.get()) return;
                         searchItems.clear();
                         searchItems.addAll(res2);
                         searchAdapter.notifyDataSetChanged();
@@ -2286,7 +2345,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     });
                 } else if (res.isEmpty()) {
                     runOnUiThread(() -> {
-                        if (seq != searchSeq.get()) return;
+                        if (isFinishing() || isDestroyed() || seq != searchSeq.get()) return;
                         tvSearchHint.setText("Nenhum resultado para \"" + q + "\"");
                         tvSearchHint.setVisibility(View.VISIBLE);
                     });
@@ -2377,7 +2436,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                         }
                     }
                     final String expAt = r.json.optString("expires_at", "");
-                    if (!expAt.isEmpty() && !"null".equals(expAt)) { sp.edit().putString("expires_at", expAt).apply(); runOnUiThread(this::checkExpiryWarning); }
+                    if (!expAt.isEmpty() && !"null".equals(expAt)) {
+                        sp.edit().putString("expires_at", expAt).apply();
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            checkExpiryWarning();
+                        });
+                    }
                     final String noticeText = r.json.optString("notice", "").trim();
                     final String noticeId = r.json.optString("notice_id", "").trim();
                     final String seenId = sp.getString("notice_seen_id", "");
@@ -2397,6 +2462,21 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         });
     }
 
+    private static boolean isTrustedUpdateUrl(String url) {
+        if (url == null || !url.startsWith("https://")) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) return false;
+            String h = host.toLowerCase(Locale.ROOT);
+            return h.equals("github.com") || h.endsWith(".github.com")
+                    || h.equals("githubusercontent.com") || h.endsWith(".githubusercontent.com")
+                    || h.contains("surubim");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void checkMobileUpdateAsync() {
         AppExecutors.io(() -> {
             HttpURLConnection c = null;
@@ -2404,21 +2484,36 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 c = (HttpURLConnection) new URL(ApiClient.SITE + "/app-version.json?t=" + System.currentTimeMillis()).openConnection();
                 c.setConnectTimeout(6000); c.setReadTimeout(6000);
                 if (c.getResponseCode() != 200) return;
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line; while ((line = br.readLine()) != null) sb.append(line);
+                final int maxBytes = 512 * 1024;
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[8192];
+                    int n, total = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > maxBytes) return;
+                        baos.write(buf, 0, n);
+                    }
                 }
-                JSONObject j = new JSONObject(sb.toString());
+                JSONObject j = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
                 int remoteCode = j.optInt("versionCode", 0);
                 String remoteName = j.optString("versionName", "");
-                String apkUrl = j.optString("apkUrl", ApiClient.SITE + "/Surubim.apk");
+                String apkUrl = j.optString("apkUrl", ApiClient.SITE + "/Surubim.apk").trim();
+                if (!isTrustedUpdateUrl(apkUrl)) return;
                 PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                 long localCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
-                if (remoteCode > localCode && !apkUrl.isEmpty()) {
+                if (remoteCode > localCode) {
                     runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed() || tvHomeNotice == null) return;
                         tvHomeNotice.setText("Nova versão v" + remoteName + " disponível — toque para baixar");
                         tvHomeNotice.setVisibility(View.VISIBLE);
-                        tvHomeNotice.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))));
+                        tvHomeNotice.setOnClickListener(v -> {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
+                            } catch (ActivityNotFoundException e) {
+                                Toast.makeText(MainActivity.this, "Nenhum navegador disponível para abrir o link", Toast.LENGTH_SHORT).show();
+                            } catch (Exception ignored) {}
+                        });
                     });
                 }
             } catch (Exception ignored) {
@@ -2463,6 +2558,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             clp.setMargins(dp(5), dp(5), dp(5), dp(5));
             card.setLayoutParams(clp);
             card.setClipToOutline(true);
+            GradientDrawable cardBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#131A2B"), Color.parseColor("#0A0F1A")});
+            cardBg.setCornerRadius(dp(16));
+            cardBg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
+            card.setBackground(cardBg);
 
             // Marca d'água vetorial ultrassutil no canto superior direito (acabamento minimalista de luxo)
             ImageView ivWatermark = new ImageView(MainActivity.this);
@@ -2477,6 +2577,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             content.setPadding(dp(14), dp(14), dp(14), dp(13));
 
             FrameLayout badgeWrap = new FrameLayout(MainActivity.this);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(Color.parseColor("#1ED9A441"));
+            badgeBg.setCornerRadius(dp(12));
+            badgeBg.setStroke(dp(1), Color.parseColor("#44D9A441"));
+            badgeWrap.setBackground(badgeBg);
             ImageView ivLogo = new ImageView(MainActivity.this);
             ivLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
             badgeWrap.addView(ivLogo, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
@@ -2507,19 +2612,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         public void onBindViewHolder(@NonNull VH h, int pos) {
             CatalogDb.CategoryCount cc = liveCategories.get(pos);
             int logoRes = resolveLiveCategoryLogo(cc.name);
-
-            GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{Color.parseColor("#131A2B"), Color.parseColor("#0A0F1A")});
-            bg.setCornerRadius(dp(16));
-            bg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
-            h.card.setBackground(bg);
-
-            GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setColor(Color.parseColor("#1ED9A441"));
-            badgeBg.setCornerRadius(dp(12));
-            badgeBg.setStroke(dp(1), Color.parseColor("#44D9A441"));
-            h.badgeWrap.setBackground(badgeBg);
-
             h.ivLogo.setImageResource(logoRes);
             h.ivWatermark.setImageResource(logoRes);
 
@@ -2655,22 +2747,42 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 h.ivLogo.setImageBitmap(null);
             }
 
-            AppExecutors.io(() -> {
-                boolean fav = CatalogDb.get(MainActivity.this).isFavorite(it);
-                runOnUiThread(() -> {
-                    h.ivFav.setImageResource(fav ? R.drawable.ic_star_filled : R.drawable.ic_star);
-                    if (!fav) h.ivFav.setColorFilter(Color.parseColor("#6D778B"), PorterDuff.Mode.SRC_IN);
-                    else h.ivFav.clearColorFilter();
+            final String itemTag = it.url != null ? it.url : "";
+            h.itemView.setTag(itemTag);
+            if (liveFavUrlsLoaded) {
+                boolean favCached = liveFavUrls.contains(itemTag);
+                h.ivFav.setImageResource(favCached ? R.drawable.ic_star_filled : R.drawable.ic_star);
+                if (!favCached) h.ivFav.setColorFilter(Color.parseColor("#6D778B"), PorterDuff.Mode.SRC_IN);
+                else h.ivFav.clearColorFilter();
+            } else {
+                h.ivFav.setImageResource(R.drawable.ic_star);
+                h.ivFav.setColorFilter(Color.parseColor("#6D778B"), PorterDuff.Mode.SRC_IN);
+                AppExecutors.io(() -> {
+                    boolean fav = CatalogDb.get(MainActivity.this).isFavorite(it);
+                    if (fav && !itemTag.isEmpty()) liveFavUrls.add(itemTag);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed() || !itemTag.equals(h.itemView.getTag())) return;
+                        h.ivFav.setImageResource(fav ? R.drawable.ic_star_filled : R.drawable.ic_star);
+                        if (!fav) h.ivFav.setColorFilter(Color.parseColor("#6D778B"), PorterDuff.Mode.SRC_IN);
+                        else h.ivFav.clearColorFilter();
+                    });
                 });
-            });
+            }
 
             h.ivFav.setOnClickListener(v -> AppExecutors.io(() -> {
                 boolean now = CatalogDb.get(MainActivity.this).toggleFavorite(it);
+                if (!itemTag.isEmpty()) {
+                    if (now) liveFavUrls.add(itemTag);
+                    else liveFavUrls.remove(itemTag);
+                }
                 CloudSyncHelper.pushAsync(MainActivity.this);
                 runOnUiThread(() -> {
-                    h.ivFav.setImageResource(now ? R.drawable.ic_star_filled : R.drawable.ic_star);
-                    if (!now) h.ivFav.setColorFilter(Color.parseColor("#6D778B"), PorterDuff.Mode.SRC_IN);
-                    else h.ivFav.clearColorFilter();
+                    if (isFinishing() || isDestroyed()) return;
+                    if (itemTag.equals(h.itemView.getTag())) {
+                        h.ivFav.setImageResource(now ? R.drawable.ic_star_filled : R.drawable.ic_star);
+                        if (!now) h.ivFav.setColorFilter(Color.parseColor("#6D778B"), PorterDuff.Mode.SRC_IN);
+                        else h.ivFav.clearColorFilter();
+                    }
                     Toast.makeText(MainActivity.this, now ? "Canal salvo nos Favoritos" : "Removido dos Favoritos", Toast.LENGTH_SHORT).show();
                 });
             }));
@@ -2825,21 +2937,24 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 h.tvStatus.setTextColor(Color.parseColor("#F87171"));
             }
 
-            View.OnClickListener playOffline = v -> {
+            View.OnClickListener playOffline = v -> AppExecutors.io(() -> {
                 String uri = DownloadManagerHelper.get(MainActivity.this).getCompletedPlayableUri(r.url);
-                if (uri == null) {
-                    Toast.makeText(MainActivity.this, "Arquivo ainda não está disponível offline.", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                Intent i = new Intent(MainActivity.this, PlayerActivity.class);
-                i.putExtra("title", r.title);
-                i.putExtra("url", uri);
-                i.putExtra("type", r.type);
-                i.putExtra("group", r.grp);
-                i.putExtra("logo", r.poster);
-                i.putExtra("series_name", r.seriesName);
-                startActivity(i);
-            };
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (uri == null) {
+                        Toast.makeText(MainActivity.this, "Arquivo ainda não está disponível offline.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Intent i = new Intent(MainActivity.this, PlayerActivity.class);
+                    i.putExtra("title", r.title);
+                    i.putExtra("url", uri);
+                    i.putExtra("type", r.type);
+                    i.putExtra("group", r.grp);
+                    i.putExtra("logo", r.poster);
+                    i.putExtra("series_name", r.seriesName);
+                    startActivity(i);
+                });
+            });
             h.tvPlay.setOnClickListener(playOffline);
             h.itemView.setOnClickListener(v -> {
                 if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) playOffline.onClick(v);
@@ -2847,10 +2962,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             h.ivDel.setOnClickListener(v -> new AlertDialog.Builder(MainActivity.this)
                     .setTitle("Remover download?")
                     .setMessage("Deseja excluir " + r.title + " do armazenamento do aparelho?")
-                    .setPositiveButton("Remover", (d, w) -> {
+                    .setPositiveButton("Remover", (d, w) -> AppExecutors.io(() -> {
                         DownloadManagerHelper.get(MainActivity.this).cancelOrDelete(r.url);
-                        refreshDownloads();
-                    })
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            refreshDownloads();
+                        });
+                    }))
                     .setNegativeButton("Cancelar", null)
                     .show());
         }

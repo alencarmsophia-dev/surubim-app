@@ -18,7 +18,7 @@ android {
         minSdk 24
         targetSdk 34
         versionCode = runNumber + 100
-        versionName "2.88"
+        versionName "2.8.9"
     }
 
     signingConfigs {
@@ -47,8 +47,9 @@ android {
     }
 
     lint {
+        // Executa verificação de lint em builds release sem interromper o CI por warnings de terceiros
+        checkReleaseBuilds true
         abortOnError false
-        checkReleaseBuilds false
     }
 
     compileOptions {

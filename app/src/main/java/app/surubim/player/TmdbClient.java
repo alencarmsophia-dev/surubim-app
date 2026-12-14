@@ -10,8 +10,10 @@ import android.widget.ImageView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -27,8 +29,10 @@ import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -36,8 +40,8 @@ import java.util.regex.Pattern;
  * Motor TMDb Cinema v7 para SURUBIM Celular (espelhando a arquitetura robusta do TV Pro):
  * - Sempre resolve pôster oficial HD (w500) e banner HD (w1280) do TMDb para Filmes e Séries,
  *   eliminando capas repetidas/erradas do provedor.
- * - Rotação automática entre chaves do servidor + 3 chaves reservas em caso de 429/401/403/5xx.
- * - Pools separados (Filmes / Séries / Pré-aquecimento) + deduplicação in-flight por título.
+ * - Rotação automática entre chaves do servidor + 3 chaves reservas com backoff exponencial e Retry-After em 429/5xx.
+ * - Pools enxutos (3+2+2 com timeout de 30s) + deduplicação in-flight por título.
  * - Cache em RAM (1600 entradas, 0ms) + SQLite persistente (prefixo v7:) + pré-aquecimento na entrada.
  * - WeakHashMap de tags para nunca colidir com ImageView.setTag() do ImageLoader.
  */
@@ -46,6 +50,7 @@ public class TmdbClient {
     private static final String IMG_BACKDROP = "https://image.tmdb.org/t/p/w1280";
     private static final String CACHE_PREFIX = "v7:";
     private static final long MIN_INTERVAL_MS = 60L;
+    private static final int MAX_HTTP_BYTES = 2 * 1024 * 1024;
 
     private static final Pattern YEAR_RE = Pattern.compile("\\b(19\\d{2}|20\\d{2})\\b");
     private static final Pattern BRACKETS_RE = Pattern.compile("\\[[^\\]]*\\]|\\([^)]*\\)");
@@ -53,21 +58,22 @@ public class TmdbClient {
     private static final Pattern SE_RE = Pattern.compile("(?i)\\b(s\\d{1,2}e\\d{1,3}|t\\d{1,2}e\\d{1,3}|temporada\\s*\\d+)\\b.*$");
     private static final Pattern LEAD_JUNK = Pattern.compile("^[\\s•·∙●○▪▫.\\-|►▸»]+");
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(4, r -> {
-        Thread t = new Thread(r, "SurubimTmdbMov");
-        t.setPriority(Thread.NORM_PRIORITY - 1);
-        return t;
-    });
-    private static final ExecutorService EXEC_SERIES = Executors.newFixedThreadPool(4, r -> {
-        Thread t = new Thread(r, "SurubimTmdbSer");
-        t.setPriority(Thread.NORM_PRIORITY - 1);
-        return t;
-    });
-    private static final ExecutorService PREWARM_EXEC = Executors.newFixedThreadPool(4, r -> {
-        Thread t = new Thread(r, "SurubimTmdbWarm");
-        t.setPriority(Thread.MIN_PRIORITY + 1);
-        return t;
-    });
+    private static ExecutorService newBoundedPool(int size, final String name, final int priority) {
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                size, size, 30L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(),
+                r -> {
+                    Thread t = new Thread(r, name);
+                    t.setPriority(priority);
+                    return t;
+                });
+        exec.allowCoreThreadTimeOut(true);
+        return exec;
+    }
+
+    private static final ExecutorService EXEC = newBoundedPool(3, "SurubimTmdbMov", Thread.NORM_PRIORITY - 1);
+    private static final ExecutorService EXEC_SERIES = newBoundedPool(2, "SurubimTmdbSer", Thread.NORM_PRIORITY - 1);
+    private static final ExecutorService PREWARM_EXEC = newBoundedPool(2, "SurubimTmdbWarm", Thread.MIN_PRIORITY + 1);
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Object RATE_LOCK = new Object();
@@ -76,6 +82,8 @@ public class TmdbClient {
     private static long lastSeriesRequestAt = 0L;
     private static int keyIdx = 0;
     private static int seriesKeyIdx = 1;
+    private static volatile long circuitOpenUntilMs = 0L;
+    private static final AtomicInteger consecutive429 = new AtomicInteger(0);
 
     private static final LruCache<String, CatalogDb.TmdbEntry> MEM_CACHE = new LruCache<>(1600);
     private static final Map<ImageView, String> REQ_TAGS = Collections.synchronizedMap(new WeakHashMap<>());
@@ -139,12 +147,20 @@ public class TmdbClient {
     }
 
     private static void waitRateSlot(boolean isSeries) {
+        long circuitWait = circuitOpenUntilMs - System.currentTimeMillis();
+        if (circuitWait > 0) {
+            try {
+                Thread.sleep(Math.min(circuitWait, 8000L));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         if (isSeries) {
             synchronized (SERIES_RATE_LOCK) {
                 long now = System.currentTimeMillis();
                 long wait = (lastSeriesRequestAt + MIN_INTERVAL_MS) - now;
                 if (wait > 0) {
-                    try { Thread.sleep(wait); } catch (InterruptedException ignored) {}
+                    try { Thread.sleep(wait); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                 }
                 lastSeriesRequestAt = System.currentTimeMillis();
             }
@@ -154,10 +170,64 @@ public class TmdbClient {
             long now = System.currentTimeMillis();
             long wait = (lastRequestAt + MIN_INTERVAL_MS) - now;
             if (wait > 0) {
-                try { Thread.sleep(wait); } catch (InterruptedException ignored) {}
+                try { Thread.sleep(wait); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
             lastRequestAt = System.currentTimeMillis();
         }
+    }
+
+    private static long parseRetryAfterMs(HttpURLConnection conn) {
+        if (conn == null) return -1L;
+        try {
+            String ra = conn.getHeaderField("Retry-After");
+            if (ra != null) {
+                String trimmed = ra.trim();
+                if (!trimmed.isEmpty() && trimmed.matches("\\d+")) {
+                    long sec = Long.parseLong(trimmed);
+                    if (sec > 0) return Math.min(30_000L, sec * 1000L);
+                }
+            }
+        } catch (Exception ignored) {}
+        return -1L;
+    }
+
+    private static void applyBackoff(int code, int attempt, HttpURLConnection conn) {
+        if (code == 429) {
+            int streak = consecutive429.incrementAndGet();
+            long expMs = 2000L << Math.min(Math.max(0, streak - 1), 2); // 2s -> 4s -> 8s
+            long retryAfterMs = parseRetryAfterMs(conn);
+            long delayMs = retryAfterMs > 0 ? Math.max(retryAfterMs, expMs) : expMs;
+            delayMs = Math.min(delayMs, 30_000L);
+            long until = System.currentTimeMillis() + delayMs;
+            if (until > circuitOpenUntilMs) circuitOpenUntilMs = until;
+            try {
+                Thread.sleep(delayMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        } else if (code >= 500) {
+            long delayMs = Math.min(8000L, 1000L << Math.min(attempt, 3)); // 1s -> 2s -> 4s -> 8s
+            try {
+                Thread.sleep(delayMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static String readBoundedStream(InputStream in, int maxBytes) throws IOException {
+        if (in == null) return "";
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n, total = 0;
+        while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > maxBytes) {
+                throw new IOException("HTTP response exceeded " + maxBytes + " bytes");
+            }
+            baos.write(buf, 0, n);
+        }
+        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private static String[] cleanTitleAndYear(String rawTitle) {
@@ -306,16 +376,20 @@ public class TmdbClient {
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(7500);
                 int code = conn.getResponseCode();
-                if (code == 429 || code == 401 || code == 403 || code >= 500) {
+                if (code == 429 || code >= 500) {
+                    applyBackoff(code, attempt, conn);
+                    continue;
+                }
+                if (code == 401 || code == 403) {
                     continue;
                 }
                 if (code != 200) return null;
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
+                consecutive429.set(0);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
                 }
-                JSONObject json = new JSONObject(sb.toString());
+                JSONObject json = new JSONObject(body);
                 return json.optJSONArray("results");
             } catch (Exception ignored) {
                 if (attempt + 1 >= maxAttempts) return null;
@@ -462,12 +536,11 @@ public class TmdbClient {
                 conn.setConnectTimeout(4500);
                 conn.setReadTimeout(5500);
                 if (conn.getResponseCode() != 200) continue;
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
                 }
-                JSONObject j = new JSONObject(sb.toString());
+                JSONObject j = new JSONObject(body);
                 if (!"True".equalsIgnoreCase(j.optString("Response", ""))) return null;
                 String poster = j.optString("Poster", "");
                 if (poster == null || !poster.startsWith("http")) return null;
@@ -509,7 +582,7 @@ public class TmdbClient {
         if (heroItems != null) {
             for (CatalogDb.Item it : heroItems) {
                 if (it == null || it.type == 0) continue;
-                String k = "H|" + it.type + "|" + (it.name != null ? it.name : "");
+                String k = it.type + "|" + (it.name != null ? it.name.trim().toLowerCase(Locale.ROOT) : "");
                 if (seen.add(k)) batch.add(it);
             }
         }
@@ -517,7 +590,7 @@ public class TmdbClient {
         if (priorityCards != null) {
             for (CatalogDb.Item it : priorityCards) {
                 if (it == null || it.type == 0) continue;
-                String k = "P|" + it.type + "|" + (it.name != null ? it.name : "");
+                String k = it.type + "|" + (it.name != null ? it.name.trim().toLowerCase(Locale.ROOT) : "");
                 if (seen.add(k)) {
                     batch.add(it);
                     if (batch.size() >= heroCount + 22) break;
@@ -560,11 +633,11 @@ public class TmdbClient {
         // Fase 2: pré-aquecimento silencioso do restante das fileiras em baixa prioridade
         if (deferredCards != null && !deferredCards.isEmpty()) {
             final List<CatalogDb.Item> rest = new ArrayList<>(deferredCards);
+            final Set<String> seenRest = new HashSet<>(seen);
             PREWARM_EXEC.execute(() -> {
-                Set<String> seenRest = new HashSet<>();
                 for (CatalogDb.Item it : rest) {
                     if (it == null || it.type == 0) continue;
-                    String k = it.type + "|" + (it.name != null ? it.name : "");
+                    String k = it.type + "|" + (it.name != null ? it.name.trim().toLowerCase(Locale.ROOT) : "");
                     if (!seenRest.add(k)) continue;
                     try {
                         CatalogDb.TmdbEntry entry = queryTmdbSync(app, it.type, it.name, it.grp);
@@ -614,16 +687,22 @@ public class TmdbClient {
         if (loadingView != null) loadingView.setVisibility(View.VISIBLE);
 
         final Context app = ctx.getApplicationContext();
+        final WeakReference<ImageView> ivRef = new WeakReference<>(iv);
+        final WeakReference<View> loadRef = loadingView != null ? new WeakReference<>(loadingView) : null;
         (type == 2 ? EXEC_SERIES : EXEC).execute(() -> {
-            if (!reqId.equals(REQ_TAGS.get(iv))) return;
+            ImageView cur = ivRef.get();
+            if (cur == null || !reqId.equals(REQ_TAGS.get(cur))) return;
             CatalogDb.TmdbEntry entry = queryTmdbSync(app, type, title, groupHint);
-            if (!reqId.equals(REQ_TAGS.get(iv))) return;
+            cur = ivRef.get();
+            if (cur == null || !reqId.equals(REQ_TAGS.get(cur))) return;
             final String chosen = (entry != null && entry.poster != null && !entry.poster.isEmpty())
                     ? entry.poster : fallbackLogo;
             MAIN.post(() -> {
-                if (!reqId.equals(REQ_TAGS.get(iv))) return;
-                ImageLoader.get(app).load(chosen, iv);
-                if (loadingView != null) loadingView.setVisibility(View.GONE);
+                ImageView target = ivRef.get();
+                if (target == null || !reqId.equals(REQ_TAGS.get(target))) return;
+                ImageLoader.get(app).load(chosen, target);
+                View lv = loadRef != null ? loadRef.get() : null;
+                if (lv != null) lv.setVisibility(View.GONE);
             });
         });
     }
@@ -644,7 +723,7 @@ public class TmdbClient {
     }
 
     private static void enrichWithOmdbSync(Context ctx, int type, String rawTitle, String groupHint, CatalogDb.TmdbEntry entry) {
-        if (entry == null) return;
+        if (ctx == null || entry == null) return;
         if (entry.castText != null && !entry.castText.isEmpty() && entry.overview != null && !entry.overview.isEmpty()) return;
         List<String> omdbKeys = getOmdbKeys(ctx);
         if (omdbKeys.isEmpty()) return;
@@ -666,12 +745,11 @@ public class TmdbClient {
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(6000);
                 if (conn.getResponseCode() != 200) continue;
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
                 }
-                JSONObject j = new JSONObject(sb.toString());
+                JSONObject j = new JSONObject(body);
                 if (!"True".equalsIgnoreCase(j.optString("Response", ""))) return;
                 if (!year.isEmpty()) {
                     String oy = extractYearHint(j.optString("Year", ""));
@@ -708,7 +786,7 @@ public class TmdbClient {
     }
 
     public static void fetchDetails(final Context ctx, final int type, final String title, final String groupHint, final DetailsCallback cb) {
-        if (cb == null) return;
+        if (ctx == null || cb == null) return;
         final Context app = ctx.getApplicationContext();
         (type == 2 ? EXEC_SERIES : EXEC).execute(() -> {
             CatalogDb.TmdbEntry entry = queryTmdbSync(app, type, title, groupHint);
@@ -720,7 +798,7 @@ public class TmdbClient {
     }
 
     public static void fetchTrendingTitles(final Context ctx, final int type, final TrendingCallback cb) {
-        if (cb == null) return;
+        if (ctx == null || cb == null) return;
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {
             List<String> out = fetchTrendingTitlesSync(app, type);
@@ -730,6 +808,7 @@ public class TmdbClient {
 
     public static List<String> fetchTrendingTitlesSync(Context ctx, int type) {
         List<String> out = new ArrayList<>();
+        if (ctx == null) return out;
         List<String> keys = getKeys(ctx);
         if (keys.isEmpty()) return out;
         String kind = (type == 2) ? "tv" : "movie";
@@ -756,14 +835,18 @@ public class TmdbClient {
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(7500);
                 int code = conn.getResponseCode();
-                if (code == 429 || code == 401 || code == 403 || code >= 500) continue;
-                if (code != 200) break;
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
+                if (code == 429 || code >= 500) {
+                    applyBackoff(code, attempt, conn);
+                    continue;
                 }
-                JSONArray arr = new JSONObject(sb.toString()).optJSONArray("results");
+                if (code == 401 || code == 403) continue;
+                if (code != 200) break;
+                consecutive429.set(0);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
+                }
+                JSONArray arr = new JSONObject(body).optJSONArray("results");
                 if (arr != null) {
                     JSONArray cacheArr = new JSONArray();
                     for (int i = 0; i < arr.length(); i++) {
