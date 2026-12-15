@@ -1153,7 +1153,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 ch.setEllipsize(TextUtils.TruncateAt.END);
                 card.addView(ch);
 
-                card.setOnClickListener(v -> openSportsHub(0));
+                card.setOnClickListener(v -> openMatchChannelsDirect(m, false, true));
 
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(240), ViewGroup.LayoutParams.WRAP_CONTENT);
                 if (i > 0) clp.leftMargin = dp(10);
@@ -1493,19 +1493,39 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private boolean returnToSportsHub = false;
+    private boolean returnToHomeAfterLive = false;
     private int lastSportsHubTab = 0;
 
     private void showLiveCategoryHub() {
         hideKeyboard();
         boolean goSports = returnToSportsHub && currentLiveCategory != null;
+        boolean goHome = returnToHomeAfterLive && currentLiveCategory != null;
         returnToSportsHub = false;
+        returnToHomeAfterLive = false;
         currentLiveCategory = null;
         activeSportsChannelFilter = null;
         liveChannelWrap.setVisibility(View.GONE);
         liveCatHubWrap.setVisibility(View.VISIBLE);
         if (goSports) {
             openSportsHub(lastSportsHubTab);
+        } else if (goHome) {
+            selectTab(0);
         }
+    }
+
+    private void openMatchChannelsDirect(SportsGuideHelper.Match m, boolean backToSportsHub, boolean backToHome) {
+        if (m == null || ProfileManager.isKidsMode(this)) return;
+        List<String> kws = new ArrayList<>();
+        if (m.home != null && m.home.trim().length() >= 3) kws.add("team:" + m.home.trim().toLowerCase(Locale.ROOT));
+        if (m.away != null && m.away.trim().length() >= 3) kws.add("team:" + m.away.trim().toLowerCase(Locale.ROOT));
+        if (m.channels != null) {
+            for (String cn : m.channels) {
+                if (cn != null && !cn.trim().isEmpty()) kws.add(cn.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        selectTab(1);
+        openLiveCategory(SportsGuideHelper.BUCKET_SPORTS, kws, backToSportsHub, backToHome);
+        Toast.makeText(this, "Canais para " + m.home + " × " + m.away, Toast.LENGTH_SHORT).show();
     }
 
     private void openSportsHub(int initialTab) {
@@ -1513,13 +1533,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         lastSportsHubTab = initialTab;
         SportsHubHelper.open(this, initialTab, (filterKeywords, toastMsg) -> {
             selectTab(1);
-            openLiveCategory(SportsGuideHelper.BUCKET_SPORTS);
-            returnToSportsHub = true;
-            if (filterKeywords != null && !filterKeywords.isEmpty()) {
-                activeSportsChannelFilter = filterKeywords;
-                handler.postDelayed(() -> applyLiveChannelFilter(""), 260);
-                handler.postDelayed(() -> applyLiveChannelFilter(""), 750);
-            }
+            openLiveCategory(SportsGuideHelper.BUCKET_SPORTS, filterKeywords, true, false);
             if (toastMsg != null && !toastMsg.isEmpty()) {
                 Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show();
             }
@@ -1527,26 +1541,57 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void openLiveCategory(String bucketName) {
+        openLiveCategory(bucketName, null, false, false);
+    }
+
+    private void openLiveCategory(String bucketName, List<String> initialFilter, boolean backToSportsHub, boolean backToHome) {
         currentLiveCategory = bucketName;
-        activeSportsChannelFilter = null;
-        returnToSportsHub = false;
+        activeSportsChannelFilter = (initialFilter != null && !initialFilter.isEmpty()) ? new ArrayList<>(initialFilter) : null;
+        returnToSportsHub = backToSportsHub;
+        returnToHomeAfterLive = backToHome;
         tvLiveCatHeader.setText(cleanGroup(bucketName));
         etLiveFilter.setText("");
         liveCatHubWrap.setVisibility(View.GONE);
         liveChannelWrap.setVisibility(View.VISIBLE);
         EpgHelper.ensureLoaded(() -> runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
-            if (liveChannelAdapter != null) liveChannelAdapter.notifyDataSetChanged();
+            if (activeSportsChannelFilter != null && !activeSportsChannelFilter.isEmpty()) {
+                applyLiveChannelFilter("");
+            } else if (liveChannelAdapter != null) {
+                liveChannelAdapter.notifyDataSetChanged();
+            }
         }));
         final boolean isSports = SportsGuideHelper.BUCKET_SPORTS.equals(bucketName);
         if (liveSportsWrap != null) liveSportsWrap.setVisibility(View.GONE);
 
-        final List<String> rawGroups = liveBucketRawGroups.containsKey(bucketName)
-                ? new ArrayList<>(liveBucketRawGroups.get(bucketName))
-                : java.util.Collections.singletonList(bucketName);
+        final List<String> cachedGroups = liveBucketRawGroups.get(bucketName);
+        final boolean hasCachedGroups = cachedGroups != null && !cachedGroups.isEmpty();
+        final List<String> initialRawGroups = hasCachedGroups ? new ArrayList<>(cachedGroups) : null;
+        final List<String> filterSnapshot = activeSportsChannelFilter != null ? new ArrayList<>(activeSportsChannelFilter) : null;
 
         AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
+            List<String> rawGroups = initialRawGroups;
+            Map<String, List<String>> builtBucketMap = null;
+            if (rawGroups == null || rawGroups.isEmpty()) {
+                List<CatalogDb.CategoryCount> allCats = db.getLiveCategoryCounts();
+                boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
+                builtBucketMap = new LinkedHashMap<>();
+                for (String bName : SportsGuideHelper.BUCKET_ORDER) {
+                    builtBucketMap.put(bName, new ArrayList<>());
+                }
+                for (CatalogDb.CategoryCount cc : allCats) {
+                    if (hideAdult && AdultContentFilter.isAdultGroup(cc.name)) continue;
+                    String b = SportsGuideHelper.bucketForGroup(cc.name);
+                    List<String> grpList = builtBucketMap.get(b);
+                    if (grpList != null) grpList.add(cc.name);
+                }
+                List<String> resolved = builtBucketMap.get(bucketName);
+                rawGroups = (resolved != null && !resolved.isEmpty())
+                        ? new ArrayList<>(resolved)
+                        : java.util.Collections.singletonList(bucketName);
+            }
+
             List<CatalogDb.Item> merged = new ArrayList<>();
             Set<String> seen = new LinkedHashSet<>();
             for (String rg : rawGroups) {
@@ -1555,6 +1600,42 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     if (it.url != null && seen.add(it.url)) merged.add(it);
                 }
             }
+
+            // Se o jogo filtrado passa em emissora de outro bucket (ex.: Globo, SBT, Record, Band, TNT, Max, Disney+, Prime),
+            // inclui também os grupos correspondentes para nunca deixar o usuário sem canal!
+            if (isSports && filterSnapshot != null && !filterSnapshot.isEmpty()) {
+                boolean needCrossBucket = false;
+                for (String fk : filterSnapshot) {
+                    if (fk == null || fk.startsWith("team:")) continue;
+                    String fl = normChannelKey(fk);
+                    if (fl.contains("globo") || fl.contains("sbt") || fl.contains("record") || fl.equals("band")
+                            || fl.contains("redetv") || fl.contains("tnt") || fl.equals("max") || fl.contains("hbo")
+                            || fl.contains("space") || fl.contains("disney") || fl.contains("star")
+                            || fl.contains("paramount") || fl.contains("prime") || fl.contains("amazon") || fl.contains("apple")) {
+                        needCrossBucket = true;
+                        break;
+                    }
+                }
+                if (needCrossBucket) {
+                    Map<String, List<String>> bMap = builtBucketMap != null ? builtBucketMap : liveBucketRawGroups;
+                    String[] extraBuckets = new String[]{
+                            SportsGuideHelper.BUCKET_OPEN,
+                            SportsGuideHelper.BUCKET_MOVIES,
+                            SportsGuideHelper.BUCKET_KIDS
+                    };
+                    for (String eb : extraBuckets) {
+                        List<String> eGroups = bMap.get(eb);
+                        if (eGroups == null) continue;
+                        for (String rg : eGroups) {
+                            List<CatalogDb.Item> part = db.getChannelsInGroup(rg, 250);
+                            for (CatalogDb.Item it : part) {
+                                if (it.url != null && seen.add(it.url)) merged.add(it);
+                            }
+                        }
+                    }
+                }
+            }
+
             List<CatalogDb.Item> liveFavsNow = db.getFavoritesByType(0);
             Set<String> favUrlSet = new HashSet<>();
             for (CatalogDb.Item fi : liveFavsNow) {
@@ -1565,8 +1646,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 liveFavUrls.addAll(favUrlSet);
             }
             liveFavUrlsLoaded = true;
+            final Map<String, List<String>> finalBuiltMap = builtBucketMap;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
+                if (finalBuiltMap != null && liveBucketRawGroups.isEmpty()) {
+                    liveBucketRawGroups.putAll(finalBuiltMap);
+                }
+                if (!bucketName.equals(currentLiveCategory)) return;
                 liveCategoryChannelsAll.clear();
                 liveCategoryChannelsAll.addAll(merged);
                 applyLiveChannelFilter("");
@@ -1646,14 +1732,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             card.addView(tvCh);
 
             card.setOnClickListener(v -> {
-                // Se houver canal PPV citando o time, filtra direto; senão filtra pelas emissoras da competição
+                // Prioriza canal(is) com o nome do jogo/time no título ou EPG; senão filtra estritamente pela emissora
                 activeSportsChannelFilter = new ArrayList<>();
-                if (m.home != null && m.home.length() >= 4) activeSportsChannelFilter.add(m.home.toLowerCase(Locale.ROOT));
-                if (m.away != null && m.away.length() >= 4) activeSportsChannelFilter.add(m.away.toLowerCase(Locale.ROOT));
-                for (String cName : m.channels) activeSportsChannelFilter.add(cName.toLowerCase(Locale.ROOT));
+                if (m.home != null && m.home.trim().length() >= 3) activeSportsChannelFilter.add("team:" + m.home.trim().toLowerCase(Locale.ROOT));
+                if (m.away != null && m.away.trim().length() >= 3) activeSportsChannelFilter.add("team:" + m.away.trim().toLowerCase(Locale.ROOT));
+                for (String cName : m.channels) {
+                    if (cName != null && !cName.trim().isEmpty()) activeSportsChannelFilter.add(cName.trim().toLowerCase(Locale.ROOT));
+                }
                 etLiveFilter.setText("");
                 applyLiveChannelFilter("");
-                Toast.makeText(this, "Mostrando canais para " + m.home + " x " + m.away, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Mostrando canais para " + m.home + " × " + m.away, Toast.LENGTH_SHORT).show();
             });
 
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(228), ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1723,51 +1811,145 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         return out;
     }
 
+    private static List<String> buildTeamSearchVariants(String rawTeam) {
+        List<String> out = new ArrayList<>();
+        String t = normChannelKey(rawTeam);
+        if (t.length() < 3) return out;
+        out.add(t);
+        String stripped = t.replaceAll("^(fc|sc|ec|ac|cf|cr|se|ca|cd|rc|as|ss|us|ud|sd|rcd|afc|club|clube|esporte clube|sport club|deportivo|real club)\\s+", "")
+                .replaceAll("\\s+(fc|sc|ec|ac|cf|cr|se|ca|cd|rc|ufc|bc)$", "")
+                .trim();
+        if (stripped.length() >= 4 && !stripped.equals(t)) out.add(stripped);
+        return out;
+    }
+
+    private static boolean containsWholeTerm(String haystack, String term) {
+        if (haystack == null || haystack.isEmpty() || term == null || term.length() < 3) return false;
+        String re = "(?:^|[^a-z0-9])" + Pattern.quote(term) + "(?:[^a-z0-9]|$)";
+        return Pattern.compile(re).matcher(haystack).find();
+    }
+
+    private static boolean matchesBroadcasterStrict(String nmLow, String nmCompact, String rawKw) {
+        String kwNorm = normChannelKey(rawKw);
+        if (kwNorm.isEmpty()) return false;
+        if (nmLow.matches("^(24h|24\\s*h|24\\s*horas)\\b.*")) return false;
+
+        boolean kwHasNum = kwNorm.matches(".*\\b[2-9]\\b.*");
+        boolean kwHasExtra = kwNorm.contains("extra");
+        boolean kwHasPlus = kwNorm.contains("+") || kwNorm.contains("plus");
+
+        // Isolamento rigoroso de canais numerados: "ESPN" nunca puxa ESPN 2/3/4/5/6/Extra!
+        if (!kwHasNum && !kwHasExtra) {
+            if (kwNorm.equals("espn") || kwNorm.equals("espn brasil") || kwNorm.equals("espn br")) {
+                if (nmLow.matches(".*\\bespn\\s*([2-9]|extra)\\b.*")) return false;
+                if (!kwHasPlus && nmLow.contains("espn+")) return false;
+            } else if (kwNorm.equals("sportv") || kwNorm.equals("sport tv") || kwNorm.equals("stv")) {
+                if (nmLow.matches(".*\\b(sportv|sport tv|stv)\\s*[2-9]\\b.*")) return false;
+            } else if (kwNorm.equals("premiere") || kwNorm.equals("pfc")) {
+                if (nmLow.matches(".*\\b(premiere|pfc)\\s*[2-9]\\b.*")) return false;
+            } else if (kwNorm.contains("disney") || kwNorm.contains("star+") || kwNorm.contains("star plus")) {
+                if (nmLow.matches(".*\\bespn\\s*([2-9]|extra)\\b.*")) return false;
+            }
+        }
+
+        for (String al : expandBrAliases(rawKw)) {
+            if (!kwHasPlus && al.equals("espn+") && (kwNorm.equals("espn") || kwNorm.equals("espn brasil"))) {
+                continue;
+            }
+            if (containsWholeTerm(nmLow, al)) {
+                return true;
+            }
+            if (!al.contains("+")) {
+                String alC = al.replaceAll("[^a-z0-9]", "");
+                if (alC.length() >= 6 && nmCompact.contains(alC)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private void applyLiveChannelFilter(String q) {
         String low = normChannelKey(q);
         if (!low.isEmpty()) activeSportsChannelFilter = null;
         List<ChannelGrouper.GroupedChannel> grouped = ChannelGrouper.group(liveCategoryChannelsAll);
         liveCategoryChannelsShown.clear();
-        for (ChannelGrouper.GroupedChannel gc : grouped) {
-            String nmLow = normChannelKey(gc.displayName);
-            String nmCompact = nmLow.replaceAll("[^a-z0-9]", "");
-            if (!low.isEmpty()) {
-                if (nmLow.contains(low) || nmCompact.contains(low.replaceAll("[^a-z0-9]", ""))) {
+
+        if (!low.isEmpty()) {
+            String lowCompact = low.replaceAll("[^a-z0-9]", "");
+            for (ChannelGrouper.GroupedChannel gc : grouped) {
+                String nmLow = normChannelKey(gc.displayName);
+                String nmCompact = nmLow.replaceAll("[^a-z0-9]", "");
+                if (nmLow.contains(low) || (!lowCompact.isEmpty() && nmCompact.contains(lowCompact))) {
                     liveCategoryChannelsShown.add(gc);
                 }
-            } else if (activeSportsChannelFilter != null && !activeSportsChannelFilter.isEmpty()) {
-                boolean hit = false;
-                for (String rawKw : activeSportsChannelFilter) {
-                    String kwNorm = normChannelKey(rawKw);
-                    boolean kwHasNum = kwNorm.matches(".*\\b[2-9]\\b.*");
-                    if (!kwHasNum && (kwNorm.equals("espn") || kwNorm.equals("sportv"))
-                            && nmLow.matches(".*(espn|sportv)\\s*[2-6].*")) {
-                        continue;
-                    }
-                    if (nmLow.matches("^(24h|24\\s*h|24\\s*horas)\\b.*")) continue;
-                    for (String al : expandBrAliases(rawKw)) {
-                        String qRe = "(?:^|[^a-z0-9])" + Pattern.quote(al) + "(?:[^a-z0-9]|$)";
-                        if (Pattern.compile(qRe).matcher(nmLow).find()) {
-                            hit = true;
+            }
+        } else if (activeSportsChannelFilter != null && !activeSportsChannelFilter.isEmpty()) {
+            List<List<String>> teamTermGroups = new ArrayList<>();
+            List<String> broadcasterTerms = new ArrayList<>();
+            for (String rawKw : activeSportsChannelFilter) {
+                if (rawKw == null || rawKw.trim().isEmpty()) continue;
+                if (rawKw.startsWith("team:")) {
+                    List<String> variants = buildTeamSearchVariants(rawKw.substring(5));
+                    if (!variants.isEmpty()) teamTermGroups.add(variants);
+                } else {
+                    broadcasterTerms.add(rawKw);
+                }
+            }
+
+            List<ChannelGrouper.GroupedChannel> exactBothTeams = new ArrayList<>();
+            List<ChannelGrouper.GroupedChannel> exactOneTeam = new ArrayList<>();
+            List<ChannelGrouper.GroupedChannel> broadcasterHits = new ArrayList<>();
+
+            for (ChannelGrouper.GroupedChannel gc : grouped) {
+                String nmLow = normChannelKey(gc.displayName);
+                if (nmLow.matches("^(24h|24\\s*h|24\\s*horas)\\b.*")) continue;
+                String nmCompact = nmLow.replaceAll("[^a-z0-9]", "");
+                String epgLow = normChannelKey(EpgHelper.getNow(gc.displayName));
+                String combined = epgLow.isEmpty() ? nmLow : (nmLow + " " + epgLow);
+
+                int teamHits = 0;
+                for (List<String> variants : teamTermGroups) {
+                    boolean matchedThisTeam = false;
+                    for (String v : variants) {
+                        if (containsWholeTerm(combined, v)) {
+                            matchedThisTeam = true;
                             break;
                         }
-                        if (!al.contains("+")) {
-                            String alC = al.replaceAll("[^a-z0-9]", "");
-                            if (alC.length() >= 6 && nmCompact.contains(alC)) {
-                                hit = true;
-                                break;
-                            }
-                        }
                     }
-                    if (hit) break;
+                    if (matchedThisTeam) teamHits++;
                 }
-                if (hit) liveCategoryChannelsShown.add(gc);
-            } else {
-                liveCategoryChannelsShown.add(gc);
+
+                if (teamTermGroups.size() >= 2 && teamHits >= 2) {
+                    exactBothTeams.add(gc);
+                } else if (teamHits >= 1) {
+                    exactOneTeam.add(gc);
+                }
+
+                boolean bHit = false;
+                for (String rawKw : broadcasterTerms) {
+                    if (matchesBroadcasterStrict(nmLow, nmCompact, rawKw)) {
+                        bHit = true;
+                        break;
+                    }
+                }
+                if (bHit) broadcasterHits.add(gc);
             }
-        }
-        if (liveCategoryChannelsShown.isEmpty() && activeSportsChannelFilter != null) {
-            activeSportsChannelFilter = null;
+
+            // Prioridade 1: canal(is) que citam EXATAMENTE os dois times (no nome do canal ou EPG ao vivo)
+            if (!exactBothTeams.isEmpty()) {
+                liveCategoryChannelsShown.addAll(exactBothTeams);
+            // Prioridade 2: canal(is) que citam pelo menos um dos times (no nome do canal ou EPG ao vivo)
+            } else if (!exactOneTeam.isEmpty()) {
+                liveCategoryChannelsShown.addAll(exactOneTeam);
+            // Prioridade 3: emissora exata (com isolamento rigoroso de numeração — sem listar toda a família ESPN)
+            } else if (!broadcasterHits.isEmpty()) {
+                liveCategoryChannelsShown.addAll(broadcasterHits);
+            } else {
+                activeSportsChannelFilter = null;
+                liveCategoryChannelsShown.addAll(grouped);
+            }
+        } else {
             liveCategoryChannelsShown.addAll(grouped);
         }
         liveChannelAdapter.notifyDataSetChanged();
@@ -2713,16 +2895,21 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             CatalogDb.Item it = gc.primary;
             h.tvName.setText(gc.displayName);
             if (SportsGuideHelper.BUCKET_SPORTS.equals(currentLiveCategory) && !todaySportsMatches.isEmpty()) {
-                String cap = SportsGuideHelper.matchCaptionForChannel(gc.displayName, todaySportsMatches);
-                if (!cap.isEmpty()) {
-                    h.tvNowPlaying.setText(cap);
-                    h.tvNowPlaying.setTextColor(Color.parseColor(cap.startsWith("AO VIVO") ? "#34D399" : "#E8BE68"));
+                String teamCap = SportsGuideHelper.matchTeamCaptionForChannel(gc.displayName, todaySportsMatches);
+                String epgNow = EpgHelper.getNow(gc.displayName);
+                if (!teamCap.isEmpty()) {
+                    h.tvNowPlaying.setText(teamCap);
+                    h.tvNowPlaying.setTextColor(Color.parseColor(teamCap.startsWith("AO VIVO") ? "#34D399" : "#E8BE68"));
+                    h.tvNowPlaying.setVisibility(View.VISIBLE);
+                } else if (!epgNow.isEmpty()) {
+                    h.tvNowPlaying.setText(epgNow);
+                    h.tvNowPlaying.setTextColor(Color.parseColor("#D9A441"));
                     h.tvNowPlaying.setVisibility(View.VISIBLE);
                 } else {
-                    String epgNow = EpgHelper.getNow(gc.displayName);
-                    if (!epgNow.isEmpty()) {
-                        h.tvNowPlaying.setText(epgNow);
-                        h.tvNowPlaying.setTextColor(Color.parseColor("#D9A441"));
+                    String cap = SportsGuideHelper.matchCaptionForChannel(gc.displayName, todaySportsMatches);
+                    if (!cap.isEmpty()) {
+                        h.tvNowPlaying.setText(cap);
+                        h.tvNowPlaying.setTextColor(Color.parseColor(cap.startsWith("AO VIVO") ? "#34D399" : "#E8BE68"));
                         h.tvNowPlaying.setVisibility(View.VISIBLE);
                     } else {
                         h.tvNowPlaying.setVisibility(View.GONE);

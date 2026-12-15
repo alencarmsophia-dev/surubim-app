@@ -263,13 +263,21 @@ public class SportsGuideHelper {
         return m;
     }
 
-    public static String matchCaptionForChannel(String channelName, List<Match> matches) {
+    private static String normCaptionKey(String s) {
+        if (s == null) return "";
+        String n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
+        return n.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+    }
+
+    public static String matchTeamCaptionForChannel(String channelName, List<Match> matches) {
         if (channelName == null || matches == null || matches.isEmpty()) return "";
-        String chLow = channelName.toLowerCase(Locale.ROOT);
+        String chLow = normCaptionKey(channelName);
+        if (chLow.isEmpty()) return "";
         for (Match m : matches) {
             if ("post".equals(m.status)) continue;
-            String h = m.home == null ? "" : m.home.toLowerCase(Locale.ROOT);
-            String a = m.away == null ? "" : m.away.toLowerCase(Locale.ROOT);
+            String h = normCaptionKey(m.home);
+            String a = normCaptionKey(m.away);
             if ((h.length() >= 4 && chLow.contains(h)) || (a.length() >= 4 && chLow.contains(a))) {
                 if ("live".equals(m.status)) {
                     return "AO VIVO · " + m.home + " " + m.homeScore + " x " + m.awayScore + " " + m.away + (m.clock.isEmpty() ? "" : (" (" + m.clock + ")"));
@@ -277,11 +285,26 @@ public class SportsGuideHelper {
                 return "Hoje " + m.timeBrt + " · " + m.home + " x " + m.away;
             }
         }
+        return "";
+    }
+
+    public static String matchCaptionForChannel(String channelName, List<Match> matches) {
+        String teamHit = matchTeamCaptionForChannel(channelName, matches);
+        if (!teamHit.isEmpty()) return teamHit;
+        if (channelName == null || matches == null || matches.isEmpty()) return "";
+        String chLow = normCaptionKey(channelName);
+        if (chLow.isEmpty() || chLow.matches("^(24h|24\\s*h|24\\s*horas)\\b.*")) return "";
         for (Match m : matches) {
             if (!"live".equals(m.status)) continue;
             for (String net : m.channels) {
-                String nLow = net.toLowerCase(Locale.ROOT);
-                if (nLow.length() >= 3 && chLow.contains(nLow)) {
+                String nLow = normCaptionKey(net);
+                if (nLow.length() < 3) continue;
+                boolean netHasNum = nLow.matches(".*\\b[2-9]\\b.*") || nLow.contains("extra");
+                if (!netHasNum && (nLow.equals("espn") || nLow.equals("espn brasil") || nLow.equals("sportv") || nLow.equals("premiere"))) {
+                    if (chLow.matches(".*(espn|sportv|premiere)\\s*([2-9]|extra)\\b.*")) continue;
+                }
+                String re = "(?:^|[^a-z0-9])" + java.util.regex.Pattern.quote(nLow) + "(?:[^a-z0-9]|$)";
+                if (java.util.regex.Pattern.compile(re).matcher(chLow).find()) {
                     return "AO VIVO · " + m.home + " " + m.homeScore + " x " + m.awayScore + " " + m.away + (m.clock.isEmpty() ? "" : (" · " + m.clock));
                 }
             }

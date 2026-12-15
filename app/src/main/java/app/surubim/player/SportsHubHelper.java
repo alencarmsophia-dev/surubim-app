@@ -451,9 +451,11 @@ public class SportsHubHelper {
         dlg.dismiss();
         if (listener == null) return;
         List<String> kws = new ArrayList<>();
-        if (m.home != null && m.home.length() >= 4) kws.add(m.home.toLowerCase(Locale.ROOT));
-        if (m.away != null && m.away.length() >= 4) kws.add(m.away.toLowerCase(Locale.ROOT));
-        for (String cn : m.channels) kws.add(cn.toLowerCase(Locale.ROOT));
+        if (m.home != null && m.home.trim().length() >= 3) kws.add("team:" + m.home.trim().toLowerCase(Locale.ROOT));
+        if (m.away != null && m.away.trim().length() >= 3) kws.add("team:" + m.away.trim().toLowerCase(Locale.ROOT));
+        for (String cn : m.channels) {
+            if (cn != null && !cn.trim().isEmpty()) kws.add(cn.trim().toLowerCase(Locale.ROOT));
+        }
         listener.onOpenSportsChannels(kws, "Canais para " + m.home + " × " + m.away);
     }
 
