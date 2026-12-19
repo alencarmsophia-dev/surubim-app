@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Prévia híbrida de arraste na barra de tempo (v2.18):
  * - Vídeos baixados (Offline / file://): extrai miniatura real (176x99) do arquivo local em ~50ms via keyframe + cache LRU (0 conexões de rede)
- * - Streaming online (IPTV): ZERO 2ª conexão (100% seguro para limite de 1 tela); exibe bolha cinema flutuante com tempo exato, deslocamento (+/-) e tempo restante
+ * - Streaming online: ZERO 2ª conexão (100% seguro para limite de 1 tela); exibe bolha cinema flutuante com tempo exato, deslocamento (+/-) e tempo restante
  */
 public class ScrubPreviewHelper {
     private final Context ctx;
