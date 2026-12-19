@@ -443,7 +443,7 @@ public class ProfilePickerHelper {
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#05070C"));
 
-        // ==================== CAMADA 1: BANNER ATMOSFÉRICO RESPONSIVO (RETRATO / PAISAGEM / TABLET) ====================
+        // ==================== CAMADA 1: BACKDROP CINEMA FULL-BLEED (100% DA TELA, ZERO CORTE SECO) ====================
         final android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
         final int screenW = dm.widthPixels;
         final int screenH = dm.heightPixels;
@@ -451,7 +451,6 @@ public class ProfilePickerHelper {
         final boolean isLandscape = screenW > screenH;
         final boolean isCompact = !isLandscape && screenWDp < 350f;
         final boolean isTablet = Math.min(screenW, screenH) / Math.max(1f, dm.density) >= 560f;
-        final int bannerH = isLandscape ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(dp(act, 280), Math.round(screenH * 0.64f));
 
         final FrameLayout bannerStage = new FrameLayout(act);
         bannerStage.setClickable(false);
@@ -469,74 +468,71 @@ public class ProfilePickerHelper {
         bannerStage.addView(imgB, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Vinheta atmosférica contínua em GPU (zero faixas/anéis, arte respira em toda a tela)
         final View topBlend = new View(act);
         topBlend.setBackground(new GradientDrawable(
-                isLandscape ? GradientDrawable.Orientation.LEFT_RIGHT : GradientDrawable.Orientation.TOP_BOTTOM,
+                GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
-                        Color.parseColor("#FF05070C"),
-                        Color.parseColor("#F705070C"),
-                        Color.parseColor("#DE05070C"),
-                        Color.parseColor("#9E05070C"),
+                        Color.parseColor("#CC05070C"),
+                        Color.parseColor("#8C05070C"),
                         Color.parseColor("#4205070C"),
-                        Color.parseColor("#0005070C")
+                        Color.parseColor("#7505070C"),
+                        Color.parseColor("#E604060A")
                 }
         ));
-        if (isLandscape) {
-            bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                    Math.round(screenW * 0.62f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
-        } else {
-            bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.66f), Gravity.TOP));
-        }
+        bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         final View botBlend = new View(act);
         botBlend.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
                 new int[]{
-                        Color.parseColor("#D804060A"),
-                        Color.parseColor("#6604060A"),
+                        Color.parseColor("#F004060A"),
+                        Color.parseColor("#7004060A"),
                         Color.parseColor("#0004060A")
                 }
         ));
-        int botH = isLandscape ? Math.round(screenH * 0.30f) : Math.round(bannerH * 0.24f);
         bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, botH, Gravity.BOTTOM));
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(screenH * 0.28f), Gravity.BOTTOM));
 
         root.addView(bannerStage, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.BOTTOM));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ==================== CAMADA 1.5: MODAL CURVO ESCULPIDO + SOMBRA PRETA NATURAL (GPU) ====================
-        final CurvedModalBackdropView curvedModal = isLandscape ? null : new CurvedModalBackdropView(act);
-        if (curvedModal != null) {
-            final int initArchH = Math.max(dp(act, 400), Math.round(screenH * 0.58f));
-            root.addView(curvedModal, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, initArchH, Gravity.TOP));
-        }
-
-        // ==================== CAMADA 2: LAYOUT RESPONSIVO DE PERFIS (320dp A TABLET / PAISAGEM) ====================
+        // ==================== CAMADA 2: MODAL FLUTUANTE OBSIDIAN GLASS (ZERO BANDING, ENCAIXE NATURAL) ====================
         ScrollView contentScroll = new ScrollView(act);
         contentScroll.setFillViewport(true);
         contentScroll.setVerticalScrollBarEnabled(false);
 
+        final FrameLayout modalHost = new FrameLayout(act);
+        int outerSide = dp(act, isLandscape ? 48 : (isCompact ? 16 : 22));
+        int outerTop = isLandscape ? dp(act, 24) : (getStatusBarHeight(act) + dp(act, isCompact ? 26 : 44));
+        modalHost.setPadding(outerSide, outerTop, outerSide, dp(act, 32));
+        contentScroll.addView(modalHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         final LinearLayout content = new LinearLayout(act);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(isLandscape ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER_HORIZONTAL);
-        int sidePad = dp(act, isLandscape ? 44 : (isCompact ? 14 : 24));
-        int topPad = isLandscape ? dp(act, 24) : (getStatusBarHeight(act) + dp(act, isCompact ? 20 : 36));
-        content.setPadding(sidePad, topPad, sidePad, dp(act, 24));
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        int innerSide = dp(act, isCompact ? 16 : 22);
+        content.setPadding(innerSide, dp(act, isCompact ? 26 : 32), innerSide, dp(act, isCompact ? 24 : 30));
         content.setAlpha(0f);
-        contentScroll.addView(content, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        if (curvedModal != null) {
-            content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
-                int needed = (b - t) + dp(act, 68);
-                ViewGroup.LayoutParams clp = curvedModal.getLayoutParams();
-                if (clp != null && Math.abs(clp.height - needed) > dp(act, 4)) {
-                    clp.height = Math.min(Math.round(screenH * 0.78f), Math.max(dp(act, 360), needed));
-                    curvedModal.setLayoutParams(clp);
-                }
-            });
-        }
+
+        GradientDrawable modalCardBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#E30C101A"), Color.parseColor("#D9090C14")}
+        );
+        modalCardBg.setCornerRadius(dp(act, 28));
+        modalCardBg.setStroke(dp(act, 1), Color.parseColor("#29FFFFFF"));
+        content.setBackground(modalCardBg);
+        content.setElevation(dp(act, 20));
+        content.setClipToOutline(false);
+
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                isTablet ? dp(act, 480) : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                isLandscape ? Gravity.CENTER : Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        modalHost.addView(content, cardLp);
+
         root.addView(contentScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1114,79 +1110,4 @@ public class ProfilePickerHelper {
         }, 620L);
     }
 
-    /**
-     * Superficie curva escura 100% GPU (0 MB buffer software) com sombra preta multi-camada organica
-     * projetada sobre o poster cinematografico abaixo.
-     */
-    private static class CurvedModalBackdropView extends View {
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path curvePath = new Path();
-        private final Path shadowPath = new Path();
-        private final Path rimPath = new Path();
-        private static final int[] SHADOW_ALPHAS = { 130, 96, 66, 40, 20 };
-        private static final float[] SHADOW_OFFSETS_DP = { 6f, 13f, 22f, 33f, 46f };
-
-        CurvedModalBackdropView(Context ctx) {
-            super(ctx);
-            rimPaint.setStyle(Paint.Style.STROKE);
-            rimPaint.setStrokeWidth(Math.max(1.5f, ctx.getResources().getDisplayMetrics().density * 1.1f));
-            rimPaint.setColor(Color.parseColor("#24FFFFFF"));
-            shadowPaint.setStyle(Paint.Style.FILL);
-        }
-
-        @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            super.onSizeChanged(w, h, oldw, oldh);
-            if (h <= 0) return;
-            float d = getResources().getDisplayMetrics().density;
-            float shadowPad = d * 54f;
-            fillPaint.setShader(new LinearGradient(
-                    0f, 0f, 0f, Math.max(1f, h - shadowPad),
-                    new int[]{Color.parseColor("#FF07090E"), Color.parseColor("#FC090D16"), Color.parseColor("#F50C111C")},
-                    new float[]{0f, 0.68f, 1f},
-                    Shader.TileMode.CLAMP
-            ));
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float w = getWidth();
-            float h = getHeight();
-            if (w <= 0 || h <= 0) return;
-
-            float d = getResources().getDisplayMetrics().density;
-            float shadowPad = d * 54f;
-            float sideY = Math.max(h * 0.56f, h - shadowPad - d * 58f);
-            float ctrlY = Math.min(h - shadowPad + d * 32f, h - d * 18f);
-
-            // Sombra preta organica em 5 camadas suaves (100% GPU, sem corte reto)
-            for (int i = SHADOW_ALPHAS.length - 1; i >= 0; i--) {
-                float off = SHADOW_OFFSETS_DP[i] * d;
-                shadowPaint.setColor(Color.argb(SHADOW_ALPHAS[i], 0, 0, 0));
-                shadowPath.reset();
-                shadowPath.moveTo(0f, 0f);
-                shadowPath.lineTo(w, 0f);
-                shadowPath.lineTo(w, sideY + off * 0.72f);
-                shadowPath.quadTo(w * 0.5f, Math.min(h, ctrlY + off), 0f, sideY + off * 0.72f);
-                shadowPath.close();
-                canvas.drawPath(shadowPath, shadowPaint);
-            }
-
-            curvePath.reset();
-            curvePath.moveTo(0f, 0f);
-            curvePath.lineTo(w, 0f);
-            curvePath.lineTo(w, sideY);
-            curvePath.quadTo(w * 0.5f, ctrlY, 0f, sideY);
-            curvePath.close();
-            canvas.drawPath(curvePath, fillPaint);
-
-            rimPath.reset();
-            rimPath.moveTo(0f, sideY);
-            rimPath.quadTo(w * 0.5f, ctrlY, w, sideY);
-            canvas.drawPath(rimPath, rimPaint);
-        }
-    }
 }

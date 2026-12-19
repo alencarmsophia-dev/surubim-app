@@ -353,9 +353,23 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
     }
 
+    private String lastActiveProfileId = null;
+
     @Override
     protected void onResume() {
         super.onResume();
+        String curPid = ProfileManager.getActiveProfileId(this);
+        if (lastActiveProfileId == null) {
+            lastActiveProfileId = curPid;
+        } else if (curPid != null && !curPid.equals(lastActiveProfileId)) {
+            lastActiveProfileId = curPid;
+            recreate();
+            return;
+        }
+        if (SettingsActivity.pendingOpenDownloads) {
+            SettingsActivity.pendingOpenDownloads = false;
+            openDownloadsFromProfile();
+        }
         DownloadManagerHelper.get(this).addListener(this);
         handler.removeCallbacks(heroTick);
         handler.removeCallbacks(noticePollTick);
@@ -1003,35 +1017,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (idx < 0 || idx >= heroItems.size()) return;
         final CatalogDb.Item it = heroItems.get(idx);
         tvHeroTitle.setText(cleanDisplayTitle(it.name));
-        tvHeroTitle.setVisibility(View.VISIBLE);
+        tvHeroTitle.setVisibility(View.GONE);
         if (ivHeroLogo != null) {
             ivHeroLogo.animate().cancel();
             ivHeroLogo.setImageBitmap(null);
             ivHeroLogo.setVisibility(View.GONE);
         }
         tvHeroMeta.setText(it.type == 2 ? "Série" : "Filme");
-
-        final int logoIdx = idx;
-        String preLogoUrl = TmdbClient.getCachedLogoUrl(it.type, it.name);
-        Bitmap preLogoBmp = (preLogoUrl != null) ? ImageLoader.get(this).getCachedHero(preLogoUrl) : null;
-        if (preLogoBmp != null && ivHeroLogo != null) {
-            ivHeroLogo.setImageBitmap(preLogoBmp);
-            ivHeroLogo.setAlpha(1f);
-            ivHeroLogo.setVisibility(View.VISIBLE);
-            tvHeroTitle.setVisibility(View.GONE);
-        } else {
-            TmdbClient.fetchTitleLogo(this, it.type, it.name, it.grp, logoUrl -> {
-                if (isFinishing() || isDestroyed() || heroIdx != logoIdx || logoUrl == null || logoUrl.isEmpty()) return;
-                ImageLoader.get(this).loadHeroWithCallback(logoUrl, bmp -> {
-                    if (isFinishing() || isDestroyed() || heroIdx != logoIdx || bmp == null || ivHeroLogo == null) return;
-                    ivHeroLogo.setImageBitmap(bmp);
-                    ivHeroLogo.setAlpha(0f);
-                    ivHeroLogo.setVisibility(View.VISIBLE);
-                    tvHeroTitle.setVisibility(View.GONE);
-                    ivHeroLogo.animate().alpha(1f).setDuration(220).start();
-                });
-            });
-        }
 
         heroPlayBtn.setOnClickListener(v -> openItem(it));
         final int expectedFavIdx = idx;
@@ -1053,7 +1045,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             });
         });
 
-        // Indicadores centralizados e clicáveis
         heroDots.removeAllViews();
         for (int i = 0; i < heroItems.size(); i++) {
             final int target = i;
@@ -1073,37 +1064,99 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             heroDots.addView(d, dlp);
         }
 
-        // Crossfade HD real (w1280) sem embaçamento — com fast-path 0ms quando já pré-aquecido
         final int expectedIdx = idx;
         CatalogDb.TmdbEntry preEntry = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
-        boolean hitHomeFastPath = false;
-        if (preEntry != null) {
-            applyHeroMeta(preEntry);
-            String preBg = TmdbClient.toHeroVerticalUrl(preEntry, it.logo);
-            Bitmap preBmp = (preBg != null) ? ImageLoader.get(this).getCachedHero(preBg) : null;
-            if (preBmp != null) {
-                crossfadeHeroBitmap(preBmp);
-                startupHeroReady = true;
-                maybeDismissStartupCurtain();
-                hitHomeFastPath = true;
-            }
-        }
-        if (!hitHomeFastPath) TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
+        if (preEntry != null) applyHeroMeta(preEntry);
+        else TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
             if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
             if (entry != null) applyHeroMeta(entry);
-            String bgUrl = TmdbClient.toHeroVerticalUrl(entry, it.logo);
-            if (bgUrl != null && bgUrl.startsWith("http")) {
-                ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
+        });
+
+        // Cartaz vertical SEM TEXTO + Logo PNG oficial (ZERO duplicação de logos!)
+        TmdbClient.HeroArt preArt = TmdbClient.getCachedHeroArt(it.type, it.name);
+        if (preArt != null) {
+            applyHeroArtToViews(preArt, preEntry, it, expectedIdx);
+        } else {
+            TmdbClient.fetchHeroArt(this, it.type, it.name, it.grp, art -> {
+                if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
+                CatalogDb.TmdbEntry curEntry = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
+                if (curEntry != null) {
+                    applyHeroArtToViews(art, curEntry, it, expectedIdx);
+                } else {
+                    TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
+                        if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
+                        if (entry != null) applyHeroMeta(entry);
+                        applyHeroArtToViews(art, entry, it, expectedIdx);
+                    });
+                }
+            });
+        }
+    }
+
+    private void applyHeroArtToViews(TmdbClient.HeroArt art, CatalogDb.TmdbEntry entry, CatalogDb.Item it, int expectedIdx) {
+        if (art != null && art.isTextless && art.artworkUrl != null && !art.artworkUrl.isEmpty()) {
+            Bitmap cachedBg = ImageLoader.get(this).getCachedHero(art.artworkUrl);
+            if (cachedBg != null) {
+                crossfadeHeroBitmap(cachedBg);
+                startupHeroReady = true;
+                maybeDismissStartupCurtain();
+            } else {
+                ImageLoader.get(this).loadHeroWithCallback(art.artworkUrl, bmp -> {
                     if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
                     if (bmp != null) crossfadeHeroBitmap(bmp);
                     startupHeroReady = true;
                     maybeDismissStartupCurtain();
                 });
+            }
+            if (art.logoUrl != null && !art.logoUrl.isEmpty() && ivHeroLogo != null) {
+                Bitmap cachedLogo = ImageLoader.get(this).getCachedHero(art.logoUrl);
+                if (cachedLogo != null) {
+                    ivHeroLogo.setImageBitmap(cachedLogo);
+                    ivHeroLogo.setAlpha(1f);
+                    ivHeroLogo.setVisibility(View.VISIBLE);
+                    tvHeroTitle.setVisibility(View.GONE);
+                } else {
+                    ImageLoader.get(this).loadHeroWithCallback(art.logoUrl, bmp -> {
+                        if (isFinishing() || isDestroyed() || heroIdx != expectedIdx || ivHeroLogo == null) return;
+                        if (bmp != null) {
+                            ivHeroLogo.setImageBitmap(bmp);
+                            ivHeroLogo.setAlpha(0f);
+                            ivHeroLogo.setVisibility(View.VISIBLE);
+                            tvHeroTitle.setVisibility(View.GONE);
+                            ivHeroLogo.animate().alpha(1f).setDuration(220).start();
+                        } else {
+                            tvHeroTitle.setVisibility(View.VISIBLE);
+                        }
+                    });
+                }
             } else {
+                tvHeroTitle.setVisibility(View.VISIBLE);
+            }
+        } else {
+            String bgUrl = TmdbClient.toHeroVerticalUrl(entry, it.logo);
+            if (ivHeroLogo != null) ivHeroLogo.setVisibility(View.GONE);
+            if (bgUrl != null && bgUrl.startsWith("http")) {
+                tvHeroTitle.setVisibility(View.GONE);
+                Bitmap cachedBg = ImageLoader.get(this).getCachedHero(bgUrl);
+                if (cachedBg != null) {
+                    crossfadeHeroBitmap(cachedBg);
+                    startupHeroReady = true;
+                    maybeDismissStartupCurtain();
+                } else {
+                    ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
+                        if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
+                        if (bmp != null) crossfadeHeroBitmap(bmp);
+                        else tvHeroTitle.setVisibility(View.VISIBLE);
+                        startupHeroReady = true;
+                        maybeDismissStartupCurtain();
+                    });
+                }
+            } else {
+                tvHeroTitle.setVisibility(View.VISIBLE);
                 startupHeroReady = true;
                 maybeDismissStartupCurtain();
             }
-        });
+        }
     }
 
     private void applyHeroMeta(CatalogDb.TmdbEntry entry) {
@@ -2459,7 +2512,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         final int expectedType = expType;
 
         tvExpHeroTitle.setText(cleanDisplayTitle(it.name));
-        tvExpHeroTitle.setVisibility(View.VISIBLE);
+        tvExpHeroTitle.setVisibility(View.GONE);
         if (ivExpHeroLogo != null) {
             ivExpHeroLogo.animate().cancel();
             ivExpHeroLogo.setImageBitmap(null);
@@ -2503,51 +2556,90 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             expHeroDots.addView(d, dlp);
         }
 
-        // Logo oficial transparente do TMDb (fast-path 0ms em RAM)
-        String preExpLogoUrl = TmdbClient.getCachedLogoUrl(it.type, it.name);
-        Bitmap preExpLogoBmp = (preExpLogoUrl != null) ? ImageLoader.get(this).getCachedHero(preExpLogoUrl) : null;
-        if (preExpLogoBmp != null && ivExpHeroLogo != null) {
-            ivExpHeroLogo.setImageBitmap(preExpLogoBmp);
-            ivExpHeroLogo.setAlpha(1f);
-            ivExpHeroLogo.setVisibility(View.VISIBLE);
-            tvExpHeroTitle.setVisibility(View.GONE);
+        CatalogDb.TmdbEntry pre = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
+        if (pre != null) {
+            tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", pre));
         } else {
-            TmdbClient.fetchTitleLogo(this, it.type, it.name, it.grp, logoUrl -> {
-                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || logoUrl == null || logoUrl.isEmpty()) return;
-                ImageLoader.get(this).loadHeroWithCallback(logoUrl, bmp -> {
-                    if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || bmp == null || ivExpHeroLogo == null) return;
-                    ivExpHeroLogo.setImageBitmap(bmp);
-                    ivExpHeroLogo.setAlpha(0f);
-                    ivExpHeroLogo.setVisibility(View.VISIBLE);
-                    tvExpHeroTitle.setVisibility(View.GONE);
-                    ivExpHeroLogo.animate().alpha(1f).setDuration(220).start();
-                });
+            TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
+                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
+                if (entry != null) tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", entry));
             });
         }
 
-        // Poster VERTICAL nativo (w780) + Metadados TMDb (nunca corta horizontal)
-        CatalogDb.TmdbEntry pre = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
-        boolean hitExpFastPath = false;
-        if (pre != null) {
-            tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", pre));
-            String preBg = TmdbClient.toHeroVerticalUrl(pre, it.logo);
-            Bitmap preBmp = (preBg != null) ? ImageLoader.get(this).getCachedHero(preBg) : null;
-            if (preBmp != null) {
-                crossfadeExpHeroBitmap(preBmp);
-                hitExpFastPath = true;
-            }
+        TmdbClient.HeroArt preArt = TmdbClient.getCachedHeroArt(it.type, it.name);
+        if (preArt != null) {
+            applyExpHeroArtToViews(preArt, pre, it, expectedIdx, expectedType);
+        } else {
+            TmdbClient.fetchHeroArt(this, it.type, it.name, it.grp, art -> {
+                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
+                CatalogDb.TmdbEntry curEntry = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
+                if (curEntry != null) {
+                    applyExpHeroArtToViews(art, curEntry, it, expectedIdx, expectedType);
+                } else {
+                    TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
+                        if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
+                        if (entry != null) tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", entry));
+                        applyExpHeroArtToViews(art, entry, it, expectedIdx, expectedType);
+                    });
+                }
+            });
         }
-        if (!hitExpFastPath) TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
-            if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
-            if (entry != null) tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", entry));
-            String bgUrl = TmdbClient.toHeroVerticalUrl(entry, it.logo);
-            if (bgUrl != null && bgUrl.startsWith("http")) {
-                ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
+    }
+
+    private void applyExpHeroArtToViews(TmdbClient.HeroArt art, CatalogDb.TmdbEntry entry, CatalogDb.Item it, int expectedIdx, int expectedType) {
+        if (art != null && art.isTextless && art.artworkUrl != null && !art.artworkUrl.isEmpty()) {
+            Bitmap cachedBg = ImageLoader.get(this).getCachedHero(art.artworkUrl);
+            if (cachedBg != null) {
+                crossfadeExpHeroBitmap(cachedBg);
+            } else {
+                ImageLoader.get(this).loadHeroWithCallback(art.artworkUrl, bmp -> {
                     if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
                     if (bmp != null) crossfadeExpHeroBitmap(bmp);
                 });
             }
-        });
+            if (art.logoUrl != null && !art.logoUrl.isEmpty() && ivExpHeroLogo != null) {
+                Bitmap cachedLogo = ImageLoader.get(this).getCachedHero(art.logoUrl);
+                if (cachedLogo != null) {
+                    ivExpHeroLogo.setImageBitmap(cachedLogo);
+                    ivExpHeroLogo.setAlpha(1f);
+                    ivExpHeroLogo.setVisibility(View.VISIBLE);
+                    tvExpHeroTitle.setVisibility(View.GONE);
+                } else {
+                    ImageLoader.get(this).loadHeroWithCallback(art.logoUrl, bmp -> {
+                        if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || ivExpHeroLogo == null) return;
+                        if (bmp != null) {
+                            ivExpHeroLogo.setImageBitmap(bmp);
+                            ivExpHeroLogo.setAlpha(0f);
+                            ivExpHeroLogo.setVisibility(View.VISIBLE);
+                            tvExpHeroTitle.setVisibility(View.GONE);
+                            ivExpHeroLogo.animate().alpha(1f).setDuration(220).start();
+                        } else {
+                            tvExpHeroTitle.setVisibility(View.VISIBLE);
+                        }
+                    });
+                }
+            } else {
+                tvExpHeroTitle.setVisibility(View.VISIBLE);
+            }
+        } else {
+            String bgUrl = TmdbClient.toHeroVerticalUrl(entry, it.logo);
+            if (ivExpHeroLogo != null) ivExpHeroLogo.setVisibility(View.GONE);
+            if (bgUrl != null && bgUrl.startsWith("http")) {
+                tvExpHeroTitle.setVisibility(View.GONE);
+                Bitmap cachedBg = ImageLoader.get(this).getCachedHero(bgUrl);
+                if (cachedBg != null) {
+                    crossfadeExpHeroBitmap(cachedBg);
+                } else {
+                    ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
+                        if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
+                        if (bmp != null) crossfadeExpHeroBitmap(bmp);
+                        else tvExpHeroTitle.setVisibility(View.VISIBLE);
+                    });
+                }
+            } else {
+                tvExpHeroTitle.setVisibility(View.VISIBLE);
+            }
+        }
     }
 
     private static class GenreRailData {

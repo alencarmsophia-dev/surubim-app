@@ -90,6 +90,20 @@ public class TmdbClient {
     private static final ConcurrentHashMap<String, Object> IN_FLIGHT_LOCKS = new ConcurrentHashMap<>();
 
     private static final LruCache<String, String> LOGO_CACHE = new LruCache<>(400);
+    private static final LruCache<String, HeroArt> HERO_ART_CACHE = new LruCache<>(400);
+
+    public static final class HeroArt {
+        public final String artworkUrl;
+        public final String logoUrl;
+        public final boolean isTextless;
+        public HeroArt(String artworkUrl, String logoUrl, boolean isTextless) {
+            this.artworkUrl = artworkUrl;
+            this.logoUrl = logoUrl;
+            this.isTextless = isTextless;
+        }
+    }
+
+    public interface HeroArtCallback { void onHeroArt(HeroArt art); }
 
     public interface LogoCallback {
         void onLogo(String logoUrl);
@@ -614,11 +628,13 @@ public class TmdbClient {
                     try {
                         CatalogDb.TmdbEntry entry = queryTmdbSync(app, it.type, it.name, it.grp);
                         if (isHero) {
-                            String heroArt = toHeroVerticalUrl(entry, it.logo);
-                            if (heroArt != null && heroArt.startsWith("http")) {
-                                loader.prefetchHeroSync(heroArt);
+                            HeroArt art = prewarmHeroArtSync(app, it.type, it.name);
+                            if (art == null || !art.isTextless || art.artworkUrl == null) {
+                                String fallbackHero = toHeroVerticalUrl(entry, it.logo);
+                                if (fallbackHero != null && fallbackHero.startsWith("http")) {
+                                    loader.prefetchHeroSync(fallbackHero);
+                                }
                             }
-                            prewarmHeroLogoSync(app, it.type, it.name);
                         }
                         String poster = (entry != null && entry.poster != null && !entry.poster.isEmpty())
                                 ? entry.poster : it.logo;
@@ -927,8 +943,19 @@ public class TmdbClient {
         });
     }
 
+    /** Fast-path 0ms: retorna HeroArt (poster vertical sem texto + logo PNG) ja em RAM, se disponivel. */
+    public static HeroArt getCachedHeroArt(int type, String rawTitle) {
+        if (rawTitle == null || rawTitle.trim().isEmpty()) return null;
+        String[] cleaned = cleanTitleAndYear(rawTitle);
+        if (cleaned[0].isEmpty()) return null;
+        String cacheKey = (type == 2 ? "tv:" : "mv:") + cleaned[0].toLowerCase(Locale.ROOT) + ":" + cleaned[1];
+        return HERO_ART_CACHE.get(cacheKey);
+    }
+
     /** Fast-path 0ms: retorna URL da logo transparente ja em RAM, se disponivel. */
     public static String getCachedLogoUrl(int type, String rawTitle) {
+        HeroArt art = getCachedHeroArt(type, rawTitle);
+        if (art != null && art.logoUrl != null && !art.logoUrl.isEmpty()) return art.logoUrl;
         if (rawTitle == null || rawTitle.trim().isEmpty()) return null;
         String[] cleaned = cleanTitleAndYear(rawTitle);
         if (cleaned[0].isEmpty()) return null;
@@ -937,25 +964,36 @@ public class TmdbClient {
         return (cached != null && !cached.isEmpty()) ? cached : null;
     }
 
-    /** Pre-aquece sincrono a URL e o Bitmap PNG transparente da logo oficial na RAM do ImageLoader. */
-    public static void prewarmHeroLogoSync(Context ctx, int type, String rawTitle) {
-        if (ctx == null || rawTitle == null || rawTitle.trim().isEmpty()) return;
+    /** Pre-aquece sincrono o poster vertical SEM TEXTO (iso_639_1 == null) + logo PNG transparente na RAM. */
+    public static HeroArt prewarmHeroArtSync(Context ctx, int type, String rawTitle) {
+        if (ctx == null || rawTitle == null || rawTitle.trim().isEmpty()) return null;
         String[] cleaned = cleanTitleAndYear(rawTitle);
-        if (cleaned[0].isEmpty()) return;
+        if (cleaned[0].isEmpty()) return null;
         boolean isTv = (type == 2);
         String cacheKey = (isTv ? "tv:" : "mv:") + cleaned[0].toLowerCase(Locale.ROOT) + ":" + cleaned[1];
-        String url = LOGO_CACHE.get(cacheKey);
-        if (url == null) {
-            url = fetchTitleLogoSync(ctx.getApplicationContext(), isTv, cleaned[0], cleaned[1]);
-            LOGO_CACHE.put(cacheKey, url != null ? url : "");
+        HeroArt art = HERO_ART_CACHE.get(cacheKey);
+        if (art == null) {
+            art = fetchHeroArtSync(ctx.getApplicationContext(), isTv, cleaned[0], cleaned[1]);
+            HERO_ART_CACHE.put(cacheKey, art);
+            LOGO_CACHE.put(cacheKey, art.logoUrl != null ? art.logoUrl : "");
         }
-        if (url != null && !url.isEmpty()) {
-            ImageLoader.get(ctx.getApplicationContext()).prefetchHeroSync(url);
+        ImageLoader loader = ImageLoader.get(ctx.getApplicationContext());
+        if (art.isTextless && art.artworkUrl != null && !art.artworkUrl.isEmpty()) {
+            loader.prefetchHeroSync(art.artworkUrl);
         }
+        if (art.isTextless && art.logoUrl != null && !art.logoUrl.isEmpty()) {
+            loader.prefetchHeroSync(art.logoUrl);
+        }
+        return art;
+    }
+
+    /** Compatibilidade: pre-aquece sincrono a arte limpa e logo na RAM. */
+    public static void prewarmHeroLogoSync(Context ctx, int type, String rawTitle) {
+        prewarmHeroArtSync(ctx, type, rawTitle);
     }
 
     /**
-     * Pre-aquece em background os principais destaques (poster vertical w780 + logo PNG transparente)
+     * Pre-aquece em background os principais destaques (poster vertical SEM TEXTO w780 + logo PNG)
      * enquanto o usuario esta na tela de perfis, deixando a Home instantanea (0ms) ao entrar.
      */
     private static final java.util.concurrent.atomic.AtomicBoolean PICKER_PREWARM_RUNNING =
@@ -983,9 +1021,11 @@ public class TmdbClient {
                 for (CatalogDb.Item it : top) {
                     if (it == null) continue;
                     CatalogDb.TmdbEntry entry = queryTmdbSync(app, it.type, it.name, it.grp);
-                    String vUrl = toHeroVerticalUrl(entry, it.logo);
-                    if (vUrl != null && vUrl.startsWith("http")) loader.prefetchHeroSync(vUrl);
-                    prewarmHeroLogoSync(app, it.type, it.name);
+                    HeroArt art = prewarmHeroArtSync(app, it.type, it.name);
+                    if (art == null || !art.isTextless || art.artworkUrl == null) {
+                        String vUrl = toHeroVerticalUrl(entry, it.logo);
+                        if (vUrl != null && vUrl.startsWith("http")) loader.prefetchHeroSync(vUrl);
+                    }
                 }
             } catch (Exception ignored) {
             } finally {
@@ -994,41 +1034,59 @@ public class TmdbClient {
         });
     }
 
-    public static void fetchTitleLogo(final Context ctx, final int type, final String rawTitle,
-                                      final String groupHint, final LogoCallback cb) {
+    /**
+     * Busca arte limpa SEM TEXTO (poster vertical iso_639_1==null -> backdrop sem texto) + logo PNG oficial.
+     * Evita 100% logos duplicadas em cima de cartazes que ja tem titulo impresso.
+     */
+    public static void fetchHeroArt(final Context ctx, final int type, final String rawTitle,
+                                    final String groupHint, final HeroArtCallback cb) {
         if (ctx == null || cb == null || rawTitle == null || rawTitle.trim().isEmpty()) {
-            if (cb != null) MAIN.post(() -> cb.onLogo(null));
+            if (cb != null) MAIN.post(() -> cb.onHeroArt(new HeroArt(null, null, false)));
             return;
         }
         final String[] cleaned = cleanTitleAndYear(rawTitle);
         final String query = cleaned[0];
         final String year = cleaned[1];
         if (query.isEmpty()) {
-            MAIN.post(() -> cb.onLogo(null));
+            MAIN.post(() -> cb.onHeroArt(new HeroArt(null, null, false)));
             return;
         }
         final boolean isTv = (type == 2);
         final String cacheKey = (isTv ? "tv:" : "mv:") + query.toLowerCase(Locale.ROOT) + ":" + year;
-        final String cached = LOGO_CACHE.get(cacheKey);
+        final HeroArt cached = HERO_ART_CACHE.get(cacheKey);
         if (cached != null) {
-            MAIN.post(() -> cb.onLogo(cached.isEmpty() ? null : cached));
+            MAIN.post(() -> cb.onHeroArt(cached));
             return;
         }
         final Context appCtx = ctx.getApplicationContext();
         (isTv ? EXEC_SERIES : EXEC).execute(() -> {
-            String foundUrl = fetchTitleLogoSync(appCtx, isTv, query, year);
-            LOGO_CACHE.put(cacheKey, foundUrl != null ? foundUrl : "");
-            final String finalUrl = foundUrl;
-            MAIN.post(() -> cb.onLogo(finalUrl));
+            HeroArt found = fetchHeroArtSync(appCtx, isTv, query, year);
+            HERO_ART_CACHE.put(cacheKey, found);
+            LOGO_CACHE.put(cacheKey, found.logoUrl != null ? found.logoUrl : "");
+            MAIN.post(() -> cb.onHeroArt(found));
         });
     }
 
-    private static String fetchTitleLogoSync(Context ctx, boolean isTv, String query, String year) {
+    public static void fetchTitleLogo(final Context ctx, final int type, final String rawTitle,
+                                      final String groupHint, final LogoCallback cb) {
+        if (cb == null) return;
+        fetchHeroArt(ctx, type, rawTitle, groupHint, art ->
+                cb.onLogo(art != null && art.logoUrl != null && !art.logoUrl.isEmpty() ? art.logoUrl : null));
+    }
+
+    private static boolean isTextlessLang(JSONObject imgObj) {
+        if (imgObj == null) return false;
+        if (imgObj.isNull("iso_639_1")) return true;
+        String lang = imgObj.optString("iso_639_1", "").trim();
+        return lang.isEmpty() || "null".equalsIgnoreCase(lang) || "xx".equalsIgnoreCase(lang);
+    }
+
+    private static HeroArt fetchHeroArtSync(Context ctx, boolean isTv, String query, String year) {
         List<String> keys = getKeys(ctx);
-        if (keys.isEmpty()) return null;
+        if (keys.isEmpty()) return new HeroArt(null, null, false);
         String endpoint = isTv ? "tv" : "movie";
         int tmdbId = -1;
-        // Passo 1: localizar o ID oficial no TMDb
+
         for (int attempt = 0; attempt < Math.min(3, keys.size()); attempt++) {
             waitRateSlot(isTv);
             String key = nextApiKey(keys, isTv);
@@ -1064,16 +1122,16 @@ public class TmdbClient {
                 if (conn != null) conn.disconnect();
             }
         }
-        if (tmdbId <= 0) return null;
+        if (tmdbId <= 0) return new HeroArt(null, null, false);
 
-        // Passo 2: buscar logos PNG transparentes (pt -> en -> null)
+        // Em UMA unica chamada /images: logo PNG + poster vertical SEM TEXTO + fallback backdrop SEM TEXTO
         for (int attempt = 0; attempt < Math.min(3, keys.size()); attempt++) {
             waitRateSlot(isTv);
             String key = nextApiKey(keys, isTv);
             HttpURLConnection conn = null;
             try {
                 String urlStr = "https://api.themoviedb.org/3/" + endpoint + "/" + tmdbId
-                        + "/images?api_key=" + key + "&include_image_language=pt,en,null";
+                        + "/images?api_key=" + key + "&include_image_language=null,pt,en";
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(7000);
@@ -1086,34 +1144,91 @@ public class TmdbClient {
                 try (InputStream in = conn.getInputStream()) {
                     body = readBoundedStream(in, MAX_HTTP_BYTES);
                 }
-                JSONArray logos = new JSONObject(body).optJSONArray("logos");
-                if (logos == null || logos.length() == 0) return null;
+                JSONObject json = new JSONObject(body);
 
-                String bestPath = null;
-                double bestScore = -1.0;
-                for (int i = 0; i < logos.length(); i++) {
-                    JSONObject lo = logos.optJSONObject(i);
-                    if (lo == null) continue;
-                    String fp = lo.optString("file_path", "");
-                    if (fp.isEmpty() || fp.toLowerCase(Locale.ROOT).endsWith(".svg")) continue;
-                    String lang = lo.optString("iso_639_1", "");
-                    double langBonus = "pt".equalsIgnoreCase(lang) ? 100.0
-                            : ("en".equalsIgnoreCase(lang) ? 60.0 : 25.0);
-                    double vote = lo.optDouble("vote_average", 0.0) * 3.0;
-                    double aspect = lo.optDouble("aspect_ratio", 2.0);
-                    double aspectBonus = (aspect >= 1.2 && aspect <= 5.5) ? 15.0 : 0.0;
-                    double score = langBonus + vote + aspectBonus;
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestPath = fp;
+                String bestLogoPath = null;
+                double bestLogoScore = -1.0;
+                JSONArray logos = json.optJSONArray("logos");
+                if (logos != null) {
+                    for (int i = 0; i < logos.length(); i++) {
+                        JSONObject lo = logos.optJSONObject(i);
+                        if (lo == null) continue;
+                        String fp = lo.optString("file_path", "");
+                        if (fp.isEmpty() || fp.toLowerCase(Locale.ROOT).endsWith(".svg")) continue;
+                        String lang = lo.isNull("iso_639_1") ? "" : lo.optString("iso_639_1", "");
+                        double langBonus = "pt".equalsIgnoreCase(lang) ? 100.0
+                                : ("en".equalsIgnoreCase(lang) ? 60.0 : 25.0);
+                        double vote = lo.optDouble("vote_average", 0.0) * 3.0;
+                        double aspect = lo.optDouble("aspect_ratio", 2.0);
+                        double aspectBonus = (aspect >= 1.2 && aspect <= 5.5) ? 15.0 : 0.0;
+                        double score = langBonus + vote + aspectBonus;
+                        if (score > bestLogoScore) {
+                            bestLogoScore = score;
+                            bestLogoPath = fp;
+                        }
                     }
                 }
-                return bestPath != null ? (IMG_POSTER + bestPath) : null;
+
+                String bestTextlessPoster = null;
+                double bestPosterScore = -1.0;
+                JSONArray posters = json.optJSONArray("posters");
+                if (posters != null) {
+                    for (int i = 0; i < posters.length(); i++) {
+                        JSONObject po = posters.optJSONObject(i);
+                        if (!isTextlessLang(po)) continue;
+                        String fp = po.optString("file_path", "");
+                        if (fp.isEmpty()) continue;
+                        int w = po.optInt("width", 0);
+                        double aspect = po.optDouble("aspect_ratio", 0.667);
+                        if (aspect < 0.50 || aspect > 0.85) continue;
+                        double score = po.optDouble("vote_average", 0.0) * 5.0
+                                + Math.min(po.optInt("vote_count", 0), 50) * 0.25
+                                + (w >= 1000 ? 12.0 : (w >= 500 ? 6.0 : 0.0));
+                        if (score > bestPosterScore) {
+                            bestPosterScore = score;
+                            bestTextlessPoster = fp;
+                        }
+                    }
+                }
+
+                String bestTextlessBackdrop = null;
+                if (bestTextlessPoster == null) {
+                    double bestBdScore = -1.0;
+                    JSONArray backdrops = json.optJSONArray("backdrops");
+                    if (backdrops != null) {
+                        for (int i = 0; i < backdrops.length(); i++) {
+                            JSONObject bd = backdrops.optJSONObject(i);
+                            if (!isTextlessLang(bd)) continue;
+                            String fp = bd.optString("file_path", "");
+                            if (fp.isEmpty()) continue;
+                            int w = bd.optInt("width", 0);
+                            double score = bd.optDouble("vote_average", 0.0) * 5.0
+                                    + Math.min(bd.optInt("vote_count", 0), 50) * 0.25
+                                    + (w >= 1280 ? 10.0 : 0.0);
+                            if (score > bestBdScore) {
+                                bestBdScore = score;
+                                bestTextlessBackdrop = fp;
+                            }
+                        }
+                    }
+                }
+
+                String artUrl = null;
+                boolean textless = false;
+                if (bestTextlessPoster != null) {
+                    artUrl = "https://image.tmdb.org/t/p/w780" + bestTextlessPoster;
+                    textless = true;
+                } else if (bestTextlessBackdrop != null) {
+                    artUrl = IMG_BACKDROP + bestTextlessBackdrop;
+                    textless = true;
+                }
+                String logoUrl = bestLogoPath != null ? (IMG_POSTER + bestLogoPath) : null;
+                return new HeroArt(artUrl, logoUrl, textless);
             } catch (Exception ignored) {
             } finally {
                 if (conn != null) conn.disconnect();
             }
         }
-        return null;
+        return new HeroArt(null, null, false);
     }
 }

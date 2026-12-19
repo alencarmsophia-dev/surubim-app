@@ -5,20 +5,25 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -37,98 +42,348 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Locale;
 
 /**
- * Telas dedicadas e organizadas (v2.13):
- * - mode="account"  -> Minha Conta (avatar, status, tabela limpa de dados, atualizar app, ativar TV, sair)
- * - mode="settings" -> Configurações agrupadas em 3 cards limpos (Reprodutor, Controle Parental, Sistema)
+ * Central Nativa de Conta e Configurações SURUBIM (v5 Cinema):
+ * - 100% Activity Android nativa Edge-to-Edge (zero Dialog sobreposto, gesto voltar nativo, transições suaves)
+ * - mode="hub"      -> Hub unificado Max + Globoplay (carrossel de perfis, Gerenciar perfis, cartão limpo)
+ * - mode="settings" -> Configurações do aplicativo (Reprodutor, Controle Parental, Sistema)
+ * - mode="account"  -> Conta e assinatura (perfil, validade, armazenamento offline, atualização)
  */
 public class SettingsActivity extends AppCompatActivity {
+    public static volatile boolean pendingOpenDownloads = false;
+
     private static final String[] ASPECT_LABELS = {"Ajustar", "Preencher", "Zoom"};
     private static final String[] BUFFER_LABELS = {"Rápido", "Equilibrado", "Alto"};
 
-    private String mode = "settings";
+    private String mode = "hub";
     private TextView valAspect, valBuffer, valAutoNext, valHideAdult, valPin, valUpdate;
+    private LinearLayout hubProfilesRow;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyEdgeToEdge();
+
         String m = getIntent().getStringExtra("mode");
         if ("account".equals(m)) mode = "account";
-        else mode = "settings";
+        else if ("settings".equals(m)) mode = "settings";
+        else mode = "hub";
 
-        if ("account".equals(mode)) buildAccountUi();
+        if ("hub".equals(mode)) buildHubUi();
+        else if ("account".equals(mode)) buildAccountUi();
         else buildSettingsUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if ("hub".equals(mode) && hubProfilesRow != null) {
+            renderHubProfiles();
+        } else if ("settings".equals(mode)) {
+            refreshSettingsValues();
+        }
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        overridePendingTransition(R.anim.surubim_slide_in_left, R.anim.surubim_slide_out_right);
+    }
+
+    private void applyEdgeToEdge() {
+        Window w = getWindow();
+        if (w == null) return;
+        w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+        } else {
+            w.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(lp);
+        }
+    }
+
+    private LinearLayout createCinemaRoot() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#11141E"), Color.parseColor("#090A0F"), Color.parseColor("#06070B")}
+        );
+        root.setBackground(bg);
+        int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        final int fallbackTop = resId > 0 ? getResources().getDimensionPixelSize(resId) : dp(28);
+        root.setPadding(0, fallbackTop, 0, dp(16));
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            int bot = insets.getSystemWindowInsetBottom();
+            v.setPadding(0, top > 0 ? top : fallbackTop, 0, bot);
+            return insets;
+        });
+        return root;
     }
 
     private LinearLayout buildHeader(String titleText) {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(16), dp(16), dp(16), dp(12));
+        top.setPadding(dp(12), dp(10), dp(16), dp(8));
 
         ImageButton btnBack = new ImageButton(this);
         btnBack.setImageResource(R.drawable.ic_back);
-        btnBack.setBackgroundResource(R.drawable.bg_glass_btn);
-        btnBack.setScaleType(ImageView.ScaleType.CENTER);
+        btnBack.setColorFilter(Color.parseColor("#F1F5F9"));
+        btnBack.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btnBack.setPadding(dp(10), dp(10), dp(10), dp(10));
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        btnBack.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#2AFFFFFF")), null, mask));
         btnBack.setOnClickListener(v -> finish());
-        top.addView(btnBack, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        top.addView(btnBack, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
-        TextView ttl = new TextView(this);
-        ttl.setText(titleText);
-        ttl.setTextColor(Color.WHITE);
-        ttl.setTextSize(20);
-        ttl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        ttl.setPadding(dp(14), 0, 0, 0);
-        top.addView(ttl);
+        if (titleText != null && !titleText.isEmpty()) {
+            TextView ttl = new TextView(this);
+            ttl.setText(titleText);
+            ttl.setTextColor(Color.parseColor("#F8FAFC"));
+            ttl.setTextSize(19f);
+            ttl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            ttl.setPadding(dp(8), 0, 0, 0);
+            top.addView(ttl);
+        }
         return top;
     }
 
-    // ==================== TELA 1: MINHA CONTA ====================
+    // ==================== TELA 0: HUB UNIFICADO (MAX + GLOBOPLAY NATIVO) ====================
+    private void buildHubUi() {
+        LinearLayout root = createCinemaRoot();
+        root.addView(buildHeader(null));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(20), dp(4), dp(20), dp(36));
+        sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Carrossel horizontal centralizado de perfis (estilo Max)
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hsv.setFillViewport(true);
+
+        LinearLayout centerWrap = new LinearLayout(this);
+        centerWrap.setOrientation(LinearLayout.HORIZONTAL);
+        centerWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        centerWrap.setPadding(dp(4), dp(6), dp(4), dp(6));
+
+        hubProfilesRow = new LinearLayout(this);
+        hubProfilesRow.setOrientation(LinearLayout.HORIZONTAL);
+        hubProfilesRow.setGravity(Gravity.CENTER_VERTICAL);
+        centerWrap.addView(hubProfilesRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        hsv.addView(centerWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(hsv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        renderHubProfiles();
+
+        // Botão centralizado "Gerenciar perfis" (pill minimalista Max)
+        TextView btnManage = new TextView(this);
+        btnManage.setText("Gerenciar perfis");
+        btnManage.setTextColor(Color.parseColor("#F8FAFC"));
+        btnManage.setTextSize(14f);
+        btnManage.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnManage.setGravity(Gravity.CENTER);
+        btnManage.setPadding(dp(26), dp(12), dp(26), dp(12));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(Color.parseColor("#212531"));
+        pillBg.setCornerRadius(dp(12));
+        pillBg.setStroke(dp(1), Color.parseColor("#2E3344"));
+        btnManage.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#33FFFFFF")), pillBg, null));
+        btnManage.setOnClickListener(v -> ProfilePickerHelper.showPickerDialog(this, () -> {
+            if (!isFinishing() && !isDestroyed()) {
+                renderHubProfiles();
+            }
+        }));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.gravity = Gravity.CENTER_HORIZONTAL;
+        mlp.topMargin = dp(18);
+        mlp.bottomMargin = dp(26);
+        col.addView(btnManage, mlp);
+
+        // Cartão principal limpo e espaçoso (sem subtítulos poluídos)
+        LinearLayout mainCard = makeCleanCard();
+        addHubMenuRow(mainCard, "Configurações do aplicativo", null, false, v -> openSubScreen("settings"));
+        addHairlineDivider(mainCard);
+        addHubMenuRow(mainCard, "Conta e assinatura", null, false, v -> openSubScreen("account"));
+        addHairlineDivider(mainCard);
+        addHubMenuRow(mainCard, "Ativar TV por código", null, false, v -> openActivateTvDialog(this));
+        addHairlineDivider(mainCard);
+        String tvBadge = LocalTvClient.isConfigured(this) ? "Conectada" : null;
+        addHubMenuRow(mainCard, "Conectar TV (Wi-Fi Local)", tvBadge, false, v -> TvRemoteSheetHelper.showHub(this));
+        addHairlineDivider(mainCard);
+        addHubMenuRow(mainCard, "Meus Downloads", null, false, v -> {
+            pendingOpenDownloads = true;
+            finish();
+        });
+        addHairlineDivider(mainCard);
+        addHubMenuRow(mainCard, "Sobre o SURUBIM", null, false, v -> ProfileSheetHelper.confirmOpenAbout(this));
+        col.addView(mainCard);
+
+        // Cartão isolado para ação de sair (visual calmo e elegante)
+        LinearLayout exitCard = makeCleanCard();
+        LinearLayout.LayoutParams exitLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        exitLp.topMargin = dp(14);
+        addHubMenuRow(exitCard, "Sair", null, true, v -> ProfileSheetHelper.confirmLogout(this));
+        col.addView(exitCard, exitLp);
+
+        // Rodapé minimalista com versão real + conta
+        SharedPreferences sp = ApiClient.prefs(this);
+        String username = sp.getString("username", "").trim();
+        String exp = formatExpiry(sp.getString("expires_at", ""));
+
+        TextView tvVer = new TextView(this);
+        tvVer.setText("Versão do aplicativo " + getAppVersionName());
+        tvVer.setTextColor(Color.parseColor("#8A93A6"));
+        tvVer.setTextSize(12.5f);
+        tvVer.setPadding(dp(4), dp(22), dp(4), dp(4));
+        col.addView(tvVer);
+
+        if (!username.isEmpty()) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText("@" + username + "  •  Válido até " + exp);
+            tvSub.setTextColor(Color.parseColor("#5C6476"));
+            tvSub.setTextSize(11.5f);
+            tvSub.setPadding(dp(4), 0, dp(4), dp(8));
+            col.addView(tvSub);
+        }
+
+        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+    }
+
+    private void renderHubProfiles() {
+        if (hubProfilesRow == null) return;
+        hubProfilesRow.removeAllViews();
+        List<ProfileManager.Profile> profiles = ProfileManager.getProfiles(this);
+        String activeId = ProfileManager.getActiveProfileId(this);
+
+        for (int i = 0; i < profiles.size(); i++) {
+            final ProfileManager.Profile pr = profiles.get(i);
+            final boolean isActive = pr.id.equals(activeId);
+
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            item.setPadding(dp(12), dp(6), dp(12), dp(6));
+            item.setClickable(true);
+            item.setFocusable(true);
+
+            int sz = dp(isActive ? 82 : 70);
+            FrameLayout ringWrap = new FrameLayout(this);
+            if (isActive) {
+                GradientDrawable halo = new GradientDrawable();
+                halo.setShape(GradientDrawable.OVAL);
+                halo.setStroke(dp(2), Color.parseColor(pr.isKids ? "#38BDF8" : "#F8FAFC"));
+                halo.setColor(Color.TRANSPARENT);
+                ringWrap.setBackground(halo);
+                ringWrap.setPadding(dp(3), dp(3), dp(3), dp(3));
+            }
+            ProfilePickerHelper.AvatarCrestView av = new ProfilePickerHelper.AvatarCrestView(this, pr.color, pr.name, pr.avatar);
+            av.setAlpha(isActive ? 1f : 0.62f);
+            ringWrap.addView(av, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(sz, sz);
+            avLp.gravity = Gravity.CENTER_HORIZONTAL;
+            item.addView(ringWrap, avLp);
+
+            TextView tvName = new TextView(this);
+            tvName.setText(pr.name);
+            tvName.setTextColor(Color.parseColor(isActive ? "#FFFFFF" : "#8F98AA"));
+            tvName.setTextSize(isActive ? 13.5f : 12.5f);
+            tvName.setTypeface(Typeface.create("sans-serif-medium", isActive ? Typeface.BOLD : Typeface.NORMAL));
+            tvName.setMaxLines(1);
+            tvName.setEllipsize(TextUtils.TruncateAt.END);
+            tvName.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.topMargin = dp(10);
+            item.addView(tvName, nlp);
+
+            item.setOnClickListener(v -> {
+                if (isActive) return;
+                final boolean[] done = {false};
+                ProfileManager.switchToProfile(this, pr.id, () -> {
+                    if (done[0] || isFinishing() || isDestroyed()) return;
+                    done[0] = true;
+                    finish();
+                });
+            });
+
+            hubProfilesRow.addView(item);
+        }
+    }
+
+    private void openSubScreen(String subMode) {
+        Intent i = new Intent(this, SettingsActivity.class);
+        i.putExtra("mode", subMode);
+        startActivity(i);
+        overridePendingTransition(R.anim.surubim_slide_in_right, R.anim.surubim_slide_out_left);
+    }
+
+    // ==================== TELA 1: CONTA E ASSINATURA ====================
     private void buildAccountUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#07090E"));
-        root.addView(buildHeader("Minha Conta"));
+        LinearLayout root = createCinemaRoot();
+        root.addView(buildHeader("Conta e assinatura"));
 
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(18), dp(8), dp(18), dp(32));
+        col.setPadding(dp(20), dp(8), dp(20), dp(36));
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         SharedPreferences sp = ApiClient.prefs(this);
         String username = sp.getString("username", "-");
         String note = sp.getString("user_note", "").trim();
         String display = note.isEmpty() ? username : note;
-        String initial = display.isEmpty() ? "S" : display.substring(0, 1).toUpperCase(Locale.ROOT);
         String exp = formatExpiry(sp.getString("expires_at", ""));
         String ver = getAppVersionName();
         String offlineUsed = DownloadManagerHelper.formatBytes(DownloadManagerHelper.get(this).getTotalStorageBytes());
 
-        // Hero do perfil centralizado
+        ProfileManager.Profile active = ProfileManager.getActiveProfile(this);
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setGravity(Gravity.CENTER_HORIZONTAL);
         hero.setPadding(0, dp(10), 0, dp(22));
 
-        FrameLayout avatar = new FrameLayout(this);
-        avatar.setBackgroundResource(R.drawable.bg_emblem_ring);
-        TextView tvInit = new TextView(this);
-        tvInit.setText(initial);
-        tvInit.setTextColor(Color.parseColor("#D9A441"));
-        tvInit.setTextSize(28);
-        tvInit.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvInit.setGravity(Gravity.CENTER);
-        avatar.addView(tvInit, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        hero.addView(avatar, new LinearLayout.LayoutParams(dp(76), dp(76)));
+        ProfilePickerHelper.AvatarCrestView avatar = new ProfilePickerHelper.AvatarCrestView(
+                this, active.color, active.name, active.avatar);
+        hero.addView(avatar, new LinearLayout.LayoutParams(dp(78), dp(78)));
 
         TextView tvDisp = new TextView(this);
         tvDisp.setText(display);
         tvDisp.setTextColor(Color.WHITE);
-        tvDisp.setTextSize(20);
+        tvDisp.setTextSize(20f);
         tvDisp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvDisp.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -142,7 +397,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvPill.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable pbg = new GradientDrawable();
         pbg.setColor(Color.parseColor("#1A34D399"));
-        pbg.setCornerRadius(dp(12));
+        pbg.setCornerRadius(dp(99));
         tvPill.setBackground(pbg);
         tvPill.setPadding(dp(12), dp(4), dp(12), dp(4));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -150,104 +405,76 @@ public class SettingsActivity extends AppCompatActivity {
         hero.addView(tvPill, plp);
         col.addView(hero);
 
-        // Card agrupado: Detalhes da assinatura
-        col.addView(makeSec("DADOS DA CONTA"));
-        LinearLayout infoCard = makeGroupCard();
+        col.addView(makeSec("ASSINATURA"));
+        LinearLayout infoCard = makeCleanCard();
         addKvRow(infoCard, "Usuário", username);
-        addGroupDivider(infoCard);
+        addHairlineDivider(infoCard);
         addKvRow(infoCard, "Validade", exp);
-        addGroupDivider(infoCard);
+        addHairlineDivider(infoCard);
         addKvRow(infoCard, "Downloads offline", offlineUsed);
-        addGroupDivider(infoCard);
-        addKvRow(infoCard, "Versão do aplicativo", "v" + ver);
+        addHairlineDivider(infoCard);
+        addKvRow(infoCard, "Versão", "v" + ver);
         col.addView(infoCard);
 
-        // Card agrupado: Ações rápidas da conta
         col.addView(makeSec("ATALHOS"));
-        LinearLayout actCard = makeGroupCard();
-        addGroupRow(actCard, "Ativar minha TV", "Conectar Fire TV ou TV LG com código", "Ativar", v -> openActivateTvDialog(this));
-        addGroupDivider(actCard);
-        valUpdate = addGroupRow(actCard, "Atualizar aplicativo", "Verificar se há versão mais recente", "Verificar", v -> checkAppUpdateNow());
-        addGroupDivider(actCard);
-        addGroupRow(actCard, "Configurações do app", "Reprodutor, controle parental e cache", "Abrir", v -> {
-            Intent i = new Intent(this, SettingsActivity.class);
-            i.putExtra("mode", "settings");
-            startActivity(i);
-            finish();
-        });
+        LinearLayout actCard = makeCleanCard();
+        addSettingRow(actCard, "Ativar minha TV", "Conectar com código de 6 dígitos", "Ativar", v -> openActivateTvDialog(this));
+        addHairlineDivider(actCard);
+        valUpdate = addSettingRow(actCard, "Atualizar aplicativo", "Verificar nova versão disponível", "Verificar", v -> checkAppUpdateNow());
         col.addView(actCard);
-
-        TextView btnOut = new TextView(this);
-        btnOut.setText("Desconectar da conta");
-        btnOut.setGravity(Gravity.CENTER);
-        btnOut.setTextColor(Color.parseColor("#E07A7A"));
-        btnOut.setTextSize(14.5f);
-        btnOut.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        btnOut.setBackgroundResource(R.drawable.bg_card);
-        btnOut.setPadding(0, dp(14), 0, dp(14));
-        btnOut.setOnClickListener(v -> ProfileSheetHelper.confirmLogout(this));
-        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        olp.topMargin = dp(22);
-        col.addView(btnOut, olp);
 
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
     }
 
-    // ==================== TELA 2: CONFIGURAÇÕES (AGRUPADAS E LIMPAS) ====================
+    // ==================== TELA 2: CONFIGURAÇÕES DO APLICATIVO ====================
     private void buildSettingsUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#07090E"));
-        root.addView(buildHeader("Configurações"));
+        LinearLayout root = createCinemaRoot();
+        root.addView(buildHeader("Configurações do aplicativo"));
 
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(18), dp(4), dp(18), dp(32));
+        col.setPadding(dp(20), dp(4), dp(20), dp(36));
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Grupo 1: Reprodutor
         col.addView(makeSec("REPRODUTOR"));
-        LinearLayout gPlayer = makeGroupCard();
-        valAspect = addGroupRow(gPlayer, "Proporção da tela", "Formato padrão de exibição do vídeo", "", v -> {
+        LinearLayout gPlayer = makeCleanCard();
+        valAspect = addSettingRow(gPlayer, "Proporção da tela", "Formato padrão de exibição do vídeo", "", v -> {
             SharedPreferences sp = ApiClient.prefs(this);
             sp.edit().putInt("pref_aspect", (sp.getInt("pref_aspect", 0) + 1) % 3).apply();
             refreshSettingsValues();
         });
-        addGroupDivider(gPlayer);
-        valBuffer = addGroupRow(gPlayer, "Perfil de conexão", "Ajuste de reserva para Wi-Fi ou 4G", "", v -> {
+        addHairlineDivider(gPlayer);
+        valBuffer = addSettingRow(gPlayer, "Perfil de conexão", "Ajuste de reserva para Wi-Fi ou 4G", "", v -> {
             SharedPreferences sp = ApiClient.prefs(this);
             sp.edit().putInt("pref_buffer", (sp.getInt("pref_buffer", 0) + 1) % 3).apply();
             refreshSettingsValues();
         });
-        addGroupDivider(gPlayer);
-        valAutoNext = addGroupRow(gPlayer, "Próximo episódio automático", "Avança sozinho ao finalizar o episódio", "", v -> {
+        addHairlineDivider(gPlayer);
+        valAutoNext = addSettingRow(gPlayer, "Próximo episódio automático", "Avança sozinho ao finalizar o episódio", "", v -> {
             SharedPreferences sp = ApiClient.prefs(this);
             sp.edit().putBoolean("pref_auto_next", !sp.getBoolean("pref_auto_next", true)).apply();
             refreshSettingsValues();
         });
         col.addView(gPlayer);
 
-        // Grupo 2: Controle Parental
         col.addView(makeSec("CONTROLE PARENTAL"));
-        LinearLayout gParent = makeGroupCard();
-        valHideAdult = addGroupRow(gParent, "Ocultar categorias adultas (+18)", "Protegido por PIN de 4 dígitos", "", v -> handleToggleAdult());
-        addGroupDivider(gParent);
-        valPin = addGroupRow(gParent, "PIN de segurança", "Definir ou remover senha de 4 dígitos", "", v -> handleManagePin());
+        LinearLayout gParent = makeCleanCard();
+        valHideAdult = addSettingRow(gParent, "Ocultar categorias adultas (+18)", "Protegido por PIN de 4 dígitos", "", v -> handleToggleAdult());
+        addHairlineDivider(gParent);
+        valPin = addSettingRow(gParent, "PIN de segurança", "Definir ou remover senha de 4 dígitos", "", v -> handleManagePin());
         col.addView(gParent);
 
-        // Grupo 3: Sistema e Armazenamento
         col.addView(makeSec("SISTEMA E ARMAZENAMENTO"));
-        LinearLayout gSys = makeGroupCard();
-        valUpdate = addGroupRow(gSys, "Atualizar aplicativo", "Versão instalada v" + getAppVersionName(), "Verificar", v -> checkAppUpdateNow());
-        addGroupDivider(gSys);
-        addGroupRow(gSys, "Sincronizar catálogo", "Atualiza em segundo plano sem travar (somente no Wi-Fi)", "Atualizar", v -> {
-            CatalogSyncManager.startForegroundWifiSync(this, true);
-        });
-        addGroupDivider(gSys);
-        addGroupRow(gSys, "Limpar cache de imagens", "Libera espaço temporário sem apagar downloads", "Limpar", v -> {
+        LinearLayout gSys = makeCleanCard();
+        valUpdate = addSettingRow(gSys, "Atualizar aplicativo", "Versão instalada v" + getAppVersionName(), "Verificar", v -> checkAppUpdateNow());
+        addHairlineDivider(gSys);
+        addSettingRow(gSys, "Sincronizar catálogo", "Atualiza em segundo plano no Wi-Fi", "Atualizar", v ->
+                CatalogSyncManager.startForegroundWifiSync(this, true));
+        addHairlineDivider(gSys);
+        addSettingRow(gSys, "Limpar cache de imagens", "Libera espaço temporário sem apagar downloads", "Limpar", v -> {
             new Thread(() -> {
                 for (String sub : new String[]{"posters_hd", "posters", "img_cache"}) {
                     File dir = new File(getCacheDir(), sub);
@@ -266,69 +493,140 @@ public class SettingsActivity extends AppCompatActivity {
         refreshSettingsValues();
     }
 
-    private LinearLayout makeGroupCard() {
+    // ==================== COMPONENTES VISUAIS CINEMA ====================
+    private LinearLayout makeCleanCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_card);
-        card.setPadding(dp(16), dp(2), dp(16), dp(2));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#141720"));
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), Color.parseColor("#212636"));
+        card.setBackground(bg);
+        card.setClipToOutline(true);
         return card;
     }
 
-    private void addGroupDivider(LinearLayout card) {
+    private void addHairlineDivider(LinearLayout card) {
         View d = new View(this);
-        d.setBackgroundColor(Color.parseColor("#161E30"));
-        card.addView(d, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        d.setBackgroundColor(Color.parseColor("#16FFFFFF"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        lp.leftMargin = dp(20);
+        lp.rightMargin = dp(20);
+        card.addView(d, lp);
+    }
+
+    private void addHubMenuRow(LinearLayout card, String title, String badgeText, boolean danger, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(58));
+        row.setPadding(dp(20), dp(14), dp(18), dp(14));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#1FFFFFFF")), null, null));
+        row.setOnClickListener(click);
+
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextColor(Color.parseColor(danger ? "#F87171" : "#F3F5FA"));
+        tv.setTextSize(15.5f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (badgeText != null && !badgeText.isEmpty()) {
+            TextView b = new TextView(this);
+            b.setText(badgeText);
+            b.setTextColor(Color.parseColor("#34D399"));
+            b.setTextSize(11.5f);
+            b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            GradientDrawable bbg = new GradientDrawable();
+            bbg.setColor(Color.parseColor("#1F34D399"));
+            bbg.setCornerRadius(dp(99));
+            b.setBackground(bbg);
+            b.setPadding(dp(10), dp(4), dp(10), dp(4));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.rightMargin = dp(10);
+            row.addView(b, blp);
+        }
+
+        ImageView chev = new ImageView(this);
+        chev.setImageResource(R.drawable.ic_chevron_right);
+        chev.setColorFilter(Color.parseColor(danger ? "#99F87171" : "#6E778B"));
+        row.addView(chev, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        card.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void addKvRow(LinearLayout card, String label, String value) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(13), 0, dp(13));
+        row.setPadding(dp(20), dp(15), dp(20), dp(15));
+
         TextView t1 = new TextView(this);
         t1.setText(label);
-        t1.setTextColor(Color.parseColor("#8A94A8"));
-        t1.setTextSize(13.5f);
+        t1.setTextColor(Color.parseColor("#949EB2"));
+        t1.setTextSize(14f);
         row.addView(t1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         TextView t2 = new TextView(this);
         t2.setText(value);
-        t2.setTextColor(Color.WHITE);
-        t2.setTextSize(14);
+        t2.setTextColor(Color.parseColor("#F8FAFC"));
+        t2.setTextSize(14.5f);
         t2.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         row.addView(t2);
+
         card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private TextView addGroupRow(LinearLayout card, String title, String sub, String initialVal, View.OnClickListener click) {
+    private TextView addSettingRow(LinearLayout card, String title, String sub, String initialVal, View.OnClickListener click) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(14), 0, dp(14));
+        row.setPadding(dp(20), dp(15), dp(18), dp(15));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#1FFFFFFF")), null, null));
         row.setOnClickListener(click);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         TextView t1 = new TextView(this);
         t1.setText(title);
-        t1.setTextColor(Color.WHITE);
-        t1.setTextSize(14.5f);
+        t1.setTextColor(Color.parseColor("#F3F5FA"));
+        t1.setTextSize(15f);
         t1.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         texts.addView(t1);
-        TextView t2 = new TextView(this);
-        t2.setText(sub);
-        t2.setTextColor(Color.parseColor("#7D879C"));
-        t2.setTextSize(11.5f);
-        t2.setPadding(0, dp(2), 0, 0);
-        texts.addView(t2);
+
+        if (sub != null && !sub.isEmpty()) {
+            TextView t2 = new TextView(this);
+            t2.setText(sub);
+            t2.setTextColor(Color.parseColor("#7D879B"));
+            t2.setTextSize(12f);
+            t2.setPadding(0, dp(3), 0, 0);
+            texts.addView(t2);
+        }
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView val = new TextView(this);
         val.setText(initialVal);
-        val.setTextColor(Color.parseColor("#D9A441"));
-        val.setTextSize(13);
+        val.setTextColor(Color.parseColor("#E6BA5E"));
+        val.setTextSize(12.5f);
         val.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        val.setPadding(dp(10), 0, 0, 0);
-        row.addView(val);
+        GradientDrawable vbg = new GradientDrawable();
+        vbg.setColor(Color.parseColor("#1CE6BA5E"));
+        vbg.setCornerRadius(dp(99));
+        val.setBackground(vbg);
+        val.setPadding(dp(11), dp(5), dp(11), dp(5));
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.leftMargin = dp(12);
+        row.addView(val, vlp);
+
         card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return val;
     }
@@ -336,11 +634,11 @@ public class SettingsActivity extends AppCompatActivity {
     private TextView makeSec(String t) {
         TextView tv = new TextView(this);
         tv.setText(t);
-        tv.setTextColor(Color.parseColor("#D9A441"));
-        tv.setTextSize(10.5f);
-        tv.setLetterSpacing(0.16f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(4), dp(18), 0, dp(8));
+        tv.setTextColor(Color.parseColor("#8A94A8"));
+        tv.setTextSize(11f);
+        tv.setLetterSpacing(0.14f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setPadding(dp(6), dp(20), 0, dp(9));
         return tv;
     }
 
@@ -425,6 +723,7 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     public static void openActivateTvDialog(final Activity act) {
+        if (act == null || act.isFinishing() || act.isDestroyed()) return;
         final EditText et = new EditText(act);
         et.setHint("000000");
         et.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -438,7 +737,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         new AlertDialog.Builder(act)
                 .setTitle("Ativar minha TV")
-                .setMessage("Digite o código de 6 dígitos exibido na sua Fire TV ou TV LG:")
+                .setMessage("Digite o código de 6 dígitos exibido na sua TV:")
                 .setView(et)
                 .setPositiveButton("Ativar agora", (d, w) -> {
                     String code = et.getText().toString().replaceAll("\\D", "").trim();
@@ -488,9 +787,17 @@ public class SettingsActivity extends AppCompatActivity {
                 final String msg = ok
                         ? "TV ativada! Ela já vai entrar automaticamente na sua conta."
                         : res.optString("error", "Código inválido ou expirado.");
-                act.runOnUiThread(() -> Toast.makeText(act, msg, Toast.LENGTH_LONG).show());
+                act.runOnUiThread(() -> {
+                    if (!act.isFinishing() && !act.isDestroyed()) {
+                        Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    }
+                });
             } catch (Exception e) {
-                act.runOnUiThread(() -> Toast.makeText(act, "Erro de conexão ao ativar a TV.", Toast.LENGTH_LONG).show());
+                act.runOnUiThread(() -> {
+                    if (!act.isFinishing() && !act.isDestroyed()) {
+                        Toast.makeText(act, "Erro de conexão ao ativar a TV.", Toast.LENGTH_LONG).show();
+                    }
+                });
             } finally {
                 if (c != null) c.disconnect();
             }
@@ -518,6 +825,7 @@ public class SettingsActivity extends AppCompatActivity {
                 long localCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
                 String localName = pi.versionName;
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     if (valUpdate != null) valUpdate.setText("Verificar");
                     if (remoteCode > localCode && !apkUrl.isEmpty()) {
                         new AlertDialog.Builder(this)
@@ -533,6 +841,7 @@ public class SettingsActivity extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     if (valUpdate != null) valUpdate.setText("Verificar");
                     Toast.makeText(this, "Não foi possível verificar atualizações agora.", Toast.LENGTH_SHORT).show();
                 });
