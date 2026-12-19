@@ -89,6 +89,12 @@ public class TmdbClient {
     private static final Map<ImageView, String> REQ_TAGS = Collections.synchronizedMap(new WeakHashMap<>());
     private static final ConcurrentHashMap<String, Object> IN_FLIGHT_LOCKS = new ConcurrentHashMap<>();
 
+    private static final LruCache<String, String> LOGO_CACHE = new LruCache<>(400);
+
+    public interface LogoCallback {
+        void onLogo(String logoUrl);
+    }
+
     public interface DetailsCallback {
         void onResult(CatalogDb.TmdbEntry entry);
     }
@@ -869,5 +875,132 @@ public class TmdbClient {
             }
         }
         return out;
+    }
+
+    /**
+     * Busca a logo oficial transparente (PNG w500) do filme ou serie na API oficial do TMDb.
+     * Prioriza idioma pt -> en -> sem idioma; cache em RAM (0ms em revisitas).
+     */
+    public static void fetchTitleLogo(final Context ctx, final int type, final String rawTitle,
+                                      final String groupHint, final LogoCallback cb) {
+        if (ctx == null || cb == null || rawTitle == null || rawTitle.trim().isEmpty()) {
+            if (cb != null) MAIN.post(() -> cb.onLogo(null));
+            return;
+        }
+        final String[] cleaned = cleanTitleAndYear(rawTitle);
+        final String query = cleaned[0];
+        final String year = cleaned[1];
+        if (query.isEmpty()) {
+            MAIN.post(() -> cb.onLogo(null));
+            return;
+        }
+        final boolean isTv = (type == 2);
+        final String cacheKey = (isTv ? "tv:" : "mv:") + query.toLowerCase(Locale.ROOT) + ":" + year;
+        final String cached = LOGO_CACHE.get(cacheKey);
+        if (cached != null) {
+            MAIN.post(() -> cb.onLogo(cached.isEmpty() ? null : cached));
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        (isTv ? EXEC_SERIES : EXEC).execute(() -> {
+            String foundUrl = fetchTitleLogoSync(appCtx, isTv, query, year);
+            LOGO_CACHE.put(cacheKey, foundUrl != null ? foundUrl : "");
+            final String finalUrl = foundUrl;
+            MAIN.post(() -> cb.onLogo(finalUrl));
+        });
+    }
+
+    private static String fetchTitleLogoSync(Context ctx, boolean isTv, String query, String year) {
+        List<String> keys = getKeys(ctx);
+        if (keys.isEmpty()) return null;
+        String endpoint = isTv ? "tv" : "movie";
+        int tmdbId = -1;
+        // Passo 1: localizar o ID oficial no TMDb
+        for (int attempt = 0; attempt < Math.min(3, keys.size()); attempt++) {
+            waitRateSlot(isTv);
+            String key = nextApiKey(keys, isTv);
+            HttpURLConnection conn = null;
+            try {
+                String qEnc = URLEncoder.encode(query, "UTF-8");
+                StringBuilder u = new StringBuilder("https://api.themoviedb.org/3/search/")
+                        .append(endpoint).append("?api_key=").append(key)
+                        .append("&language=pt-BR&query=").append(qEnc);
+                if (year != null && !year.isEmpty()) {
+                    u.append(isTv ? "&first_air_date_year=" : "&year=").append(year);
+                }
+                conn = (HttpURLConnection) new URL(u.toString()).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(7000);
+                int code = conn.getResponseCode();
+                if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
+                if (code == 401 || code == 403) continue;
+                if (code != 200) break;
+                consecutive429.set(0);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
+                }
+                JSONArray results = new JSONObject(body).optJSONArray("results");
+                if (results != null && results.length() > 0) {
+                    JSONObject best = pickBestTmdbResult(results, query, year, isTv);
+                    if (best != null) tmdbId = best.optInt("id", -1);
+                }
+                break;
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        if (tmdbId <= 0) return null;
+
+        // Passo 2: buscar logos PNG transparentes (pt -> en -> null)
+        for (int attempt = 0; attempt < Math.min(3, keys.size()); attempt++) {
+            waitRateSlot(isTv);
+            String key = nextApiKey(keys, isTv);
+            HttpURLConnection conn = null;
+            try {
+                String urlStr = "https://api.themoviedb.org/3/" + endpoint + "/" + tmdbId
+                        + "/images?api_key=" + key + "&include_image_language=pt,en,null";
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(7000);
+                int code = conn.getResponseCode();
+                if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
+                if (code == 401 || code == 403) continue;
+                if (code != 200) break;
+                consecutive429.set(0);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
+                }
+                JSONArray logos = new JSONObject(body).optJSONArray("logos");
+                if (logos == null || logos.length() == 0) return null;
+
+                String bestPath = null;
+                double bestScore = -1.0;
+                for (int i = 0; i < logos.length(); i++) {
+                    JSONObject lo = logos.optJSONObject(i);
+                    if (lo == null) continue;
+                    String fp = lo.optString("file_path", "");
+                    if (fp.isEmpty() || fp.toLowerCase(Locale.ROOT).endsWith(".svg")) continue;
+                    String lang = lo.optString("iso_639_1", "");
+                    double langBonus = "pt".equalsIgnoreCase(lang) ? 100.0
+                            : ("en".equalsIgnoreCase(lang) ? 60.0 : 25.0);
+                    double vote = lo.optDouble("vote_average", 0.0) * 3.0;
+                    double aspect = lo.optDouble("aspect_ratio", 2.0);
+                    double aspectBonus = (aspect >= 1.2 && aspect <= 5.5) ? 15.0 : 0.0;
+                    double score = langBonus + vote + aspectBonus;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestPath = fp;
+                    }
+                }
+                return bestPath != null ? (IMG_POSTER + bestPath) : null;
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
     }
 }

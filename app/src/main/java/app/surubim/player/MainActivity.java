@@ -91,13 +91,14 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private ScrollView homeScroll;
     private View homeTopSpacer, homeTopDivider;
     private LinearLayout homeRailsBox;
-    private LinearLayout liveWrap, exploreWrap, downloadsWrap, searchOverlay;
+    private FrameLayout exploreWrap;
+    private LinearLayout liveWrap, downloadsWrap, searchOverlay;
     private FrameLayout startupCurtain;
     private boolean startupCurtainDismissed = false, startupRailsReady = false, startupHeroReady = false;
     private long startupShownAt = 0L;
 
-    // Hero Banner HD (dual layer crossfade + swipe)
-    private ImageView ivHeroBack, ivHeroFront;
+    // Hero Banner HD (dual layer crossfade + swipe + logo oficial TMDb)
+    private ImageView ivHeroBack, ivHeroFront, ivHeroLogo;
     private TextView tvHeroKicker, tvHeroTitle, tvHeroMeta, tvHeroOver, tvHomeNotice, tvHeroFavLabel, tvLiveNoticeText;
     private boolean showingSyncNotice = false;
     private final CatalogSyncManager.Listener catalogSyncListener = new CatalogSyncManager.Listener() {
@@ -181,6 +182,14 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // Filmes / Séries — Carrosséis curados por gênero (sem botões de filtro, estilo streaming)
     private TextView tvExpTitle;
+    private View expAmbientBg, expTopSpacer, expTopDivider;
+    private ImageView ivExpHeroBack, ivExpHeroFront, ivExpHeroLogo, ivExpHeroFavIcon;
+    private TextView tvExpHeroTitle, tvExpHeroMeta, tvExpHeroFavLabel;
+    private LinearLayout expHeroPlayBtn, expHeroFavBtn, expHeroDots;
+    private final List<CatalogDb.Item> expHeroItems = new ArrayList<>();
+    private int expHeroIdx = 0;
+    private float expHeroTouchX = 0f, expHeroTouchY = 0f;
+    private boolean expHeroSwiping = false;
     private LinearLayout expRailsBox;
     private ScrollView expScroll;
     private int expType = 1;
@@ -667,41 +676,41 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         heroInfo.setGravity(Gravity.CENTER_HORIZONTAL);
         heroInfo.setPadding(dp(16), 0, dp(16), dp(16));
 
+        // Kicker e sinopse ocultos para visual limpo estilo Netflix (apenas logo oficial + 1 linha de metadados)
         tvHeroKicker = new TextView(this);
-        tvHeroKicker.setText("EM DESTAQUE");
-        tvHeroKicker.setTextColor(Color.parseColor("#E8BC66"));
-        tvHeroKicker.setTextSize(10f);
-        tvHeroKicker.setLetterSpacing(0.20f);
-        tvHeroKicker.setTypeface(Typeface.DEFAULT_BOLD);
-        tvHeroKicker.setGravity(Gravity.CENTER);
+        tvHeroKicker.setVisibility(View.GONE);
         heroInfo.addView(tvHeroKicker);
+
+        ivHeroLogo = new ImageView(this);
+        ivHeroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        ivHeroLogo.setAdjustViewBounds(true);
+        ivHeroLogo.setVisibility(View.GONE);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(250), dp(82));
+        logoLp.bottomMargin = dp(8);
+        heroInfo.addView(ivHeroLogo, logoLp);
 
         tvHeroTitle = new TextView(this);
         tvHeroTitle.setText("");
         tvHeroTitle.setTextColor(Color.WHITE);
-        tvHeroTitle.setTextSize(27);
+        tvHeroTitle.setTextSize(28);
         tvHeroTitle.setMaxLines(2);
         tvHeroTitle.setEllipsize(TextUtils.TruncateAt.END);
         tvHeroTitle.setGravity(Gravity.CENTER);
-        tvHeroTitle.setShadowLayer(8f, 0f, 2f, Color.parseColor("#CC000000"));
+        tvHeroTitle.setShadowLayer(10f, 0f, 2f, Color.parseColor("#DD000000"));
         tvHeroTitle.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
-        tvHeroTitle.setPadding(0, dp(4), 0, dp(4));
+        tvHeroTitle.setPadding(dp(8), dp(2), dp(8), dp(6));
         heroInfo.addView(tvHeroTitle);
 
         tvHeroMeta = new TextView(this);
-        tvHeroMeta.setTextColor(Color.parseColor("#DCE3F0"));
-        tvHeroMeta.setTextSize(12.5f);
+        tvHeroMeta.setTextColor(Color.parseColor("#E6ECF7"));
+        tvHeroMeta.setTextSize(13f);
+        tvHeroMeta.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tvHeroMeta.setGravity(Gravity.CENTER);
-        tvHeroMeta.setPadding(0, 0, 0, dp(4));
+        tvHeroMeta.setPadding(0, 0, 0, dp(14));
         heroInfo.addView(tvHeroMeta);
 
         tvHeroOver = new TextView(this);
-        tvHeroOver.setTextColor(Color.parseColor("#B0BACB"));
-        tvHeroOver.setTextSize(11.5f);
-        tvHeroOver.setMaxLines(2);
-        tvHeroOver.setEllipsize(TextUtils.TruncateAt.END);
-        tvHeroOver.setGravity(Gravity.CENTER);
-        tvHeroOver.setPadding(dp(6), 0, dp(6), dp(12));
+        tvHeroOver.setVisibility(View.GONE);
         heroInfo.addView(tvHeroOver);
 
         heroPlayBtn = new LinearLayout(this);
@@ -989,10 +998,27 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void bindHero(int idx) {
         if (idx < 0 || idx >= heroItems.size()) return;
         final CatalogDb.Item it = heroItems.get(idx);
-        tvHeroKicker.setText(it.type == 2 ? "EM DESTAQUE  ·  SÉRIE" : "EM DESTAQUE  ·  FILME");
         tvHeroTitle.setText(cleanDisplayTitle(it.name));
-        tvHeroMeta.setText("");
-        tvHeroOver.setText("");
+        tvHeroTitle.setVisibility(View.VISIBLE);
+        if (ivHeroLogo != null) {
+            ivHeroLogo.animate().cancel();
+            ivHeroLogo.setImageBitmap(null);
+            ivHeroLogo.setVisibility(View.GONE);
+        }
+        tvHeroMeta.setText(it.type == 2 ? "Série" : "Filme");
+
+        final int logoIdx = idx;
+        TmdbClient.fetchTitleLogo(this, it.type, it.name, it.grp, logoUrl -> {
+            if (isFinishing() || isDestroyed() || heroIdx != logoIdx || logoUrl == null || logoUrl.isEmpty()) return;
+            ImageLoader.get(this).loadHeroWithCallback(logoUrl, bmp -> {
+                if (isFinishing() || isDestroyed() || heroIdx != logoIdx || bmp == null || ivHeroLogo == null) return;
+                ivHeroLogo.setImageBitmap(bmp);
+                ivHeroLogo.setAlpha(0f);
+                ivHeroLogo.setVisibility(View.VISIBLE);
+                tvHeroTitle.setVisibility(View.GONE);
+                ivHeroLogo.animate().alpha(1f).setDuration(240).start();
+            });
+        });
 
         heroPlayBtn.setOnClickListener(v -> openItem(it));
         final int expectedFavIdx = idx;
@@ -1073,20 +1099,18 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void applyHeroMeta(CatalogDb.TmdbEntry entry) {
         if (entry == null) return;
-        StringBuilder meta = new StringBuilder();
-        if (entry.year != null && !entry.year.isEmpty()) meta.append(entry.year);
-        if (entry.rating != null && !entry.rating.isEmpty()) {
-            if (meta.length() > 0) meta.append("  ·  ");
-            meta.append("Nota ").append(entry.rating);
+        String kind = (heroIdx >= 0 && heroIdx < heroItems.size() && heroItems.get(heroIdx).type == 2) ? "Série" : "Filme";
+        tvHeroMeta.setText(formatCleanHeroMeta(kind, entry));
+    }
+
+    private static String formatCleanHeroMeta(String kind, CatalogDb.TmdbEntry entry) {
+        StringBuilder meta = new StringBuilder(kind);
+        if (entry != null) {
+            if (entry.year != null && !entry.year.isEmpty()) meta.append("  •  ").append(entry.year);
+            if (entry.rating != null && !entry.rating.isEmpty()) meta.append("  •  Nota ").append(entry.rating);
+            if (entry.runtime != null && !entry.runtime.isEmpty()) meta.append("  •  ").append(entry.runtime);
         }
-        if (entry.runtime != null && !entry.runtime.isEmpty()) {
-            if (meta.length() > 0) meta.append("  ·  ");
-            meta.append(entry.runtime);
-        }
-        tvHeroMeta.setText(meta.toString());
-        if (entry.overview != null && !entry.overview.trim().isEmpty()) {
-            tvHeroOver.setText(entry.overview.trim());
-        }
+        return meta.toString();
     }
 
     private void crossfadeHeroBitmap(Bitmap nextBmp) {
@@ -2156,45 +2180,368 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }).start();
     }
 
-    private LinearLayout buildExploreView() {
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-
-        exploreTopHdr = new LinearLayout(this);
-        LinearLayout hdr = exploreTopHdr;
-        hdr.setOrientation(LinearLayout.HORIZONTAL);
-        hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(dp(18), dp(16), dp(18), dp(8));
-
-        tvExpTitle = new TextView(this);
-        tvExpTitle.setTextColor(Color.WHITE);
-        tvExpTitle.setTextSize(24);
-        tvExpTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        hdr.addView(tvExpTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        FrameLayout dBtn = makeTopCircleBtn(R.drawable.ic_download, v -> selectTab(4));
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(38), dp(38));
-        sblp.rightMargin = dp(10);
-        hdr.addView(dBtn, sblp);
-
-        FrameLayout prof = makeTopProfileBtn();
-        hdr.addView(prof, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        wrap.addView(hdr);
+    private FrameLayout buildExploreView() {
+        FrameLayout container = new FrameLayout(this);
 
         expScroll = new ScrollView(this);
         expScroll.setVerticalScrollBarEnabled(false);
+        container.addView(expScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        FrameLayout expCanvas = new FrameLayout(this);
+        expScroll.addView(expCanvas, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Fundo ambiente dinâmico que sobe por trás da Status Bar (mesmo estilo da Home)
+        expAmbientBg = new View(this);
+        applyExpAmbientColor(Color.parseColor("#182534"));
+        expCanvas.addView(expAmbientBg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(640), Gravity.TOP));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        expCanvas.addView(col, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        expTopSpacer = new View(this);
+        col.addView(expTopSpacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)));
+
+        // Hero Card Emoldurado dedicado de Filmes / Séries com Logo Oficial TMDb
+        FrameLayout hero = new FrameLayout(this);
+        hero.setBackgroundResource(R.drawable.bg_netflix_hero_card);
+        hero.setClipToOutline(true);
+        hero.setElevation(dp(8));
+
+        ivExpHeroBack = new ImageView(this);
+        ivExpHeroBack.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ivExpHeroBack.setBackgroundColor(Color.parseColor("#0D121D"));
+        hero.addView(ivExpHeroBack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ivExpHeroFront = new ImageView(this);
+        ivExpHeroFront.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        hero.addView(ivExpHeroFront, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View botFade = new View(this);
+        botFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.TRANSPARENT, Color.parseColor("#6607090E"), Color.parseColor("#DB07090E"), Color.parseColor("#F507090E")}));
+        hero.addView(botFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260), Gravity.BOTTOM));
+
+        ImageView cardMark = new ImageView(this);
+        cardMark.setImageResource(R.drawable.logo_mark);
+        cardMark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        FrameLayout.LayoutParams cmlp = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.START);
+        cmlp.setMargins(dp(14), dp(14), 0, 0);
+        hero.addView(cardMark, cmlp);
+
+        LinearLayout heroInfo = new LinearLayout(this);
+        heroInfo.setOrientation(LinearLayout.VERTICAL);
+        heroInfo.setGravity(Gravity.CENTER_HORIZONTAL);
+        heroInfo.setPadding(dp(16), 0, dp(16), dp(16));
+
+        ivExpHeroLogo = new ImageView(this);
+        ivExpHeroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        ivExpHeroLogo.setAdjustViewBounds(true);
+        ivExpHeroLogo.setVisibility(View.GONE);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(250), dp(82));
+        logoLp.bottomMargin = dp(8);
+        heroInfo.addView(ivExpHeroLogo, logoLp);
+
+        tvExpHeroTitle = new TextView(this);
+        tvExpHeroTitle.setText("");
+        tvExpHeroTitle.setTextColor(Color.WHITE);
+        tvExpHeroTitle.setTextSize(28);
+        tvExpHeroTitle.setMaxLines(2);
+        tvExpHeroTitle.setEllipsize(TextUtils.TruncateAt.END);
+        tvExpHeroTitle.setGravity(Gravity.CENTER);
+        tvExpHeroTitle.setShadowLayer(10f, 0f, 2f, Color.parseColor("#DD000000"));
+        tvExpHeroTitle.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
+        tvExpHeroTitle.setPadding(dp(8), dp(2), dp(8), dp(6));
+        heroInfo.addView(tvExpHeroTitle);
+
+        tvExpHeroMeta = new TextView(this);
+        tvExpHeroMeta.setTextColor(Color.parseColor("#E6ECF7"));
+        tvExpHeroMeta.setTextSize(13f);
+        tvExpHeroMeta.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tvExpHeroMeta.setGravity(Gravity.CENTER);
+        tvExpHeroMeta.setPadding(0, 0, 0, dp(14));
+        heroInfo.addView(tvExpHeroMeta);
+
+        expHeroPlayBtn = new LinearLayout(this);
+        expHeroPlayBtn.setOrientation(LinearLayout.HORIZONTAL);
+        expHeroPlayBtn.setGravity(Gravity.CENTER);
+        expHeroPlayBtn.setBackgroundResource(R.drawable.bg_netflix_btn_primary);
+        ImageView icP = new ImageView(this);
+        icP.setImageResource(R.drawable.ic_play_dark);
+        expHeroPlayBtn.addView(icP, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        TextView tvP = new TextView(this);
+        tvP.setText("Assistir");
+        tvP.setTextColor(Color.parseColor("#0B0D14"));
+        tvP.setTextSize(15);
+        tvP.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvP.setPadding(dp(8), 0, 0, 0);
+        expHeroPlayBtn.addView(tvP);
+        heroInfo.addView(expHeroPlayBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+
+        expHeroFavBtn = new LinearLayout(this);
+        expHeroFavBtn.setOrientation(LinearLayout.HORIZONTAL);
+        expHeroFavBtn.setGravity(Gravity.CENTER);
+        expHeroFavBtn.setBackgroundResource(R.drawable.bg_netflix_btn_secondary);
+        ivExpHeroFavIcon = new ImageView(this);
+        ivExpHeroFavIcon.setImageResource(R.drawable.ic_plus);
+        ivExpHeroFavIcon.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        expHeroFavBtn.addView(ivExpHeroFavIcon, new LinearLayout.LayoutParams(dp(17), dp(17)));
+        tvExpHeroFavLabel = new TextView(this);
+        tvExpHeroFavLabel.setText("Minha lista");
+        tvExpHeroFavLabel.setTextColor(Color.WHITE);
+        tvExpHeroFavLabel.setTextSize(14.5f);
+        tvExpHeroFavLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvExpHeroFavLabel.setPadding(dp(8), 0, 0, 0);
+        expHeroFavBtn.addView(tvExpHeroFavLabel);
+        LinearLayout.LayoutParams hflp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        hflp.topMargin = dp(10);
+        heroInfo.addView(expHeroFavBtn, hflp);
+
+        hero.addView(heroInfo, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        hero.setClickable(true);
+        hero.setOnTouchListener((v, ev) -> {
+            if (expHeroItems.size() <= 1) return false;
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                expHeroTouchX = ev.getX(); expHeroTouchY = ev.getY(); expHeroSwiping = false;
+                return true;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                float dx = ev.getX() - expHeroTouchX;
+                float dy = ev.getY() - expHeroTouchY;
+                if (!expHeroSwiping && Math.abs(dx) > dp(12) && Math.abs(dx) > Math.abs(dy) * 1.15f) {
+                    expHeroSwiping = true;
+                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                return expHeroSwiping;
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
+                float dx = ev.getX() - expHeroTouchX;
+                if (expHeroSwiping && Math.abs(dx) > dp(36)) {
+                    expHeroIdx = (dx < 0)
+                            ? (expHeroIdx + 1) % expHeroItems.size()
+                            : (expHeroIdx - 1 + expHeroItems.size()) % expHeroItems.size();
+                    bindExploreHero(expHeroIdx);
+                    expHeroSwiping = false;
+                    return true;
+                }
+                expHeroSwiping = false;
+                if (act == MotionEvent.ACTION_UP && Math.abs(dx) < dp(12) && expHeroIdx < expHeroItems.size()) {
+                    openItem(expHeroItems.get(expHeroIdx));
+                }
+                return true;
+            }
+            return false;
+        });
+
+        LinearLayout.LayoutParams heroCardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(486));
+        heroCardLp.setMargins(dp(16), dp(6), dp(16), dp(8));
+        col.addView(hero, heroCardLp);
+
+        expHeroDots = new LinearLayout(this);
+        expHeroDots.setOrientation(LinearLayout.HORIZONTAL);
+        expHeroDots.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dotsLp.bottomMargin = dp(6);
+        col.addView(expHeroDots, dotsLp);
+
         expRailsBox = new LinearLayout(this);
         expRailsBox.setOrientation(LinearLayout.VERTICAL);
         expRailsBox.setPadding(0, dp(2), 0, dp(28));
-        expScroll.addView(expRailsBox, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        wrap.addView(expScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        return wrap;
+        col.addView(expRailsBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Barra superior Sticky idêntica à Home (Logo S + Filmes/Séries | Download + Perfil)
+        LinearLayout topOverlayWrap = new LinearLayout(this);
+        topOverlayWrap.setOrientation(LinearLayout.VERTICAL);
+        topOverlayWrap.setElevation(dp(8));
+
+        exploreTopHdr = new LinearLayout(this);
+        exploreTopHdr.setOrientation(LinearLayout.HORIZONTAL);
+        exploreTopHdr.setGravity(Gravity.CENTER_VERTICAL);
+        exploreTopHdr.setPadding(dp(16), dp(12), dp(16), dp(10));
+        exploreTopHdr.setBackgroundColor(Color.TRANSPARENT);
+
+        ImageView expMark = new ImageView(this);
+        expMark.setImageResource(R.drawable.logo_mark);
+        expMark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        exploreTopHdr.addView(expMark, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+        tvExpTitle = new TextView(this);
+        tvExpTitle.setTextColor(Color.WHITE);
+        tvExpTitle.setTextSize(21);
+        tvExpTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvExpTitle.setPadding(dp(10), 0, 0, 0);
+        exploreTopHdr.addView(tvExpTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        FrameLayout dBtn = new FrameLayout(this);
+        dBtn.setOnClickListener(v -> selectTab(4));
+        ImageView icDl = new ImageView(this);
+        icDl.setImageResource(R.drawable.ic_download);
+        icDl.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        dBtn.addView(icDl, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        sblp.rightMargin = dp(8);
+        exploreTopHdr.addView(dBtn, sblp);
+
+        FrameLayout prof = makeTopProfileBtn();
+        exploreTopHdr.addView(prof, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        topOverlayWrap.addView(exploreTopHdr, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        expTopDivider = new View(this);
+        expTopDivider.setBackgroundColor(Color.parseColor("#24FFFFFF"));
+        expTopDivider.setAlpha(0f);
+        topOverlayWrap.addView(expTopDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        container.addView(topOverlayWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        expScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            if (expScroll == null || exploreTopHdr == null) return;
+            int sy = expScroll.getScrollY();
+            float t = Math.min(1f, Math.max(0f, sy / (float) Math.max(1, dp(130))));
+            exploreTopHdr.setBackgroundColor(Color.argb(Math.round(t * 232f), 7, 9, 14));
+            if (expTopDivider != null) expTopDivider.setAlpha(t * 0.85f);
+            if (expAmbientBg != null) {
+                expAmbientBg.setTranslationY(sy * 0.28f);
+                expAmbientBg.setAlpha(1f - t * 0.42f);
+            }
+        });
+
+        return container;
+    }
+
+    private void applyExpAmbientColor(int topColor) {
+        if (expAmbientBg == null) return;
+        int midColor = Color.argb(210, Color.red(topColor) / 2, Color.green(topColor) / 2, Color.blue(topColor) / 2);
+        expAmbientBg.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{topColor, midColor, Color.parseColor("#07090E")}));
+    }
+
+    private void updateExpHeroFavVisual(boolean fav) {
+        if (ivExpHeroFavIcon == null || tvExpHeroFavLabel == null) return;
+        ivExpHeroFavIcon.setImageResource(fav ? R.drawable.ic_check : R.drawable.ic_plus);
+        ivExpHeroFavIcon.setColorFilter(fav ? Color.parseColor("#E8BC66") : Color.WHITE, PorterDuff.Mode.SRC_IN);
+        tvExpHeroFavLabel.setText(fav ? "Na lista" : "Minha lista");
+    }
+
+    private void crossfadeExpHeroBitmap(Bitmap nextBmp) {
+        if (ivExpHeroFront == null || ivExpHeroBack == null) return;
+        if (ivExpHeroFront.getDrawable() != null) {
+            ivExpHeroBack.setImageDrawable(ivExpHeroFront.getDrawable());
+        }
+        ivExpHeroFront.animate().cancel();
+        ivExpHeroFront.setAlpha(0f);
+        ivExpHeroFront.setImageBitmap(nextBmp);
+        ivExpHeroFront.animate().alpha(1f).setDuration(380).start();
+        if (nextBmp != null) applyExpAmbientColor(extractAmbientColor(nextBmp));
+    }
+
+    private void bindExploreHero(int idx) {
+        if (idx < 0 || idx >= expHeroItems.size()) return;
+        final CatalogDb.Item it = expHeroItems.get(idx);
+        final int expectedIdx = idx;
+        final int expectedType = expType;
+
+        tvExpHeroTitle.setText(cleanDisplayTitle(it.name));
+        tvExpHeroTitle.setVisibility(View.VISIBLE);
+        if (ivExpHeroLogo != null) {
+            ivExpHeroLogo.animate().cancel();
+            ivExpHeroLogo.setImageBitmap(null);
+            ivExpHeroLogo.setVisibility(View.GONE);
+        }
+        tvExpHeroMeta.setText(it.type == 2 ? "Série" : "Filme");
+
+        expHeroPlayBtn.setOnClickListener(v -> openItem(it));
+        expHeroFavBtn.setOnClickListener(v -> AppExecutors.io(() -> {
+            boolean nowFav = CatalogDb.get(this).toggleFavorite(it);
+            CloudSyncHelper.pushAsync(this);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (expHeroIdx == expectedIdx && expType == expectedType) updateExpHeroFavVisual(nowFav);
+                Toast.makeText(this, nowFav ? "Salvo na Minha Lista" : "Removido da Minha Lista", Toast.LENGTH_SHORT).show();
+            });
+        }));
+
+        AppExecutors.io(() -> {
+            boolean fav = CatalogDb.get(this).isFavorite(it);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
+                updateExpHeroFavVisual(fav);
+            });
+        });
+
+        expHeroDots.removeAllViews();
+        for (int i = 0; i < expHeroItems.size(); i++) {
+            final int target = i;
+            View d = new View(this);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setCornerRadius(dp(4));
+            gd.setColor(i == idx ? Color.parseColor(ProfileManager.isKidsMode(this) ? "#38BDF8" : "#D9A441") : Color.parseColor("#55FFFFFF"));
+            d.setBackground(gd);
+            d.setOnClickListener(v -> {
+                expHeroIdx = target;
+                bindExploreHero(target);
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(i == idx ? dp(24) : dp(7), dp(5));
+            dlp.setMargins(dp(3), 0, dp(3), 0);
+            expHeroDots.addView(d, dlp);
+        }
+
+        // Logo oficial transparente do TMDb
+        TmdbClient.fetchTitleLogo(this, it.type, it.name, it.grp, logoUrl -> {
+            if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || logoUrl == null || logoUrl.isEmpty()) return;
+            ImageLoader.get(this).loadHeroWithCallback(logoUrl, bmp -> {
+                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || bmp == null || ivExpHeroLogo == null) return;
+                ivExpHeroLogo.setImageBitmap(bmp);
+                ivExpHeroLogo.setAlpha(0f);
+                ivExpHeroLogo.setVisibility(View.VISIBLE);
+                tvExpHeroTitle.setVisibility(View.GONE);
+                ivExpHeroLogo.animate().alpha(1f).setDuration(240).start();
+            });
+        });
+
+        // Capa HD + Metadados TMDb
+        CatalogDb.TmdbEntry pre = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
+        if (pre != null) {
+            tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", pre));
+            String preBg = (pre.backdrop != null && !pre.backdrop.isEmpty()) ? pre.backdrop
+                    : ((pre.poster != null && !pre.poster.isEmpty()) ? pre.poster : it.logo);
+            Bitmap preBmp = ImageLoader.get(this).getCachedHero(preBg);
+            if (preBmp != null) crossfadeExpHeroBitmap(preBmp);
+        }
+        TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
+            if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
+            String bgUrl = null;
+            if (entry != null) {
+                if (entry.backdrop != null && !entry.backdrop.isEmpty()) bgUrl = entry.backdrop;
+                else if (entry.poster != null && !entry.poster.isEmpty()) bgUrl = entry.poster;
+                tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", entry));
+            }
+            if (bgUrl == null || bgUrl.isEmpty()) bgUrl = it.logo;
+            if (bgUrl != null && bgUrl.startsWith("http")) {
+                ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
+                    if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
+                    if (bmp != null) crossfadeExpHeroBitmap(bmp);
+                });
+            }
+        });
     }
 
     private static class GenreRailData {
         String title;
         List<CatalogDb.Item> items;
-        GenreRailData(String title, List<CatalogDb.Item> items) { this.title = title; this.items = items; }
+        boolean ranked;
+        GenreRailData(String title, List<CatalogDb.Item> items) { this(title, items, false); }
+        GenreRailData(String title, List<CatalogDb.Item> items, boolean ranked) {
+            this.title = title; this.items = items; this.ranked = ranked;
+        }
     }
 
     private void loadExploreTab(int type) {
@@ -2210,11 +2557,31 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
             List<GenreRailData> rails = new ArrayList<>();
 
+            List<CatalogDb.Item> basePool = kidsMode ? collectKidsPool(db, type, 28) : filterAdultItems(db.queryPage(type, "Todos", 24, 0));
+            List<String> trending = kidsMode ? Collections.emptyList() : TmdbClient.fetchTrendingTitlesSync(this, type);
+            List<CatalogDb.Item> top10 = matchCatalogTop10(db, type, trending, basePool);
+
+            List<CatalogDb.Item> heroPool = new ArrayList<>();
+            for (CatalogDb.Item it : top10) {
+                if (heroPool.size() >= 6) break;
+                heroPool.add(it);
+            }
+            if (heroPool.isEmpty()) {
+                for (CatalogDb.Item it : basePool) {
+                    if (heroPool.size() >= 6) break;
+                    heroPool.add(it);
+                }
+            }
+
             List<CatalogDb.Item> cont = filterAdultItems(db.getContinueByType(type, 10));
-            if (!cont.isEmpty()) rails.add(new GenreRailData("Continuar assistindo", cont));
+            if (!cont.isEmpty()) rails.add(new GenreRailData("Continuar assistindo", cont, false));
+
+            if (!top10.isEmpty()) {
+                rails.add(new GenreRailData(type == 1 ? "Top 10 Filmes em Alta" : "Top 10 Séries em Alta", top10, true));
+            }
 
             List<CatalogDb.Item> favs = filterAdultItems(db.getFavoritesByType(type));
-            if (!favs.isEmpty()) rails.add(new GenreRailData("Minha Lista", favs));
+            if (!favs.isEmpty()) rails.add(new GenreRailData("Minha lista", favs, false));
 
             List<String> groups = db.getGroups(type);
             int maxGenreRails = 12;
@@ -2225,22 +2592,26 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 String label = cleanGroup(rawG);
                 if (label.equalsIgnoreCase("Todos") || label.equalsIgnoreCase("Favoritos")) continue;
                 if (kidsMode) { if (!KidsContentFilter.isKidsGroupAllowed(rawG)) continue; } else if (hideAdult && AdultContentFilter.isAdultGroup(rawG)) continue;
-                List<CatalogDb.Item> items = filterAdultItems(db.queryPage(type, rawG, 12, 0));
+                List<CatalogDb.Item> items = filterAdultItems(db.queryPage(type, rawG, 14, 0));
                 if (items.size() >= 3) {
-                    rails.add(new GenreRailData(label, items));
+                    rails.add(new GenreRailData(label, items, false));
                     added++;
                 }
             }
-            if (rails.isEmpty()) {
-                List<CatalogDb.Item> fallback = kidsMode ? collectKidsPool(db, type, 24) : filterAdultItems(db.queryPage(type, "Todos", 18, 0));
-                if (!fallback.isEmpty()) rails.add(new GenreRailData(type == 1 ? "Destaques" : "Séries em Destaque", fallback));
+            if (rails.isEmpty() && !basePool.isEmpty()) {
+                rails.add(new GenreRailData(type == 1 ? "Filmes em Destaque" : "Séries em Destaque", basePool, false));
             }
 
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || expType != type) return;
+                expHeroItems.clear();
+                expHeroItems.addAll(heroPool);
+                expHeroIdx = 0;
+                if (!expHeroItems.isEmpty()) bindExploreHero(0);
+
                 expRailsBox.removeAllViews();
                 for (GenreRailData r : rails) {
-                    addPosterRailTo(expRailsBox, r.title, r.items, false);
+                    addPosterRailTo(expRailsBox, r.title, r.items, r.ranked);
                 }
                 TextView cue = new TextView(this);
                 cue.setText("Procurando um título específico? Toque aqui para buscar");
@@ -3636,7 +4007,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
         if (liveTopHdr != null) liveTopHdr.setPadding(dp(18), top + dp(14), dp(18), dp(12));
         if (liveChTopHdr != null) liveChTopHdr.setPadding(dp(16), top + dp(12), dp(16), dp(10));
-        if (exploreTopHdr != null) exploreTopHdr.setPadding(dp(18), top + dp(14), dp(18), dp(8));
+        if (exploreTopHdr != null) exploreTopHdr.setPadding(dp(16), top + dp(10), dp(16), dp(10));
+        if (expTopSpacer != null && expTopSpacer.getLayoutParams() != null) {
+            expTopSpacer.getLayoutParams().height = top + dp(62);
+            expTopSpacer.requestLayout();
+        }
         if (downloadsTopHdr != null) downloadsTopHdr.setPadding(dp(18), top + dp(14), dp(18), dp(12));
         if (searchTopHdr != null) searchTopHdr.setPadding(dp(10), top + dp(8), dp(10), dp(8));
 
@@ -3715,7 +4090,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private static final Pattern CLEAN_TITLE_PREFIX_RE = Pattern.compile(
             "^(?:\\[(?:BR|PT|PT[\\s-]?BR|BRA|NAC|4K|HD|FHD|DUB|LEG)\\]\\s*|(?i:(?:BR|PT|PT[\\s-]?BR|BRA|NAC|4K|HD|FHD))\\s*[-:|]\\s*)+");
     private static final Pattern CLEAN_TITLE_SUFFIX_RE = Pattern.compile(
-            "\\s*(?:\\[[^\\]]*\\]|\\b(?:MULTI[-\\s]?AUDIO|DUBLADO|LEGENDADO|4K|UHD|FHD)\\b)\\s*",
+            "\\s*(?:\\[[^\\]]*\\]|\\(\\s*(?:CINEMA|CAM|HD|FHD|4K|UHD|DUB|LEG|DUBLADO|LEGENDADO|NACIONAL|DUAL|MULTI[^)]*)\\s*\\)|\\b(?:MULTI[-\\s]?AUDIO|DUBLADO|LEGENDADO|4K|UHD|FHD)\\b)\\s*",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern CLEAN_TITLE_SPACES_RE = Pattern.compile("\\s{2,}");
     private static final Pattern CLEAN_TITLE_TRAIL_RE = Pattern.compile("[\\-:|]+$");
