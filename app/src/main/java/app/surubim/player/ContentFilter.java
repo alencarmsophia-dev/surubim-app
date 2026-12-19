@@ -37,7 +37,7 @@ public final class ContentFilter {
             + "|\\bsub[\\s\\-]?(?:pt|br|en|eng|es|esp)\\b"
             + "|\\b(?:com\\s+legenda|c/\\s*legenda|c/\\s*leg|s/\\s*dub|sem\\s+dublagem|sem\\s+dub|nao\\s+dublado|so\\s+leg|somente\\s+leg|audio\\s+original|original\\s+audio|versao\\s+original)\\b"
             + "|\\bmulti[\\s\\-]?(?:audio|sub|lang|idioma)\\b"
-            + "|^(?:\\[?\\s*(?:ar|ara|af|al|alb|at|aut|be|bel|bg|bul|bos|ch|che|cn|chn|cz|cze|de|deu|ger|dk|den|eg|egy|en|eng|es|esp|fi|fin|fr|fra|gr|gre|hr|cro|hu|hun|id|ind|ie|il|isr|in|ir|irn|it|ita|jp|jpn|kr|kor|ku|kur|lat|lb|ma|mar|mk|mac|mx|mex|my|nl|nld|ned|no|nor|pk|pak|pl|pol|ro|rom|rs|srb|ru|rus|sa|se|swe|sk|slo|th|tha|tn|tr|tur|ua|ukr|uk|us|usa|vn|vnm|za)\\s*[\\]|\\-:|])"
+            + "|^(?:\\[\\s*(?:ar|ara|af|al|alb|at|aut|be|bel|bg|bul|bos|ch|che|cn|chn|cz|cze|de|deu|ger|dk|den|eg|egy|en|eng|es|esp|fi|fin|fr|fra|gr|gre|hr|cro|hu|hun|id|ind|ie|il|isr|in|ir|irn|it|ita|jp|jpn|kr|kor|ku|kur|lat|lb|ma|mar|mk|mac|mx|mex|my|nl|nld|ned|no|nor|pk|pak|pl|pol|ro|rom|rs|srb|ru|rus|sa|se|swe|sk|slo|th|tha|tn|tr|tur|ua|ukr|uk|us|usa|vn|vnm|za)\\s*\\]|(?:ar|ara|af|al|alb|at|aut|be|bel|bg|bul|bos|ch|che|cn|chn|cz|cze|de|deu|ger|dk|den|eg|egy|en|eng|es|esp|fi|fin|fr|fra|gr|gre|hr|cro|hu|hun|id|ind|ie|il|isr|in|ir|irn|it|ita|jp|jpn|kr|kor|ku|kur|lat|lb|ma|mar|mk|mac|mx|mex|my|nl|nld|ned|no|nor|pk|pak|pl|pol|ro|rom|rs|srb|ru|rus|sa|se|swe|sk|slo|th|tha|tn|tr|tur|ua|ukr|uk|us|usa|vn|vnm|za)\\s*[\\-|]\\s*)"
     );
 
     private static final Pattern DUB_OVERRIDE = Pattern.compile(
