@@ -253,6 +253,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
     }
 
+    public void openDownloadsFromProfile() {
+        selectTab(4);
+    }
+
     public void refreshTopProfileAvatars() {
         ProfileManager.Profile ap = ProfileManager.getActiveProfile(this);
         for (FrameLayout btn : topProfileBtns) {
@@ -1008,17 +1012,26 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tvHeroMeta.setText(it.type == 2 ? "Série" : "Filme");
 
         final int logoIdx = idx;
-        TmdbClient.fetchTitleLogo(this, it.type, it.name, it.grp, logoUrl -> {
-            if (isFinishing() || isDestroyed() || heroIdx != logoIdx || logoUrl == null || logoUrl.isEmpty()) return;
-            ImageLoader.get(this).loadHeroWithCallback(logoUrl, bmp -> {
-                if (isFinishing() || isDestroyed() || heroIdx != logoIdx || bmp == null || ivHeroLogo == null) return;
-                ivHeroLogo.setImageBitmap(bmp);
-                ivHeroLogo.setAlpha(0f);
-                ivHeroLogo.setVisibility(View.VISIBLE);
-                tvHeroTitle.setVisibility(View.GONE);
-                ivHeroLogo.animate().alpha(1f).setDuration(240).start();
+        String preLogoUrl = TmdbClient.getCachedLogoUrl(it.type, it.name);
+        Bitmap preLogoBmp = (preLogoUrl != null) ? ImageLoader.get(this).getCachedHero(preLogoUrl) : null;
+        if (preLogoBmp != null && ivHeroLogo != null) {
+            ivHeroLogo.setImageBitmap(preLogoBmp);
+            ivHeroLogo.setAlpha(1f);
+            ivHeroLogo.setVisibility(View.VISIBLE);
+            tvHeroTitle.setVisibility(View.GONE);
+        } else {
+            TmdbClient.fetchTitleLogo(this, it.type, it.name, it.grp, logoUrl -> {
+                if (isFinishing() || isDestroyed() || heroIdx != logoIdx || logoUrl == null || logoUrl.isEmpty()) return;
+                ImageLoader.get(this).loadHeroWithCallback(logoUrl, bmp -> {
+                    if (isFinishing() || isDestroyed() || heroIdx != logoIdx || bmp == null || ivHeroLogo == null) return;
+                    ivHeroLogo.setImageBitmap(bmp);
+                    ivHeroLogo.setAlpha(0f);
+                    ivHeroLogo.setVisibility(View.VISIBLE);
+                    tvHeroTitle.setVisibility(View.GONE);
+                    ivHeroLogo.animate().alpha(1f).setDuration(220).start();
+                });
             });
-        });
+        }
 
         heroPlayBtn.setOnClickListener(v -> openItem(it));
         final int expectedFavIdx = idx;
@@ -1063,26 +1076,22 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         // Crossfade HD real (w1280) sem embaçamento — com fast-path 0ms quando já pré-aquecido
         final int expectedIdx = idx;
         CatalogDb.TmdbEntry preEntry = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
+        boolean hitHomeFastPath = false;
         if (preEntry != null) {
             applyHeroMeta(preEntry);
-            String preBg = (preEntry.backdrop != null && !preEntry.backdrop.isEmpty()) ? preEntry.backdrop
-                    : ((preEntry.poster != null && !preEntry.poster.isEmpty()) ? preEntry.poster : it.logo);
-            Bitmap preBmp = ImageLoader.get(this).getCachedHero(preBg);
+            String preBg = TmdbClient.toHeroVerticalUrl(preEntry, it.logo);
+            Bitmap preBmp = (preBg != null) ? ImageLoader.get(this).getCachedHero(preBg) : null;
             if (preBmp != null) {
                 crossfadeHeroBitmap(preBmp);
                 startupHeroReady = true;
                 maybeDismissStartupCurtain();
+                hitHomeFastPath = true;
             }
         }
-        TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
+        if (!hitHomeFastPath) TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
             if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
-            String bgUrl = null;
-            if (entry != null) {
-                if (entry.backdrop != null && !entry.backdrop.isEmpty()) bgUrl = entry.backdrop;
-                else if (entry.poster != null && !entry.poster.isEmpty()) bgUrl = entry.poster;
-                applyHeroMeta(entry);
-            }
-            if (bgUrl == null || bgUrl.isEmpty()) bgUrl = it.logo;
+            if (entry != null) applyHeroMeta(entry);
+            String bgUrl = TmdbClient.toHeroVerticalUrl(entry, it.logo);
             if (bgUrl != null && bgUrl.startsWith("http")) {
                 ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
                     if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
@@ -2494,37 +2503,44 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             expHeroDots.addView(d, dlp);
         }
 
-        // Logo oficial transparente do TMDb
-        TmdbClient.fetchTitleLogo(this, it.type, it.name, it.grp, logoUrl -> {
-            if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || logoUrl == null || logoUrl.isEmpty()) return;
-            ImageLoader.get(this).loadHeroWithCallback(logoUrl, bmp -> {
-                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || bmp == null || ivExpHeroLogo == null) return;
-                ivExpHeroLogo.setImageBitmap(bmp);
-                ivExpHeroLogo.setAlpha(0f);
-                ivExpHeroLogo.setVisibility(View.VISIBLE);
-                tvExpHeroTitle.setVisibility(View.GONE);
-                ivExpHeroLogo.animate().alpha(1f).setDuration(240).start();
+        // Logo oficial transparente do TMDb (fast-path 0ms em RAM)
+        String preExpLogoUrl = TmdbClient.getCachedLogoUrl(it.type, it.name);
+        Bitmap preExpLogoBmp = (preExpLogoUrl != null) ? ImageLoader.get(this).getCachedHero(preExpLogoUrl) : null;
+        if (preExpLogoBmp != null && ivExpHeroLogo != null) {
+            ivExpHeroLogo.setImageBitmap(preExpLogoBmp);
+            ivExpHeroLogo.setAlpha(1f);
+            ivExpHeroLogo.setVisibility(View.VISIBLE);
+            tvExpHeroTitle.setVisibility(View.GONE);
+        } else {
+            TmdbClient.fetchTitleLogo(this, it.type, it.name, it.grp, logoUrl -> {
+                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || logoUrl == null || logoUrl.isEmpty()) return;
+                ImageLoader.get(this).loadHeroWithCallback(logoUrl, bmp -> {
+                    if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || bmp == null || ivExpHeroLogo == null) return;
+                    ivExpHeroLogo.setImageBitmap(bmp);
+                    ivExpHeroLogo.setAlpha(0f);
+                    ivExpHeroLogo.setVisibility(View.VISIBLE);
+                    tvExpHeroTitle.setVisibility(View.GONE);
+                    ivExpHeroLogo.animate().alpha(1f).setDuration(220).start();
+                });
             });
-        });
+        }
 
-        // Capa HD + Metadados TMDb
+        // Poster VERTICAL nativo (w780) + Metadados TMDb (nunca corta horizontal)
         CatalogDb.TmdbEntry pre = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
+        boolean hitExpFastPath = false;
         if (pre != null) {
             tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", pre));
-            String preBg = (pre.backdrop != null && !pre.backdrop.isEmpty()) ? pre.backdrop
-                    : ((pre.poster != null && !pre.poster.isEmpty()) ? pre.poster : it.logo);
-            Bitmap preBmp = ImageLoader.get(this).getCachedHero(preBg);
-            if (preBmp != null) crossfadeExpHeroBitmap(preBmp);
-        }
-        TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
-            if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
-            String bgUrl = null;
-            if (entry != null) {
-                if (entry.backdrop != null && !entry.backdrop.isEmpty()) bgUrl = entry.backdrop;
-                else if (entry.poster != null && !entry.poster.isEmpty()) bgUrl = entry.poster;
-                tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", entry));
+            String preBg = TmdbClient.toHeroVerticalUrl(pre, it.logo);
+            Bitmap preBmp = (preBg != null) ? ImageLoader.get(this).getCachedHero(preBg) : null;
+            if (preBmp != null) {
+                crossfadeExpHeroBitmap(preBmp);
+                hitExpFastPath = true;
             }
-            if (bgUrl == null || bgUrl.isEmpty()) bgUrl = it.logo;
+        }
+        if (!hitExpFastPath) TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
+            if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
+            if (entry != null) tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", entry));
+            String bgUrl = TmdbClient.toHeroVerticalUrl(entry, it.logo);
             if (bgUrl != null && bgUrl.startsWith("http")) {
                 ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
                     if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
@@ -2600,6 +2616,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             }
             if (rails.isEmpty() && !basePool.isEmpty()) {
                 rails.add(new GenreRailData(type == 1 ? "Filmes em Destaque" : "Séries em Destaque", basePool, false));
+            }
+
+            // Pre-aquece poster vertical + logo transparente do 1o destaque da aba Filmes/Series
+            if (!heroPool.isEmpty()) {
+                TmdbClient.prewarmHomeSync(this, heroPool.subList(0, Math.min(3, heroPool.size())), null, null, 1800L);
             }
 
             runOnUiThread(() -> {
@@ -3958,7 +3979,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         public void onBindViewHolder(@NonNull VH h, int pos) {
             CatalogDb.Item it = data.get(pos);
             h.tvTitle.setText(cleanDisplayTitle(it.name));
-            TmdbClient.loadCardPoster(MainActivity.this, it.type, it.name, it.grp, it.logo, h.ivThumb, null);
+            TmdbClient.loadCardBackdrop(MainActivity.this, it.type, it.name, it.grp, it.logo, h.ivThumb);
             h.itemView.setOnClickListener(v -> openItem(it));
         }
         @Override

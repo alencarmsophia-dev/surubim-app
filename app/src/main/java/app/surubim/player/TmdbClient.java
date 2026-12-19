@@ -614,11 +614,11 @@ public class TmdbClient {
                     try {
                         CatalogDb.TmdbEntry entry = queryTmdbSync(app, it.type, it.name, it.grp);
                         if (isHero) {
-                            String bg = null;
-                            if (entry != null && entry.backdrop != null && !entry.backdrop.isEmpty()) bg = entry.backdrop;
-                            else if (entry != null && entry.poster != null && !entry.poster.isEmpty()) bg = entry.poster;
-                            else if (it.logo != null && it.logo.startsWith("http")) bg = it.logo;
-                            if (bg != null) loader.prefetchHeroSync(bg);
+                            String heroArt = toHeroVerticalUrl(entry, it.logo);
+                            if (heroArt != null && heroArt.startsWith("http")) {
+                                loader.prefetchHeroSync(heroArt);
+                            }
+                            prewarmHeroLogoSync(app, it.type, it.name);
                         }
                         String poster = (entry != null && entry.poster != null && !entry.poster.isEmpty())
                                 ? entry.poster : it.logo;
@@ -881,6 +881,119 @@ public class TmdbClient {
      * Busca a logo oficial transparente (PNG w500) do filme ou serie na API oficial do TMDb.
      * Prioriza idioma pt -> en -> sem idioma; cache em RAM (0ms em revisitas).
      */
+    /**
+     * Retorna a melhor imagem VERTICAL nativa (poster w780) para Hero Cards verticais.
+     * Nunca corta backdrop horizontal 16:9 quando houver poster vertical disponivel.
+     */
+    public static String toHeroVerticalUrl(CatalogDb.TmdbEntry entry, String fallbackLogo) {
+        if (entry != null && entry.poster != null && !entry.poster.isEmpty()) {
+            return entry.poster.replace("/t/p/w500/", "/t/p/w780/").replace("/t/p/w342/", "/t/p/w780/");
+        }
+        if (entry != null && entry.backdrop != null && !entry.backdrop.isEmpty()) {
+            return entry.backdrop;
+        }
+        return (fallbackLogo != null && fallbackLogo.startsWith("http")) ? fallbackLogo : null;
+    }
+
+    /**
+     * Retorna a melhor imagem HORIZONTAL 16:9 (backdrop) para cards largos (ex: recomendados da busca).
+     * Blindada contra reciclagem de RecyclerView (REQ_TAGS atualizado antes de retornar + WeakReference).
+     */
+    public static void loadCardBackdrop(final Context ctx, final int type, final String title,
+                                        final String groupHint, final String fallbackLogo, final ImageView iv) {
+        if (ctx == null || iv == null) return;
+        final String tagKey = "bd:" + type + ":" + (title != null ? title : "");
+        REQ_TAGS.put(iv, tagKey);
+        CatalogDb.TmdbEntry cached = getCachedEntry(ctx, type, title, groupHint);
+        if (cached != null) {
+            String url = (cached.backdrop != null && !cached.backdrop.isEmpty()) ? cached.backdrop
+                    : ((cached.poster != null && !cached.poster.isEmpty()) ? cached.poster : fallbackLogo);
+            if (url != null && url.startsWith("http")) {
+                ImageLoader.get(ctx).load(url, iv);
+                return;
+            }
+        }
+        iv.setImageDrawable(null);
+        final WeakReference<ImageView> ivRef = new WeakReference<>(iv);
+        final Context appCtx = ctx.getApplicationContext();
+        fetchDetails(appCtx, type, title, groupHint, entry -> {
+            ImageView target = ivRef.get();
+            if (target == null || !tagKey.equals(REQ_TAGS.get(target))) return;
+            String url = null;
+            if (entry != null && entry.backdrop != null && !entry.backdrop.isEmpty()) url = entry.backdrop;
+            else if (entry != null && entry.poster != null && !entry.poster.isEmpty()) url = entry.poster;
+            else url = fallbackLogo;
+            if (url != null && url.startsWith("http")) ImageLoader.get(appCtx).load(url, target);
+        });
+    }
+
+    /** Fast-path 0ms: retorna URL da logo transparente ja em RAM, se disponivel. */
+    public static String getCachedLogoUrl(int type, String rawTitle) {
+        if (rawTitle == null || rawTitle.trim().isEmpty()) return null;
+        String[] cleaned = cleanTitleAndYear(rawTitle);
+        if (cleaned[0].isEmpty()) return null;
+        String cacheKey = (type == 2 ? "tv:" : "mv:") + cleaned[0].toLowerCase(Locale.ROOT) + ":" + cleaned[1];
+        String cached = LOGO_CACHE.get(cacheKey);
+        return (cached != null && !cached.isEmpty()) ? cached : null;
+    }
+
+    /** Pre-aquece sincrono a URL e o Bitmap PNG transparente da logo oficial na RAM do ImageLoader. */
+    public static void prewarmHeroLogoSync(Context ctx, int type, String rawTitle) {
+        if (ctx == null || rawTitle == null || rawTitle.trim().isEmpty()) return;
+        String[] cleaned = cleanTitleAndYear(rawTitle);
+        if (cleaned[0].isEmpty()) return;
+        boolean isTv = (type == 2);
+        String cacheKey = (isTv ? "tv:" : "mv:") + cleaned[0].toLowerCase(Locale.ROOT) + ":" + cleaned[1];
+        String url = LOGO_CACHE.get(cacheKey);
+        if (url == null) {
+            url = fetchTitleLogoSync(ctx.getApplicationContext(), isTv, cleaned[0], cleaned[1]);
+            LOGO_CACHE.put(cacheKey, url != null ? url : "");
+        }
+        if (url != null && !url.isEmpty()) {
+            ImageLoader.get(ctx.getApplicationContext()).prefetchHeroSync(url);
+        }
+    }
+
+    /**
+     * Pre-aquece em background os principais destaques (poster vertical w780 + logo PNG transparente)
+     * enquanto o usuario esta na tela de perfis, deixando a Home instantanea (0ms) ao entrar.
+     */
+    private static final java.util.concurrent.atomic.AtomicBoolean PICKER_PREWARM_RUNNING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    public static void prewarmProfilePickerCatalogAsync(final Context ctx) {
+        if (ctx == null || !PICKER_PREWARM_RUNNING.compareAndSet(false, true)) return;
+        final Context app = ctx.getApplicationContext();
+        PREWARM_EXEC.execute(() -> {
+            try {
+                CatalogDb db = CatalogDb.get(app);
+                boolean kids = ProfileManager.isKidsMode(app);
+                List<CatalogDb.Item> movies = db.queryPage(1, "Todos", 10, 0);
+                List<CatalogDb.Item> series = db.queryPage(2, "Todos", 10, 0);
+                if (kids) {
+                    movies = KidsContentFilter.filterList(app, movies);
+                    series = KidsContentFilter.filterList(app, series);
+                }
+                List<CatalogDb.Item> top = new ArrayList<>();
+                for (int i = 0; i < 4; i++) {
+                    if (i < series.size()) top.add(series.get(i));
+                    if (i < movies.size()) top.add(movies.get(i));
+                }
+                ImageLoader loader = ImageLoader.get(app);
+                for (CatalogDb.Item it : top) {
+                    if (it == null) continue;
+                    CatalogDb.TmdbEntry entry = queryTmdbSync(app, it.type, it.name, it.grp);
+                    String vUrl = toHeroVerticalUrl(entry, it.logo);
+                    if (vUrl != null && vUrl.startsWith("http")) loader.prefetchHeroSync(vUrl);
+                    prewarmHeroLogoSync(app, it.type, it.name);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                PICKER_PREWARM_RUNNING.set(false);
+            }
+        });
+    }
+
     public static void fetchTitleLogo(final Context ctx, final int type, final String rawTitle,
                                       final String groupHint, final LogoCallback cb) {
         if (ctx == null || cb == null || rawTitle == null || rawTitle.trim().isEmpty()) {

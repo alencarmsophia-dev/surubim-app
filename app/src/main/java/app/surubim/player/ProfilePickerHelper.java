@@ -437,6 +437,9 @@ public class ProfilePickerHelper {
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dlg.setCancelable(true);
 
+        // Pre-aquece em paralelo os banners verticais + logos oficiais TMDb enquanto o usuario escolhe o perfil
+        TmdbClient.prewarmProfilePickerCatalogAsync(act);
+
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#05070C"));
 
@@ -502,6 +505,14 @@ public class ProfilePickerHelper {
         root.addView(bannerStage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.BOTTOM));
 
+        // ==================== CAMADA 1.5: MODAL CURVO ESCULPIDO + SOMBRA PRETA NATURAL (GPU) ====================
+        final CurvedModalBackdropView curvedModal = isLandscape ? null : new CurvedModalBackdropView(act);
+        if (curvedModal != null) {
+            final int initArchH = Math.max(dp(act, 400), Math.round(screenH * 0.58f));
+            root.addView(curvedModal, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, initArchH, Gravity.TOP));
+        }
+
         // ==================== CAMADA 2: LAYOUT RESPONSIVO DE PERFIS (320dp A TABLET / PAISAGEM) ====================
         ScrollView contentScroll = new ScrollView(act);
         contentScroll.setFillViewport(true);
@@ -516,6 +527,16 @@ public class ProfilePickerHelper {
         content.setAlpha(0f);
         contentScroll.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (curvedModal != null) {
+            content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+                int needed = (b - t) + dp(act, 68);
+                ViewGroup.LayoutParams clp = curvedModal.getLayoutParams();
+                if (clp != null && Math.abs(clp.height - needed) > dp(act, 4)) {
+                    clp.height = Math.min(Math.round(screenH * 0.78f), Math.max(dp(act, 360), needed));
+                    curvedModal.setLayoutParams(clp);
+                }
+            });
+        }
         root.addView(contentScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -648,8 +669,10 @@ public class ProfilePickerHelper {
                     if (editMode[0]) {
                         showEditProfileDialog(act, pr, () -> renderRef[0].run());
                     } else {
-                        dlg.dismiss();
                         showSwitchOverlayAndRun(act, pr, onSelected);
+                        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                            try { if (dlg.isShowing()) dlg.dismiss(); } catch (Exception ignored) {}
+                        }, 90L);
                     }
                 });
 
@@ -1037,10 +1060,7 @@ public class ProfilePickerHelper {
             return;
         }
         String curPid = ProfileManager.getActiveProfileId(act);
-        if (curPid != null && curPid.equals(target.id)) {
-            ProfileManager.switchToProfile(act, target.id, onSelected);
-            return;
-        }
+        final boolean isSameProfile = (curPid != null && curPid.equals(target.id));
         final Dialog overlay = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         overlay.requestWindowFeature(Window.FEATURE_NO_TITLE);
         overlay.setCancelable(false);
@@ -1058,7 +1078,7 @@ public class ProfilePickerHelper {
         box.addView(sView, slp);
 
         TextView tvMsg = new TextView(act);
-        tvMsg.setText("Trocando para " + target.name + "...");
+        tvMsg.setText(isSameProfile ? ("Preparando " + target.name + "...") : ("Trocando para " + target.name + "..."));
         tvMsg.setTextColor(Color.parseColor("#E6EAF2"));
         tvMsg.setTextSize(16);
         tvMsg.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1092,5 +1112,81 @@ public class ProfilePickerHelper {
                 }
             } catch (Exception ignored) {}
         }, 620L);
+    }
+
+    /**
+     * Superficie curva escura 100% GPU (0 MB buffer software) com sombra preta multi-camada organica
+     * projetada sobre o poster cinematografico abaixo.
+     */
+    private static class CurvedModalBackdropView extends View {
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path curvePath = new Path();
+        private final Path shadowPath = new Path();
+        private final Path rimPath = new Path();
+        private static final int[] SHADOW_ALPHAS = { 130, 96, 66, 40, 20 };
+        private static final float[] SHADOW_OFFSETS_DP = { 6f, 13f, 22f, 33f, 46f };
+
+        CurvedModalBackdropView(Context ctx) {
+            super(ctx);
+            rimPaint.setStyle(Paint.Style.STROKE);
+            rimPaint.setStrokeWidth(Math.max(1.5f, ctx.getResources().getDisplayMetrics().density * 1.1f));
+            rimPaint.setColor(Color.parseColor("#24FFFFFF"));
+            shadowPaint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (h <= 0) return;
+            float d = getResources().getDisplayMetrics().density;
+            float shadowPad = d * 54f;
+            fillPaint.setShader(new LinearGradient(
+                    0f, 0f, 0f, Math.max(1f, h - shadowPad),
+                    new int[]{Color.parseColor("#FF07090E"), Color.parseColor("#FC090D16"), Color.parseColor("#F50C111C")},
+                    new float[]{0f, 0.68f, 1f},
+                    Shader.TileMode.CLAMP
+            ));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float d = getResources().getDisplayMetrics().density;
+            float shadowPad = d * 54f;
+            float sideY = Math.max(h * 0.56f, h - shadowPad - d * 58f);
+            float ctrlY = Math.min(h - shadowPad + d * 32f, h - d * 18f);
+
+            // Sombra preta organica em 5 camadas suaves (100% GPU, sem corte reto)
+            for (int i = SHADOW_ALPHAS.length - 1; i >= 0; i--) {
+                float off = SHADOW_OFFSETS_DP[i] * d;
+                shadowPaint.setColor(Color.argb(SHADOW_ALPHAS[i], 0, 0, 0));
+                shadowPath.reset();
+                shadowPath.moveTo(0f, 0f);
+                shadowPath.lineTo(w, 0f);
+                shadowPath.lineTo(w, sideY + off * 0.72f);
+                shadowPath.quadTo(w * 0.5f, Math.min(h, ctrlY + off), 0f, sideY + off * 0.72f);
+                shadowPath.close();
+                canvas.drawPath(shadowPath, shadowPaint);
+            }
+
+            curvePath.reset();
+            curvePath.moveTo(0f, 0f);
+            curvePath.lineTo(w, 0f);
+            curvePath.lineTo(w, sideY);
+            curvePath.quadTo(w * 0.5f, ctrlY, 0f, sideY);
+            curvePath.close();
+            canvas.drawPath(curvePath, fillPaint);
+
+            rimPath.reset();
+            rimPath.moveTo(0f, sideY);
+            rimPath.quadTo(w * 0.5f, ctrlY, w, sideY);
+            canvas.drawPath(rimPath, rimPaint);
+        }
     }
 }
