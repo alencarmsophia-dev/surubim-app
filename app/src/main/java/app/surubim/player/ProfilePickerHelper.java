@@ -436,14 +436,13 @@ public class ProfilePickerHelper {
         final Dialog dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dlg.setCancelable(true);
-
-        // Pre-aquece em paralelo os banners verticais + logos oficiais TMDb enquanto o usuario escolhe o perfil
+        // Pré-aquece em background os cartazes limpos e logos oficiais TMDb enquanto escolhe o perfil
         TmdbClient.prewarmProfilePickerCatalogAsync(act);
 
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#05070C"));
 
-        // ==================== CAMADA 1: BACKDROP CINEMA FULL-BLEED (100% DA TELA, ZERO CORTE SECO) ====================
+        // ==================== CAMADA 1: BANNER ATMOSFÉRICO RESPONSIVO (RETRATO / PAISAGEM / TABLET) ====================
         final android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
         final int screenW = dm.widthPixels;
         final int screenH = dm.heightPixels;
@@ -451,6 +450,7 @@ public class ProfilePickerHelper {
         final boolean isLandscape = screenW > screenH;
         final boolean isCompact = !isLandscape && screenWDp < 350f;
         final boolean isTablet = Math.min(screenW, screenH) / Math.max(1f, dm.density) >= 560f;
+        final int bannerH = isLandscape ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(dp(act, 280), Math.round(screenH * 0.64f));
 
         final FrameLayout bannerStage = new FrameLayout(act);
         bannerStage.setClickable(false);
@@ -468,71 +468,56 @@ public class ProfilePickerHelper {
         bannerStage.addView(imgB, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Vinheta atmosférica contínua em GPU (zero faixas/anéis, arte respira em toda a tela)
         final View topBlend = new View(act);
         topBlend.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
+                isLandscape ? GradientDrawable.Orientation.LEFT_RIGHT : GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
-                        Color.parseColor("#CC05070C"),
-                        Color.parseColor("#8C05070C"),
+                        Color.parseColor("#FF05070C"),
+                        Color.parseColor("#F705070C"),
+                        Color.parseColor("#DE05070C"),
+                        Color.parseColor("#9E05070C"),
                         Color.parseColor("#4205070C"),
-                        Color.parseColor("#7505070C"),
-                        Color.parseColor("#E604060A")
+                        Color.parseColor("#0005070C")
                 }
         ));
-        bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (isLandscape) {
+            bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
+                    Math.round(screenW * 0.62f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
+        } else {
+            bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.66f), Gravity.TOP));
+        }
 
         final View botBlend = new View(act);
         botBlend.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
                 new int[]{
-                        Color.parseColor("#F004060A"),
-                        Color.parseColor("#7004060A"),
+                        Color.parseColor("#D804060A"),
+                        Color.parseColor("#6604060A"),
                         Color.parseColor("#0004060A")
                 }
         ));
+        int botH = isLandscape ? Math.round(screenH * 0.30f) : Math.round(bannerH * 0.24f);
         bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(screenH * 0.28f), Gravity.BOTTOM));
+                ViewGroup.LayoutParams.MATCH_PARENT, botH, Gravity.BOTTOM));
 
         root.addView(bannerStage, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.BOTTOM));
 
-        // ==================== CAMADA 2: MODAL FLUTUANTE OBSIDIAN GLASS (ZERO BANDING, ENCAIXE NATURAL) ====================
+        // ==================== CAMADA 2: LAYOUT RESPONSIVO DE PERFIS (320dp A TABLET / PAISAGEM) ====================
         ScrollView contentScroll = new ScrollView(act);
         contentScroll.setFillViewport(true);
         contentScroll.setVerticalScrollBarEnabled(false);
 
-        final FrameLayout modalHost = new FrameLayout(act);
-        int outerSide = dp(act, isLandscape ? 48 : (isCompact ? 16 : 22));
-        int outerTop = isLandscape ? dp(act, 24) : (getStatusBarHeight(act) + dp(act, isCompact ? 26 : 44));
-        modalHost.setPadding(outerSide, outerTop, outerSide, dp(act, 32));
-        contentScroll.addView(modalHost, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
         final LinearLayout content = new LinearLayout(act);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER_HORIZONTAL);
-        int innerSide = dp(act, isCompact ? 16 : 22);
-        content.setPadding(innerSide, dp(act, isCompact ? 26 : 32), innerSide, dp(act, isCompact ? 24 : 30));
+        content.setGravity(isLandscape ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER_HORIZONTAL);
+        int sidePad = dp(act, isLandscape ? 44 : (isCompact ? 14 : 24));
+        int topPad = isLandscape ? dp(act, 24) : (getStatusBarHeight(act) + dp(act, isCompact ? 20 : 36));
+        content.setPadding(sidePad, topPad, sidePad, dp(act, 24));
         content.setAlpha(0f);
-
-        GradientDrawable modalCardBg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.parseColor("#E30C101A"), Color.parseColor("#D9090C14")}
-        );
-        modalCardBg.setCornerRadius(dp(act, 28));
-        modalCardBg.setStroke(dp(act, 1), Color.parseColor("#29FFFFFF"));
-        content.setBackground(modalCardBg);
-        content.setElevation(dp(act, 20));
-        content.setClipToOutline(false);
-
-        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
-                isTablet ? dp(act, 480) : ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                isLandscape ? Gravity.CENTER : Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        modalHost.addView(content, cardLp);
-
+        contentScroll.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(contentScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -665,10 +650,8 @@ public class ProfilePickerHelper {
                     if (editMode[0]) {
                         showEditProfileDialog(act, pr, () -> renderRef[0].run());
                     } else {
+                        dlg.dismiss();
                         showSwitchOverlayAndRun(act, pr, onSelected);
-                        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                            try { if (dlg.isShowing()) dlg.dismiss(); } catch (Exception ignored) {}
-                        }, 90L);
                     }
                 });
 
@@ -1056,7 +1039,10 @@ public class ProfilePickerHelper {
             return;
         }
         String curPid = ProfileManager.getActiveProfileId(act);
-        final boolean isSameProfile = (curPid != null && curPid.equals(target.id));
+        if (curPid != null && curPid.equals(target.id)) {
+            ProfileManager.switchToProfile(act, target.id, onSelected);
+            return;
+        }
         final Dialog overlay = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         overlay.requestWindowFeature(Window.FEATURE_NO_TITLE);
         overlay.setCancelable(false);
@@ -1074,7 +1060,7 @@ public class ProfilePickerHelper {
         box.addView(sView, slp);
 
         TextView tvMsg = new TextView(act);
-        tvMsg.setText(isSameProfile ? ("Preparando " + target.name + "...") : ("Trocando para " + target.name + "..."));
+        tvMsg.setText("Trocando para " + target.name + "...");
         tvMsg.setTextColor(Color.parseColor("#E6EAF2"));
         tvMsg.setTextSize(16);
         tvMsg.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1109,5 +1095,4 @@ public class ProfilePickerHelper {
             } catch (Exception ignored) {}
         }, 620L);
     }
-
 }

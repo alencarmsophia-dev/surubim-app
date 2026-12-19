@@ -3181,6 +3181,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     // ==================== NAVEGAÇÃO ENTRE ABAS (TRANSIÇÃO SUAVE + BUSCA NATIVA) ====================
+    private Runnable pendingTabReveal = null;
+
     private void selectTab(int idx) {
         boolean kids = ProfileManager.isKidsMode(this);
         if (kids && idx == 1) idx = 0;
@@ -3188,18 +3190,50 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         boolean changed = (activeTab != idx);
         activeTab = idx;
         updateDockVisuals();
+
+        if (pendingTabReveal != null) {
+            handler.removeCallbacks(pendingTabReveal);
+            pendingTabReveal = null;
+        }
+
+        // Ao alternar Filmes <-> Séries, limpa o Hero anterior imediatamente para não vazar cartaz antigo
+        if (idx == 2 || idx == 3) {
+            int nextExpType = (idx == 2) ? 1 : 2;
+            if (loadedExpType != nextExpType) {
+                if (ivExpHeroFront != null) { ivExpHeroFront.animate().cancel(); ivExpHeroFront.setImageDrawable(null); }
+                if (ivExpHeroBack != null) ivExpHeroBack.setImageDrawable(null);
+                if (ivExpHeroLogo != null) { ivExpHeroLogo.animate().cancel(); ivExpHeroLogo.setImageDrawable(null); ivExpHeroLogo.setVisibility(View.GONE); }
+                if (tvExpHeroTitle != null) tvExpHeroTitle.setVisibility(View.GONE);
+            }
+        }
+
         homeWrap.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         liveWrap.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
         exploreWrap.setVisibility((idx == 2 || idx == 3) ? View.VISIBLE : View.GONE);
         downloadsWrap.setVisibility(idx == 4 ? View.VISIBLE : View.GONE);
         searchOverlay.setVisibility(idx == 5 ? View.VISIBLE : View.GONE);
 
-        View target = (idx == 0) ? homeWrap : (idx == 1) ? liveWrap : (idx == 2 || idx == 3) ? exploreWrap : (idx == 4) ? downloadsWrap : searchOverlay;
+        final View target = (idx == 0) ? homeWrap : (idx == 1) ? liveWrap : (idx == 2 || idx == 3) ? exploreWrap : (idx == 4) ? downloadsWrap : searchOverlay;
         if (changed && target != null) {
             target.animate().cancel();
-            target.setAlpha(0.25f);
-            target.setTranslationY(dp(10));
-            target.animate().alpha(1f).translationY(0f).setDuration(180).start();
+            if (idx == 0 || idx == 2 || idx == 3) {
+                // Breve respiro em preto (~120ms) + fade cinema suave entre Início, Filmes e Séries
+                target.setAlpha(0f);
+                target.setTranslationY(0f);
+                pendingTabReveal = () -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    target.animate()
+                            .alpha(1f)
+                            .setDuration(240)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                            .start();
+                };
+                handler.postDelayed(pendingTabReveal, 120L);
+            } else {
+                target.setAlpha(0.25f);
+                target.setTranslationY(dp(10));
+                target.animate().alpha(1f).translationY(0f).setDuration(180).start();
+            }
         }
 
         if (idx == 1) {
