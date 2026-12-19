@@ -1091,19 +1091,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private static final Pattern PREFIX_CLEAN_RE = Pattern.compile(
-            "^(?:\[(?:BR|PT|EN|US|ES|IN|ALB|LAT|4K|HD|FHD|DUB|LEG|NAC|MULTI[^\]]*)\]\s*|(?i:(?:ALB|BR|PT|IN|US|UK|ES|FR|DE|IT|MX|AR|CL|CO|LAT|NAC|4K|HD|FHD|VOD|CINE|FILME|SERIE))\s*[-:|]\s*)+");
+            "^(?:\\[(?:BR|PT|EN|US|ES|IN|ALB|LAT|4K|HD|FHD|DUB|LEG|NAC|MULTI[^\\]]*)\\]\\s*|(?i:(?:ALB|BR|PT|IN|US|UK|ES|FR|DE|IT|MX|AR|CL|CO|LAT|NAC|4K|HD|FHD|VOD|CINE|FILME|SERIE))\\s*[-:|]\\s*)+");
     private static final Pattern TRAILING_TAG_RE = Pattern.compile(
-            "\s*(?:\[[^\]]*\]|\((?:19|20)\d{2}\)|\b(?:MULTI[-\s]?AUDIO|DUBLADO|LEGENDADO|4K|UHD|FHD|HDR|CAM|HDTS)\b)\s*",
+            "\\s*(?:\\[[^\\]]*\\]|\\((?:19|20)\\d{2}\\)|\\b(?:MULTI[-\\s]?AUDIO|DUBLADO|LEGENDADO|4K|UHD|FHD|HDR|CAM|HDTS)\\b)\\s*",
             Pattern.CASE_INSENSITIVE);
-    private static final Pattern YEAR_IN_TITLE_RE = Pattern.compile("\b((?:19|20)\d{2})\b");
+    private static final Pattern YEAR_IN_TITLE_RE = Pattern.compile("\\b((?:19|20)\\d{2})\\b");
 
     private static String cleanDisplayTitle(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
         if (s.isEmpty()) return "";
         String cleaned = PREFIX_CLEAN_RE.matcher(s).replaceFirst("").trim();
-        cleaned = TRAILING_TAG_RE.matcher(cleaned).replaceAll(" ").replaceAll("\s{2,}", " ").trim();
-        cleaned = cleaned.replaceAll("[\-:|]+$", "").trim();
+        cleaned = TRAILING_TAG_RE.matcher(cleaned).replaceAll(" ").replaceAll("\\s{2,}", " ").trim();
+        cleaned = cleaned.replaceAll("[\\-:|]+$", "").trim();
         return cleaned.isEmpty() ? s : cleaned;
     }
 
