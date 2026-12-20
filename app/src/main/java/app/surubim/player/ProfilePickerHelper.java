@@ -61,7 +61,7 @@ import java.util.Map;
 public class ProfilePickerHelper {
 
     private static final String PREF_BANNERS = "surubim_profile_banners";
-    private static final String KEY_URLS = "urls_hd_rel_json";
+    private static final String KEY_URLS = "urls_hd_v7_portrait_json";
     private static final String KEY_TS = "urls_ts";
     private static final long BANNER_TTL_MS = 12L * 60L * 60L * 1000L;
     private static final String[] TMDB_KEYS = {
@@ -350,11 +350,18 @@ public class ProfilePickerHelper {
                                 if (dateRaw == null || dateRaw.length() < 10) continue;
                                 if (dateRaw.substring(0, 10).compareTo(todayStr) > 0) continue;
                                 if (item.optInt("vote_count", 0) < 25) continue;
+                                boolean isPortraitDevice = ctx != null
+                                        && ctx.getResources().getDisplayMetrics().heightPixels
+                                        > ctx.getResources().getDisplayMetrics().widthPixels;
+                                String ppImg = item.optString("poster_path", "");
                                 String bp = item.optString("backdrop_path", "");
-                                if (bp != null && !bp.isEmpty() && !"null".equals(bp)) {
-                                    String fullUrl = "https://image.tmdb.org/t/p/w1280" + bp;
-                                    if (!fetched.contains(fullUrl)) fetched.add(fullUrl);
+                                String fullUrl = null;
+                                if (isPortraitDevice && ppImg != null && !ppImg.isEmpty() && !"null".equals(ppImg)) {
+                                    fullUrl = "https://image.tmdb.org/t/p/w780" + ppImg;
+                                } else if (bp != null && !bp.isEmpty() && !"null".equals(bp)) {
+                                    fullUrl = "https://image.tmdb.org/t/p/w1280" + bp;
                                 }
+                                if (fullUrl != null && !fetched.contains(fullUrl)) fetched.add(fullUrl);
                             }
                         }
                     } else {
@@ -405,7 +412,8 @@ public class ProfilePickerHelper {
     private static void applyEdgeToEdgeWindow(Dialog dlg) {
         Window w = dlg.getWindow();
         if (w == null) return;
-        w.setBackgroundDrawable(new ColorDrawable(Color.parseColor("#05070C")));
+        w.setFormat(android.graphics.PixelFormat.RGBA_8888);
+        w.setBackgroundDrawable(new ColorDrawable(Color.parseColor("#000000")));
         w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
@@ -440,7 +448,7 @@ public class ProfilePickerHelper {
         TmdbClient.prewarmProfilePickerCatalogAsync(act);
 
         final FrameLayout root = new FrameLayout(act);
-        root.setBackgroundColor(Color.parseColor("#05070C"));
+        root.setBackgroundColor(Color.parseColor("#000000"));
 
         // ==================== CAMADA 1: BANNER ATMOSFÉRICO RESPONSIVO (RETRATO / PAISAGEM / TABLET) ====================
         final android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
@@ -469,17 +477,19 @@ public class ProfilePickerHelper {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         final View topBlend = new View(act);
-        topBlend.setBackground(new GradientDrawable(
+        GradientDrawable topGd = new GradientDrawable(
                 isLandscape ? GradientDrawable.Orientation.LEFT_RIGHT : GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
-                        Color.parseColor("#FF05070C"),
-                        Color.parseColor("#F705070C"),
-                        Color.parseColor("#DE05070C"),
-                        Color.parseColor("#9E05070C"),
-                        Color.parseColor("#4205070C"),
-                        Color.parseColor("#0005070C")
+                        Color.parseColor("#FF000000"),
+                        Color.parseColor("#F2000000"),
+                        Color.parseColor("#CC000000"),
+                        Color.parseColor("#8A000000"),
+                        Color.parseColor("#38000000"),
+                        Color.parseColor("#00000000")
                 }
-        ));
+        );
+        topGd.setDither(true);
+        topBlend.setBackground(topGd);
         if (isLandscape) {
             bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
                     Math.round(screenW * 0.62f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
@@ -489,14 +499,16 @@ public class ProfilePickerHelper {
         }
 
         final View botBlend = new View(act);
-        botBlend.setBackground(new GradientDrawable(
+        GradientDrawable botGd = new GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
                 new int[]{
-                        Color.parseColor("#D804060A"),
-                        Color.parseColor("#6604060A"),
-                        Color.parseColor("#0004060A")
+                        Color.parseColor("#E6000000"),
+                        Color.parseColor("#66000000"),
+                        Color.parseColor("#00000000")
                 }
-        ));
+        );
+        botGd.setDither(true);
+        botBlend.setBackground(botGd);
         int botH = isLandscape ? Math.round(screenH * 0.30f) : Math.round(bannerH * 0.24f);
         bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, botH, Gravity.BOTTOM));

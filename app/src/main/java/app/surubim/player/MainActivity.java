@@ -676,7 +676,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         hero.addView(ivHeroFront, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         View botFade = new View(this);
-        botFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        botFade.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{Color.TRANSPARENT, Color.parseColor("#6607090E"), Color.parseColor("#DB07090E"), Color.parseColor("#F507090E")}));
         hero.addView(botFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260), Gravity.BOTTOM));
 
@@ -2284,7 +2284,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         hero.addView(ivExpHeroFront, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         View botFade = new View(this);
-        botFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        botFade.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{Color.TRANSPARENT, Color.parseColor("#6607090E"), Color.parseColor("#DB07090E"), Color.parseColor("#F507090E")}));
         hero.addView(botFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260), Gravity.BOTTOM));
 
@@ -2481,7 +2481,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void applyExpAmbientColor(int topColor) {
         if (expAmbientBg == null) return;
         int midColor = Color.argb(210, Color.red(topColor) / 2, Color.green(topColor) / 2, Color.blue(topColor) / 2);
-        expAmbientBg.setBackground(new GradientDrawable(
+        expAmbientBg.setBackground(ditheredGrad(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{topColor, midColor, Color.parseColor("#07090E")}));
     }
@@ -3895,7 +3895,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             card.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             View sc = new View(MainActivity.this);
-            sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            sc.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{Color.TRANSPARENT, Color.parseColor("#CC07090E"), Color.parseColor("#F507090E")}));
             card.addView(sc, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62), Gravity.BOTTOM));
 
@@ -4002,7 +4002,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             card.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             View sc = new View(MainActivity.this);
-            sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            sc.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{Color.TRANSPARENT, Color.parseColor("#CC07090E"), Color.parseColor("#F507090E")}));
             card.addView(sc, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58), Gravity.BOTTOM));
 
@@ -4198,10 +4198,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
     }
 
+    private static GradientDrawable ditheredGrad(GradientDrawable.Orientation o, int[] colors) {
+        GradientDrawable gd = new GradientDrawable(o, colors);
+        gd.setDither(true);
+        return gd;
+    }
+
     private void applyAmbientColor(int topColor) {
         if (homeAmbientBg == null) return;
         int midColor = Color.argb(210, Color.red(topColor) / 2, Color.green(topColor) / 2, Color.blue(topColor) / 2);
-        homeAmbientBg.setBackground(new GradientDrawable(
+        homeAmbientBg.setBackground(ditheredGrad(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{topColor, midColor, Color.parseColor("#07090E")}));
     }

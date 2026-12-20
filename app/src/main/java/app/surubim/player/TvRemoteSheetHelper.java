@@ -253,7 +253,7 @@ public class TvRemoteSheetHelper {
         final Dialog dlg = makeDialog(act);
         LinearLayout card = makeCard(act);
 
-        card.addView(makeEyebrow(act, "CONECTAR TV  ·  WI-FI LOCAL (R$ 0)"));
+        card.addView(makeEyebrow(act, "CONECTAR TV  ·  WI-FI LOCAL"));
 
         TextView tvTitle = new TextView(act);
         tvTitle.setText("Adicionar Fire TV na rede local");
@@ -376,7 +376,7 @@ public class TvRemoteSheetHelper {
         et.setInputType(inputType);
         et.setPadding(dp(act, 14), dp(act, 12), dp(act, 14), dp(act, 12));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#0D1322"));
+        bg.setColor(Color.parseColor("#111217"));
         bg.setCornerRadius(dp(act, 10));
         bg.setStroke(dp(act, 1), Color.parseColor("#2A354B"));
         et.setBackground(bg);
