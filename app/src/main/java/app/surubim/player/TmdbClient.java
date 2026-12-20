@@ -1022,6 +1022,9 @@ public class TmdbClient {
                     if (it == null) continue;
                     CatalogDb.TmdbEntry entry = queryTmdbSync(app, it.type, it.name, it.grp);
                     HeroArt art = prewarmHeroArtSync(app, it.type, it.name);
+                    if (entry != null && entry.backdrop != null && entry.backdrop.startsWith("http")) {
+                        loader.prefetchHeroSync(entry.backdrop);
+                    }
                     if (art == null || !art.isTextless || art.artworkUrl == null) {
                         String vUrl = toHeroVerticalUrl(entry, it.logo);
                         if (vUrl != null && vUrl.startsWith("http")) loader.prefetchHeroSync(vUrl);
@@ -1030,6 +1033,99 @@ public class TmdbClient {
             } catch (Exception ignored) {
             } finally {
                 PICKER_PREWARM_RUNNING.set(false);
+            }
+        });
+    }
+
+
+    /**
+     * Pre-aquece sincrono (backdrop 16:9 HD + logo PNG oficial + metadados TMDB) para os primeiros
+     * itens do Top 10 Filmes e Top 10 Series ainda na entrada do app, garantindo abertura em 0ms.
+     */
+    public static void prewarmTop10Sync(final Context ctx,
+                                        final List<CatalogDb.Item> top10Movies,
+                                        final List<CatalogDb.Item> top10Series,
+                                        final int countPerRail,
+                                        final long maxWaitMs) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        final List<CatalogDb.Item> targets = new ArrayList<>();
+        if (top10Movies != null) {
+            for (int i = 0; i < Math.min(countPerRail, top10Movies.size()); i++) {
+                if (top10Movies.get(i) != null) targets.add(top10Movies.get(i));
+            }
+        }
+        if (top10Series != null) {
+            for (int i = 0; i < Math.min(countPerRail, top10Series.size()); i++) {
+                if (top10Series.get(i) != null) targets.add(top10Series.get(i));
+            }
+        }
+        if (targets.isEmpty()) return;
+
+        final CountDownLatch latch = new CountDownLatch(targets.size());
+        final ImageLoader loader = ImageLoader.get(app);
+        for (final CatalogDb.Item it : targets) {
+            ExecutorService pool = (it.type == 2) ? EXEC_SERIES : EXEC;
+            pool.execute(() -> {
+                try {
+                    CatalogDb.TmdbEntry entry = queryTmdbSync(app, it.type, it.name, it.grp);
+                    if (entry != null && entry.backdrop != null && entry.backdrop.startsWith("http")) {
+                        loader.prefetchHeroSync(entry.backdrop);
+                    }
+                    HeroArt art = prewarmHeroArtSync(app, it.type, it.name);
+                    if (art != null && art.logoUrl != null && art.logoUrl.startsWith("http")) {
+                        loader.prefetchHeroSync(art.logoUrl);
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    latch.countDown();
+                }
+            });
+        }
+        try {
+            latch.await(Math.max(500L, maxWaitMs), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Pre-aquece em background (sem travar UI) os demais cards (#4..#10) do Top 10 Filmes e Series
+     * para que deslizar o carrossel seja 100% instantaneo.
+     */
+    public static void prewarmTop10RemainingAsync(final Context ctx,
+                                                  final List<CatalogDb.Item> top10Movies,
+                                                  final List<CatalogDb.Item> top10Series,
+                                                  final int startIdx) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        final List<CatalogDb.Item> rest = new ArrayList<>();
+        if (top10Movies != null) {
+            for (int i = startIdx; i < top10Movies.size(); i++) {
+                if (top10Movies.get(i) != null) rest.add(top10Movies.get(i));
+            }
+        }
+        if (top10Series != null) {
+            for (int i = startIdx; i < top10Series.size(); i++) {
+                if (top10Series.get(i) != null) rest.add(top10Series.get(i));
+            }
+        }
+        if (rest.isEmpty()) return;
+
+        PREWARM_EXEC.execute(() -> {
+            ImageLoader loader = ImageLoader.get(app);
+            for (CatalogDb.Item it : rest) {
+                try {
+                    CatalogDb.TmdbEntry entry = queryTmdbSync(app, it.type, it.name, it.grp);
+                    if (entry != null && entry.backdrop != null && entry.backdrop.startsWith("http")) {
+                        loader.prefetchHeroSync(entry.backdrop);
+                    }
+                    HeroArt art = prewarmHeroArtSync(app, it.type, it.name);
+                    if (art != null && art.logoUrl != null && art.logoUrl.startsWith("http")) {
+                        loader.prefetchHeroSync(art.logoUrl);
+                    }
+                } catch (Exception ignored) {
+                }
             }
         });
     }

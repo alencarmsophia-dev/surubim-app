@@ -979,8 +979,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             collectPrewarmSplit(series, 4, priorityCards, deferredCards);
             collectPrewarmSplit(favs, 0, priorityCards, deferredCards);
 
-            // Pré-aquecimento estratégico na entrada (banners HD do Hero + capas visíveis da Home)
+            // Pré-aquecimento estratégico na entrada (banners HD do Hero + capas visíveis + Top 10 16:9 com logo TMDB)
             TmdbClient.prewarmHomeSync(this, heroes, priorityCards, deferredCards, startupCurtainDismissed ? 1200L : 5500L);
+            TmdbClient.prewarmTop10Sync(this, top10Movies, top10Series, 3, startupCurtainDismissed ? 800L : 2400L);
+            TmdbClient.prewarmTop10RemainingAsync(this, top10Movies, top10Series, 3);
 
             final List<CatalogDb.Item> finalMovies = movies;
             final List<CatalogDb.Item> finalSeries = series;
@@ -1265,11 +1267,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         RecyclerView rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
-        rv.setPadding(dp(12), 0, dp(12), dp(4));
         rv.setClipToPadding(false);
-        rv.setAdapter(new RailAdapter(items, ranked));
-        homeRailsBox.addView(rv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
+        if (ranked) {
+            rv.setPadding(dp(12), 0, dp(24), dp(8));
+            rv.setAdapter(new Top10ShowcaseAdapter(items));
+            new androidx.recyclerview.widget.LinearSnapHelper().attachToRecyclerView(rv);
+            homeRailsBox.addView(rv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            rv.setPadding(dp(12), 0, dp(12), dp(4));
+            rv.setAdapter(new RailAdapter(items, false));
+            homeRailsBox.addView(rv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
+        }
     }
 
     private void addLiveHomeRail(String title, List<CatalogDb.Item> items) {
@@ -2752,6 +2762,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             if (!cont.isEmpty()) rails.add(new GenreRailData("Continuar assistindo", cont, false));
 
             if (!top10.isEmpty()) {
+                if (type == 1) TmdbClient.prewarmTop10RemainingAsync(this, top10, null, 0);
+                else TmdbClient.prewarmTop10RemainingAsync(this, null, top10, 0);
                 rails.add(new GenreRailData(type == 1 ? "Top 10 Filmes em Alta" : "Top 10 Séries em Alta", top10, true));
             }
 
@@ -2816,11 +2828,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         RecyclerView rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
-        rv.setPadding(dp(12), 0, dp(12), dp(4));
         rv.setClipToPadding(false);
-        rv.setAdapter(new RailAdapter(items, ranked));
-        targetBox.addView(rv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
+        if (ranked) {
+            rv.setPadding(dp(12), 0, dp(24), dp(8));
+            rv.setAdapter(new Top10ShowcaseAdapter(items));
+            new androidx.recyclerview.widget.LinearSnapHelper().attachToRecyclerView(rv);
+            targetBox.addView(rv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            rv.setPadding(dp(12), 0, dp(12), dp(4));
+            rv.setAdapter(new RailAdapter(items, false));
+            targetBox.addView(rv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
+        }
     }
 
     // ==================== 4. DOWNLOADS OFFLINE ====================
@@ -3919,6 +3939,331 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         @Override
         public int getItemCount() { return downloadList.size(); }
+    }
+
+
+    // 4A. Número gigante vazado com contorno (estilo cinema Prime Video) para o Top 10
+    private static class OutlinedRankView extends View {
+        private final android.graphics.Paint fillPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint strokePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private String rankText = "1";
+        private final float density;
+
+        OutlinedRankView(Context ctx, boolean kidsMode) {
+            super(ctx);
+            this.density = ctx.getResources().getDisplayMetrics().density;
+            Typeface tf = Typeface.create("sans-serif-black", Typeface.BOLD);
+
+            fillPaint.setTypeface(tf);
+            fillPaint.setStyle(android.graphics.Paint.Style.FILL);
+            fillPaint.setColor(Color.parseColor("#06070B"));
+            fillPaint.setTextAlign(android.graphics.Paint.Align.LEFT);
+
+            strokePaint.setTypeface(tf);
+            strokePaint.setStyle(android.graphics.Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(2.4f * density);
+            strokePaint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            strokePaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            strokePaint.setColor(kidsMode ? Color.parseColor("#38BDF8") : Color.parseColor("#EEF1F7"));
+            strokePaint.setTextAlign(android.graphics.Paint.Align.LEFT);
+        }
+
+        void setRank(int rank) {
+            this.rankText = String.valueOf(rank);
+            float spSize = (rank >= 10) ? 76f : 96f;
+            float px = spSize * density;
+            fillPaint.setTextSize(px);
+            strokePaint.setTextSize(px);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            if (rankText == null || rankText.isEmpty()) return;
+            android.graphics.Rect bounds = new android.graphics.Rect();
+            strokePaint.getTextBounds(rankText, 0, rankText.length(), bounds);
+            float x = 3f * density;
+            float y = getHeight() - (6f * density);
+            canvas.drawText(rankText, x, y, strokePaint);
+            canvas.drawText(rankText, x, y, fillPaint);
+        }
+    }
+
+    // 4B. Carrossel Top 10 Cinema 16:9 (número gigante vazado por trás + backdrop HD + logo PNG oficial TMDB)
+    private class Top10ShowcaseAdapter extends RecyclerView.Adapter<Top10ShowcaseAdapter.VH> {
+        private final List<CatalogDb.Item> data;
+        private final int cardW;
+        private final int cardH;
+        private final int rankPeek;
+        private final boolean kidsMode;
+
+        Top10ShowcaseAdapter(List<CatalogDb.Item> data) {
+            this.data = data;
+            this.kidsMode = ProfileManager.isKidsMode(MainActivity.this);
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            this.rankPeek = dp(38);
+            this.cardW = Math.min(dp(304), Math.max(dp(248), (int) (screenW * 0.76f)));
+            this.cardH = (int) (this.cardW * 9f / 16f);
+        }
+
+        class VH extends RecyclerView.ViewHolder {
+            OutlinedRankView rankView;
+            ImageView ivBackdrop, ivLogo;
+            TextView tvTitleFallback, tvPillType, tvPillRating, tvMeta;
+            String bindKey;
+
+            VH(View v, OutlinedRankView rankView, ImageView ivBackdrop, ImageView ivLogo,
+               TextView tvTitleFallback, TextView tvPillType, TextView tvPillRating, TextView tvMeta) {
+                super(v);
+                this.rankView = rankView;
+                this.ivBackdrop = ivBackdrop;
+                this.ivLogo = ivLogo;
+                this.tvTitleFallback = tvTitleFallback;
+                this.tvPillType = tvPillType;
+                this.tvPillRating = tvPillRating;
+                this.tvMeta = tvMeta;
+            }
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            FrameLayout root = new FrameLayout(MainActivity.this);
+            root.setClipChildren(false);
+            root.setClipToPadding(false);
+            RecyclerView.LayoutParams rlp = new RecyclerView.LayoutParams(
+                    cardW + rankPeek, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(dp(2), 0, dp(10), 0);
+            root.setLayoutParams(rlp);
+
+            // Camada 1 (trás/esquerda): Número gigante vazado parcialmente atrás do card 16:9
+            OutlinedRankView rankView = new OutlinedRankView(MainActivity.this, kidsMode);
+            FrameLayout.LayoutParams numLp = new FrameLayout.LayoutParams(dp(74), dp(112), Gravity.TOP | Gravity.START);
+            numLp.topMargin = Math.max(0, cardH - dp(108));
+            numLp.leftMargin = 0;
+            root.addView(rankView, numLp);
+
+            // Camada 2 (frente/direita): Card 16:9 + barra de metadados abaixo
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            colLp.leftMargin = rankPeek;
+            root.addView(col, colLp);
+
+            FrameLayout card = new FrameLayout(MainActivity.this);
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(Color.parseColor("#111217"));
+            cardBg.setCornerRadius(dp(14));
+            cardBg.setStroke(dp(1), Color.parseColor("#22FFFFFF"));
+            card.setBackground(cardBg);
+            card.setClipToOutline(true);
+            card.setElevation(dp(4));
+
+            ImageView ivBackdrop = new ImageView(MainActivity.this);
+            ivBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            card.addView(ivBackdrop, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            // Scrim suave inferior para destacar a logo oficial da TMDB
+            View scrim = new View(MainActivity.this);
+            scrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.TRANSPARENT, Color.parseColor("#3806070B"), Color.parseColor("#D406070B")}));
+            card.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (cardH * 0.65f), Gravity.BOTTOM));
+
+            // Logo PNG oficial da TMDB centralizada na parte inferior do card
+            ImageView ivLogo = new ImageView(MainActivity.this);
+            ivLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            ivLogo.setVisibility(View.GONE);
+            FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams((int) (cardW * 0.72f), dp(58), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            logoLp.bottomMargin = dp(12);
+            card.addView(ivLogo, logoLp);
+
+            // Fallback tipográfico elegante (só aparece se não houver logo PNG na TMDB)
+            TextView tvTitleFallback = new TextView(MainActivity.this);
+            tvTitleFallback.setTextColor(Color.WHITE);
+            tvTitleFallback.setTextSize(17f);
+            tvTitleFallback.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
+            tvTitleFallback.setGravity(Gravity.CENTER);
+            tvTitleFallback.setMaxLines(2);
+            tvTitleFallback.setEllipsize(TextUtils.TruncateAt.END);
+            tvTitleFallback.setShadowLayer(dp(4), 0, dp(2), Color.parseColor("#CC000000"));
+            tvTitleFallback.setPadding(dp(14), 0, dp(14), dp(14));
+            card.addView(tvTitleFallback, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+            // Selo minimalista "S" no canto inferior direito
+            TextView tvBrand = new TextView(MainActivity.this);
+            tvBrand.setText("SURUBIM");
+            tvBrand.setTextColor(Color.parseColor("#CCFFFFFF"));
+            tvBrand.setTextSize(8.5f);
+            tvBrand.setLetterSpacing(0.12f);
+            tvBrand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            FrameLayout.LayoutParams brLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+            brLp.topMargin = dp(9);
+            brLp.rightMargin = dp(11);
+            card.addView(tvBrand, brLp);
+
+            col.addView(card, new LinearLayout.LayoutParams(cardW, cardH));
+
+            // Linha de metadados abaixo do card (alinhada à esquerda do card)
+            LinearLayout metaRow = new LinearLayout(MainActivity.this);
+            metaRow.setOrientation(LinearLayout.HORIZONTAL);
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = dp(9);
+            col.addView(metaRow, mlp);
+
+            TextView tvPillType = new TextView(MainActivity.this);
+            tvPillType.setTextColor(Color.parseColor("#0B0C10"));
+            tvPillType.setTextSize(9.5f);
+            tvPillType.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tvPillType.setLetterSpacing(0.04f);
+            GradientDrawable pillWhite = new GradientDrawable();
+            pillWhite.setColor(Color.WHITE);
+            pillWhite.setCornerRadius(dp(4));
+            tvPillType.setBackground(pillWhite);
+            tvPillType.setPadding(dp(6), dp(2), dp(6), dp(2));
+            metaRow.addView(tvPillType);
+
+            TextView tvPillRating = new TextView(MainActivity.this);
+            tvPillRating.setTextColor(Color.parseColor("#E5B853"));
+            tvPillRating.setTextSize(10.5f);
+            tvPillRating.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            GradientDrawable pillGold = new GradientDrawable();
+            pillGold.setColor(Color.parseColor("#1FE5B853"));
+            pillGold.setStroke(dp(1), Color.parseColor("#44E5B853"));
+            pillGold.setCornerRadius(dp(4));
+            tvPillRating.setBackground(pillGold);
+            tvPillRating.setPadding(dp(6), dp(2), dp(6), dp(2));
+            LinearLayout.LayoutParams ratLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ratLp.leftMargin = dp(6);
+            tvPillRating.setVisibility(View.GONE);
+            metaRow.addView(tvPillRating, ratLp);
+
+            TextView tvMeta = new TextView(MainActivity.this);
+            tvMeta.setTextColor(Color.parseColor("#B4BCCB"));
+            tvMeta.setTextSize(11.5f);
+            tvMeta.setMaxLines(1);
+            tvMeta.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams txLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            txLp.leftMargin = dp(8);
+            metaRow.addView(tvMeta, txLp);
+
+            // Micro-animação tátil ao tocar
+            card.setOnTouchListener((v, ev) -> {
+                int act = ev.getActionMasked();
+                if (act == android.view.MotionEvent.ACTION_DOWN) {
+                    v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(80).start();
+                } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+                }
+                return false;
+            });
+
+            return new VH(root, rankView, ivBackdrop, ivLogo, tvTitleFallback, tvPillType, tvPillRating, tvMeta);
+        }
+
+        private void applyMetaRow(VH h, CatalogDb.Item it, CatalogDb.TmdbEntry entry) {
+            boolean isSeries = (it.type == 2);
+            String year = (entry != null && entry.year != null) ? entry.year.trim() : "";
+            boolean isNew = year.startsWith("2025") || year.startsWith("2026") || year.startsWith("2027");
+            h.tvPillType.setText(isNew ? (isSeries ? "NOVA SÉRIE" : "NOVO FILME") : (isSeries ? "SÉRIE" : "FILME"));
+
+            String rating = (entry != null && entry.rating != null) ? entry.rating.trim() : "";
+            if (!rating.isEmpty() && !"0.0".equals(rating)) {
+                h.tvPillRating.setText("★ " + rating);
+                h.tvPillRating.setVisibility(View.VISIBLE);
+            } else {
+                h.tvPillRating.setVisibility(View.GONE);
+            }
+
+            StringBuilder meta = new StringBuilder();
+            if (!year.isEmpty()) meta.append(year);
+            String rt = (entry != null && entry.runtime != null) ? entry.runtime.trim() : "";
+            if (!rt.isEmpty()) {
+                if (meta.length() > 0) meta.append(" · ");
+                meta.append(rt);
+            } else if (it.grp != null && !it.grp.trim().isEmpty()) {
+                String cleanGrp = it.grp.replaceAll("(?i)^(filmes|séries|series|vod)\\s*[|\\-:\\u2022]\\s*", "").trim();
+                if (!cleanGrp.isEmpty() && cleanGrp.length() <= 24) {
+                    if (meta.length() > 0) meta.append(" · ");
+                    meta.append(cleanGrp);
+                }
+            }
+            h.tvMeta.setText(meta.length() > 0 ? meta.toString() : "Em alta no SURUBIM");
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH h, int pos) {
+            final CatalogDb.Item it = data.get(pos);
+            final String key = it.type + ":" + it.name + ":" + pos;
+            h.bindKey = key;
+            h.rankView.setRank(pos + 1);
+
+            final String displayTitle = cleanDisplayTitle(it.name);
+            h.tvTitleFallback.setText(displayTitle);
+            h.tvTitleFallback.setVisibility(View.VISIBLE);
+            h.ivLogo.setImageDrawable(null);
+            h.ivLogo.setVisibility(View.GONE);
+
+            // 1. Backdrop 16:9 HD (fast-path 0ms da RAM -> TMDB)
+            CatalogDb.TmdbEntry cached = TmdbClient.getCachedEntry(MainActivity.this, it.type, it.name, it.grp);
+            if (cached != null && cached.backdrop != null && cached.backdrop.startsWith("http")) {
+                android.graphics.Bitmap cachedBd = ImageLoader.get(MainActivity.this).getCachedHero(cached.backdrop);
+                if (cachedBd != null && !cachedBd.isRecycled()) {
+                    h.ivBackdrop.setImageBitmap(cachedBd);
+                } else {
+                    ImageLoader.get(MainActivity.this).loadHero(cached.backdrop, h.ivBackdrop);
+                }
+            } else {
+                TmdbClient.loadCardBackdrop(MainActivity.this, it.type, it.name, it.grp, it.logo, h.ivBackdrop);
+            }
+
+            // 2. Metadados abaixo do card (fast-path 0ms -> async TMDB)
+            applyMetaRow(h, it, cached);
+            if (cached == null) {
+                TmdbClient.fetchDetails(MainActivity.this, it.type, it.name, it.grp, entry -> {
+                    if (entry != null && key.equals(h.bindKey)) {
+                        applyMetaRow(h, it, entry);
+                    }
+                });
+            }
+
+            // 3. Logo PNG oficial da TMDB (fast-path 0ms da RAM -> async TMDB)
+            String cachedLogoUrl = TmdbClient.getCachedLogoUrl(it.type, it.name);
+            if (cachedLogoUrl != null && cachedLogoUrl.startsWith("http")) {
+                android.graphics.Bitmap bmp = ImageLoader.get(MainActivity.this).getCachedHero(cachedLogoUrl);
+                if (bmp != null && !bmp.isRecycled()) {
+                    h.ivLogo.setImageBitmap(bmp);
+                    h.ivLogo.setVisibility(View.VISIBLE);
+                    h.tvTitleFallback.setVisibility(View.GONE);
+                } else {
+                    ImageLoader.get(MainActivity.this).loadHeroWithCallback(cachedLogoUrl, loaded -> {
+                        if (loaded != null && !loaded.isRecycled() && key.equals(h.bindKey)) {
+                            h.ivLogo.setImageBitmap(loaded);
+                            h.ivLogo.setVisibility(View.VISIBLE);
+                            h.tvTitleFallback.setVisibility(View.GONE);
+                        }
+                    });
+                }
+            } else {
+                TmdbClient.fetchTitleLogo(MainActivity.this, it.type, it.name, it.grp, logoUrl -> {
+                    if (logoUrl != null && logoUrl.startsWith("http") && key.equals(h.bindKey)) {
+                        ImageLoader.get(MainActivity.this).loadHeroWithCallback(logoUrl, loaded -> {
+                            if (loaded != null && !loaded.isRecycled() && key.equals(h.bindKey)) {
+                                h.ivLogo.setImageBitmap(loaded);
+                                h.ivLogo.setVisibility(View.VISIBLE);
+                                h.tvTitleFallback.setVisibility(View.GONE);
+                            }
+                        });
+                    }
+                });
+            }
+
+            h.itemView.setOnClickListener(v -> openItem(it));
+        }
+
+        @Override
+        public int getItemCount() { return data.size(); }
     }
 
     // 4. Carrossel Horizontal (Início + Top 10)
