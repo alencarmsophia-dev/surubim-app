@@ -11,7 +11,6 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -149,11 +148,7 @@ public class SettingsActivity extends AppCompatActivity {
         btnBack.setColorFilter(Color.WHITE);
         btnBack.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         btnBack.setPadding(dp(10), dp(10), dp(10), dp(10));
-        GradientDrawable mask = new GradientDrawable();
-        mask.setShape(GradientDrawable.OVAL);
-        mask.setColor(Color.WHITE);
-        btnBack.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(Color.parseColor("#2AFFFFFF")), null, mask));
+        btnBack.setBackground(null);
         btnBack.setOnClickListener(v -> finish());
         top.addView(btnBack, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
@@ -217,8 +212,7 @@ public class SettingsActivity extends AppCompatActivity {
         GradientDrawable pillBg = new GradientDrawable();
         pillBg.setColor(Color.parseColor("#1D1F26"));
         pillBg.setCornerRadius(dp(10));
-        btnManage.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(Color.parseColor("#33FFFFFF")), pillBg, null));
+        btnManage.setBackground(pillBg);
         btnManage.setOnClickListener(v -> ProfilePickerHelper.showPickerDialog(this, () -> {
             if (!isFinishing() && !isDestroyed()) {
                 renderHubProfiles();
@@ -546,8 +540,7 @@ public class SettingsActivity extends AppCompatActivity {
         GradientDrawable bbg = new GradientDrawable();
         bbg.setColor(Color.WHITE);
         bbg.setCornerRadius(dp(12));
-        btnAct.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(Color.parseColor("#33000000")), bbg, null));
+        btnAct.setBackground(bbg);
         btnAct.setOnClickListener(v -> {
             String code = etCode.getText().toString().replaceAll("\\D", "").trim();
             if (code.length() != 6) {
@@ -584,8 +577,7 @@ public class SettingsActivity extends AppCompatActivity {
         row.setPadding(dp(22), dp(14), dp(20), dp(14));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(Color.parseColor("#1FFFFFFF")), null, null));
+        row.setBackground(null);
         row.setOnClickListener(click);
 
         TextView tv = new TextView(this);
@@ -731,8 +723,7 @@ public class SettingsActivity extends AppCompatActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(dp(54));
             row.setPadding(dp(22), dp(12), dp(22), dp(12));
-            row.setBackground(new RippleDrawable(
-                    ColorStateList.valueOf(Color.parseColor("#1FFFFFFF")), null, null));
+            row.setBackground(null);
             row.setOnClickListener(v -> {
                 dlg.dismiss();
                 if (cb != null) cb.onPick(idx);
