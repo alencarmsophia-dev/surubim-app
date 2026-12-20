@@ -468,7 +468,8 @@ public class ProfileEditActivity extends AppCompatActivity {
         backdrop.addView(sheet, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         dlg.setContentView(backdrop);
-        dlg.show();
+        if (isFinishing() || isDestroyed()) return;
+        try { dlg.show(); } catch (Throwable ignored) {}
     }
 
     private String currentNameText() {

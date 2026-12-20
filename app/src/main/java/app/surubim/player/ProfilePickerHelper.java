@@ -342,7 +342,18 @@ public class ProfilePickerHelper {
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = sample;
             opts.inPreferredConfig = config;
-            return BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            try {
+                return BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            } catch (OutOfMemoryError oom) {
+                try {
+                    BitmapFactory.Options fb = new BitmapFactory.Options();
+                    fb.inSampleSize = Math.max(2, sample * 2);
+                    fb.inPreferredConfig = Bitmap.Config.RGB_565;
+                    return BitmapFactory.decodeFile(file.getAbsolutePath(), fb);
+                } catch (Throwable ignored2) {
+                    return null;
+                }
+            }
         } catch (Throwable ignored) {
             return null;
         }
@@ -1466,7 +1477,8 @@ public class ProfilePickerHelper {
 
         dlg.setContentView(root);
         applyEdgeToEdgeWindow(dlg);
-        dlg.show();
+        if (act.isFinishing() || act.isDestroyed()) return;
+        try { dlg.show(); } catch (Throwable ignored) { return; }
         renderRef[0].run();
 
         // Revelação única, calma e sincronizada da tela inteira (pôster + logo + arco + perfis juntos)

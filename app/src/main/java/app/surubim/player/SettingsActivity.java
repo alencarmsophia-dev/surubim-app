@@ -508,7 +508,7 @@ public class SettingsActivity extends AppCompatActivity {
                 CatalogSyncManager.startForegroundWifiSync(this, true));
         addHairlineDivider(col, 22);
         addNativeNavRow(col, "Limpar cache de imagens", null, false, v -> {
-            new Thread(() -> {
+            AppExecutors.io(() -> {
                 for (String sub : new String[]{"posters_hd", "posters", "img_cache"}) {
                     File dir = new File(getCacheDir(), sub);
                     if (dir.exists() && dir.isDirectory()) {
@@ -516,7 +516,12 @@ public class SettingsActivity extends AppCompatActivity {
                         if (fs != null) for (File f : fs) f.delete();
                     }
                 }
-            }).start();
+                File heroDir = new File(getFilesDir(), "surubim_hero_cache_v1");
+                if (heroDir.exists() && heroDir.isDirectory()) {
+                    File[] fs = heroDir.listFiles();
+                    if (fs != null) for (File f : fs) f.delete();
+                }
+            });
             Toast.makeText(this, "Cache de imagens limpo.", Toast.LENGTH_SHORT).show();
         });
         addHairlineDivider(col, 0);
@@ -979,7 +984,7 @@ public class SettingsActivity extends AppCompatActivity {
             return;
         }
         Toast.makeText(act, "Ativando TV...", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             HttpURLConnection c = null;
             try {
                 JSONObject body = new JSONObject();
@@ -1023,12 +1028,12 @@ public class SettingsActivity extends AppCompatActivity {
             } finally {
                 if (c != null) c.disconnect();
             }
-        }).start();
+        });
     }
 
     private void checkAppUpdateNow() {
         if (valUpdate != null) valUpdate.setText("Verificando...");
-        new Thread(() -> {
+        AppExecutors.io(() -> {
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(ApiClient.SITE + "/app-version.json?t=" + System.currentTimeMillis()).openConnection();
@@ -1071,7 +1076,7 @@ public class SettingsActivity extends AppCompatActivity {
             } finally {
                 if (c != null) c.disconnect();
             }
-        }).start();
+        });
     }
 
     public static String formatExpiry(String iso) {

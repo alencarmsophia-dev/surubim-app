@@ -375,7 +375,8 @@ public class TvRemoteSheetHelper {
         }
 
         panel.setTranslationY(dp(act, 260));
-        dlg.show();
+        if (act.isFinishing() || act.isDestroyed()) return;
+        try { dlg.show(); } catch (Throwable ignored) { return; }
         panel.animate().translationY(0f).setDuration(220).setInterpolator(new DecelerateInterpolator(1.6f)).start();
     }
 
