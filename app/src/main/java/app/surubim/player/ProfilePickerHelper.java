@@ -164,6 +164,12 @@ public class ProfilePickerHelper {
             bgPaint.setShader(new LinearGradient(0, 0, w, h, blend(darkC, mainC, 0.34f), darkC, Shader.TileMode.CLAMP));
         }
 
+        private final Paint subtleBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        {
+            subtleBorderPaint.setStyle(Paint.Style.STROKE);
+            subtleBorderPaint.setColor(Color.parseColor("#1FFFFFFF"));
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             int w = getWidth(), h = getHeight();
@@ -173,11 +179,11 @@ public class ProfilePickerHelper {
             float side = Math.min(w, h);
             float left = (w - side) * 0.5f;
             float top = (h - side) * 0.5f;
-            float stroke = Math.max(2f, side * 0.032f);
-            float radius = side * 0.20f; // Quadrado arredondado estilo Netflix
+            float stroke = Math.max(1.5f, side * 0.012f);
+            float radius = side * 0.12f; // Quadrado arredondado fiel ao modelo Netflix
 
-            boxRect.set(left + stroke * 0.5f, top + stroke * 0.5f, left + side - stroke * 0.5f, top + side - stroke * 0.5f);
-            strokeRect.set(left + stroke, top + stroke, left + side - stroke, top + side - stroke);
+            boxRect.set(left, top, left + side, top + side);
+            strokeRect.set(left + stroke * 0.5f, top + stroke * 0.5f, left + side - stroke * 0.5f, top + side - stroke * 0.5f);
 
             Bitmap avBmp = loadedBmp;
             if (avBmp != null && !avBmp.isRecycled()) {
@@ -188,17 +194,17 @@ public class ProfilePickerHelper {
                 canvas.drawBitmap(avBmp, null, boxRect, bmpPaint);
                 canvas.restore();
 
-                ringPaint.setStrokeWidth(stroke);
-                canvas.drawRoundRect(strokeRect, radius, radius, ringPaint);
+                subtleBorderPaint.setStrokeWidth(stroke);
+                canvas.drawRoundRect(strokeRect, radius, radius, subtleBorderPaint);
                 return;
             }
 
             canvas.drawRoundRect(boxRect, radius, radius, bgPaint);
-            ringPaint.setStrokeWidth(stroke);
-            canvas.drawRoundRect(strokeRect, radius, radius, ringPaint);
+            subtleBorderPaint.setStrokeWidth(stroke);
+            canvas.drawRoundRect(strokeRect, radius, radius, subtleBorderPaint);
 
             textPaint.setTextSize(side * 0.44f);
-            textPaint.setColor(Color.parseColor("#F7F9FC"));
+            textPaint.setColor(Color.parseColor("#FFFFFF"));
             Paint.FontMetrics fm = textPaint.getFontMetrics();
             float ty = (top + side * 0.5f) - (fm.ascent + fm.descent) * 0.5f;
             canvas.drawText(initial, left + side * 0.5f, ty, textPaint);
@@ -451,7 +457,7 @@ public class ProfilePickerHelper {
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#000000"));
 
-        // ==================== CAMADA 1: BANNER ATMOSFÉRICO RESPONSIVO (RETRATO / PAISAGEM / TABLET) ====================
+        // ==================== CAMADA 1: BANNER SUPERIOR (56% RETRATO) FADE PURO PARA #000000 ====================
         final android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
         final int screenW = dm.widthPixels;
         final int screenH = dm.heightPixels;
@@ -459,7 +465,7 @@ public class ProfilePickerHelper {
         final boolean isLandscape = screenW > screenH;
         final boolean isCompact = !isLandscape && screenWDp < 350f;
         final boolean isTablet = Math.min(screenW, screenH) / Math.max(1f, dm.density) >= 560f;
-        final int bannerH = isLandscape ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(dp(act, 280), Math.round(screenH * 0.64f));
+        final int bannerH = isLandscape ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(dp(act, 280), Math.round(screenH * 0.56f));
 
         final FrameLayout bannerStage = new FrameLayout(act);
         bannerStage.setClickable(false);
@@ -477,279 +483,320 @@ public class ProfilePickerHelper {
         bannerStage.addView(imgB, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Vinheta superior sutil para legibilidade da status bar
         final View topBlend = new View(act);
         GradientDrawable topGd = new GradientDrawable(
                 isLandscape ? GradientDrawable.Orientation.LEFT_RIGHT : GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{
-                        Color.parseColor("#FF000000"),
-                        Color.parseColor("#F2000000"),
-                        Color.parseColor("#CC000000"),
-                        Color.parseColor("#8A000000"),
-                        Color.parseColor("#38000000"),
-                        Color.parseColor("#00000000")
-                }
+                isLandscape
+                        ? new int[]{ Color.parseColor("#FF000000"), Color.parseColor("#CC000000"), Color.parseColor("#38000000"), Color.parseColor("#00000000") }
+                        : new int[]{ Color.parseColor("#AA000000"), Color.parseColor("#33000000"), Color.parseColor("#00000000") }
         );
         topGd.setDither(true);
         topBlend.setBackground(topGd);
         if (isLandscape) {
             bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                    Math.round(screenW * 0.62f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
+                    Math.round(screenW * 0.58f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
         } else {
             bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(bannerH * 0.66f), Gravity.TOP));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 92), Gravity.TOP));
         }
 
+        // Dissolve inferior suave para OLED #000000 puro (sem corte seco)
         final View botBlend = new View(act);
         GradientDrawable botGd = new GradientDrawable(
-                GradientDrawable.Orientation.BOTTOM_TOP,
+                GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
-                        Color.parseColor("#E6000000"),
-                        Color.parseColor("#66000000"),
-                        Color.parseColor("#00000000")
+                        Color.parseColor("#00000000"),
+                        Color.parseColor("#55000000"),
+                        Color.parseColor("#C8000000"),
+                        Color.parseColor("#F5000000"),
+                        Color.parseColor("#FF000000")
                 }
         );
         botGd.setDither(true);
         botBlend.setBackground(botGd);
-        int botH = isLandscape ? Math.round(screenH * 0.30f) : Math.round(bannerH * 0.24f);
+        int botH = isLandscape ? Math.round(screenH * 0.36f) : Math.round(bannerH * 0.52f);
         bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, botH, Gravity.BOTTOM));
 
         root.addView(bannerStage, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.BOTTOM));
-
-        // ==================== CAMADA 2: LAYOUT RESPONSIVO DE PERFIS (320dp A TABLET / PAISAGEM) ====================
-        ScrollView contentScroll = new ScrollView(act);
-        contentScroll.setFillViewport(true);
-        contentScroll.setVerticalScrollBarEnabled(false);
-
-        final LinearLayout content = new LinearLayout(act);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(isLandscape ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER_HORIZONTAL);
-        int sidePad = dp(act, isLandscape ? 44 : (isCompact ? 14 : 24));
-        int topPad = isLandscape ? dp(act, 24) : (getStatusBarHeight(act) + dp(act, isCompact ? 20 : 36));
-        content.setPadding(sidePad, topPad, sidePad, dp(act, 24));
-        content.setAlpha(0f);
-        contentScroll.addView(content, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(contentScroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.TOP));
 
         // Marca SURUBIM minimalista no topo
         TextView brand = new TextView(act);
         brand.setText("SURUBIM");
         brand.setTextColor(Color.parseColor("#E8BC66"));
-        brand.setTextSize(14.5f);
+        brand.setTextSize(13.5f);
         brand.setLetterSpacing(0.32f);
         brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        content.addView(brand, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        brand.setShadowLayer(10f, 0f, 2f, Color.parseColor("#CC000000"));
+        FrameLayout.LayoutParams brandLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        brandLp.topMargin = getStatusBarHeight(act) + dp(act, 14);
+        root.addView(brand, brandLp);
+
+        // ==================== CAMADA 2: SELETOR INFERIOR ESTILO NETFLIX (GRADE 3 COLUNAS + TILE EDITAR) ====================
+        final LinearLayout content = new LinearLayout(act);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+        int sidePad = dp(act, isCompact ? 16 : 24);
+        int botNavPad = dp(act, isLandscape ? 20 : 34);
+        content.setPadding(sidePad, dp(act, 12), sidePad, botNavPad);
+        content.setAlpha(0f);
+        root.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
         final TextView heading = new TextView(act);
-        heading.setText("Quem está assistindo?");
-        heading.setTextColor(Color.parseColor("#F8FAFC"));
-        heading.setTextSize(24f);
-        heading.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        heading.setPadding(0, dp(act, 20), 0, dp(act, 34));
+        heading.setText("Escolha o seu perfil");
+        heading.setTextColor(Color.parseColor("#FFFFFF"));
+        heading.setTextSize(16.5f);
+        heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        heading.setGravity(Gravity.CENTER);
+        heading.setPadding(0, 0, 0, dp(act, 18));
         content.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final LinearLayout profilesRow = new LinearLayout(act);
-        profilesRow.setOrientation(LinearLayout.HORIZONTAL);
-        profilesRow.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
-        profilesRow.setClipChildren(false);
-        profilesRow.setClipToPadding(false);
-        content.addView(profilesRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final LinearLayout gridContainer = new LinearLayout(act);
+        gridContainer.setOrientation(LinearLayout.VERTICAL);
+        gridContainer.setGravity(Gravity.CENTER_HORIZONTAL);
+        gridContainer.setClipChildren(false);
+        gridContainer.setClipToPadding(false);
+        content.addView(gridContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final boolean[] editMode = { false };
-        final TextView btnEdit = new TextView(act);
-        btnEdit.setText("Editar perfis");
-        btnEdit.setTextColor(Color.parseColor("#CBD5E1"));
-        btnEdit.setTextSize(13f);
-        btnEdit.setLetterSpacing(0.06f);
-        btnEdit.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        btnEdit.setGravity(Gravity.CENTER);
-        btnEdit.setPadding(dp(act, 22), dp(act, 9), dp(act, 22), dp(act, 9));
-        btnEdit.setClickable(true);
-        btnEdit.setFocusable(true);
-        if (Build.VERSION.SDK_INT >= 26) btnEdit.setDefaultFocusHighlightEnabled(false);
-
-        GradientDrawable ghostPill = new GradientDrawable();
-        ghostPill.setColor(Color.parseColor("#14FFFFFF"));
-        ghostPill.setCornerRadius(dp(act, 99));
-        ghostPill.setStroke(dp(act, 1), Color.parseColor("#2BFFFFFF"));
-        btnEdit.setBackground(ghostPill);
-
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        elp.topMargin = dp(act, 28);
-        content.addView(btnEdit, elp);
-
         final boolean[] launching = { false };
+        final int avDp = isTablet ? 100 : (isCompact ? 74 : (isLandscape ? 80 : 84));
+        final int gapDp = isTablet ? 24 : (isCompact ? 14 : 18);
+        final int cols = isLandscape ? 4 : 3;
+
         final Runnable[] renderRef = new Runnable[1];
         renderRef[0] = () -> {
-            profilesRow.removeAllViews();
+            gridContainer.removeAllViews();
             List<ProfileManager.Profile> curList = ProfileManager.getProfiles(act);
-            String activeId = ProfileManager.getActiveProfileId(act);
 
-            for (int i = 0; i < curList.size(); i++) {
-                final ProfileManager.Profile pr = curList.get(i);
-                final boolean isActive = pr.id.equals(activeId);
+            // Total de tiles = perfis + 1 tile quadrado cinza ("Editar" / "Pronto")
+            int totalSlots = curList.size() + 1;
+            int rowCount = (totalSlots + cols - 1) / cols;
 
-                // Item limpo flutuante (ZERO caixote retangular!)
-                final LinearLayout item = new LinearLayout(act);
-                item.setOrientation(LinearLayout.VERTICAL);
-                item.setGravity(Gravity.CENTER_HORIZONTAL);
-                item.setPadding(dp(act, 8), dp(act, 6), dp(act, 8), dp(act, 6));
-                item.setClickable(true);
-                item.setFocusable(true);
-                item.setClipChildren(false);
-                item.setClipToPadding(false);
-                if (Build.VERSION.SDK_INT >= 26) item.setDefaultFocusHighlightEnabled(false);
+            for (int r = 0; r < rowCount; r++) {
+                LinearLayout row = new LinearLayout(act);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+                row.setClipChildren(false);
+                row.setClipToPadding(false);
 
-                // Avatar circular único limpo e proporcional (320dp -> Tablet)
-                int avDp = isTablet ? 112 : (isCompact ? 80 : (isLandscape ? 88 : 98));
-                AvatarCrestView avatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
-                avatar.setAlpha((isActive || editMode[0]) ? 1.0f : 0.86f);
-                LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(act, avDp), dp(act, avDp));
-                avLp.gravity = Gravity.CENTER_HORIZONTAL;
-                item.addView(avatar, avLp);
+                for (int c = 0; c < cols; c++) {
+                    int idx = r * cols + c;
+                    if (idx >= totalSlots) break;
 
-                TextView tvName = new TextView(act);
-                tvName.setText(pr.name);
-                tvName.setGravity(Gravity.CENTER);
-                tvName.setMaxLines(1);
-                tvName.setEllipsize(TextUtils.TruncateAt.END);
-                tvName.setTextColor(Color.parseColor(pr.isKids ? "#7DD3FC" : ((isActive || editMode[0]) ? "#F8FAFC" : "#CBD5E1")));
-                tvName.setTextSize(isCompact ? 15f : 16.5f);
-                tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                tvName.setPadding(0, dp(act, 12), 0, dp(act, 6));
-                tvName.setShadowLayer(8f, 0f, 2f, Color.parseColor("#AA000000"));
-                LinearLayout.LayoutParams nmLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                nmLp.gravity = Gravity.CENTER_HORIZONTAL;
-                item.addView(tvName, nmLp);
+                    LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
+                            dp(act, avDp + 10), ViewGroup.LayoutParams.WRAP_CONTENT);
+                    if (c > 0) cellLp.leftMargin = dp(act, gapDp - 6);
 
-                if (editMode[0] || isActive || pr.isKids) {
-                    TextView tag = new TextView(act);
-                    String tagTxt = editMode[0] ? "EDITAR" : (pr.isKids ? (isActive ? "KIDS · ATIVO" : "KIDS") : "ATIVO");
-                    tag.setText(tagTxt);
-                    tag.setGravity(Gravity.CENTER);
-                    tag.setTextColor(Color.parseColor(pr.isKids ? "#7DD3FC" : "#E8BC66"));
-                    tag.setTextSize(9.5f);
-                    tag.setLetterSpacing(0.16f);
-                    tag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    tag.setPadding(dp(act, 10), dp(act, 3), dp(act, 10), dp(act, 3));
-                    GradientDrawable tagBg = new GradientDrawable();
-                    tagBg.setColor(Color.parseColor(pr.isKids ? "#2938BDF8" : "#24D9A441"));
-                    tagBg.setCornerRadius(dp(act, 99));
-                    tag.setBackground(tagBg);
-                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    tLp.gravity = Gravity.CENTER_HORIZONTAL;
-                    item.addView(tag, tLp);
+                    if (idx < curList.size()) {
+                        final ProfileManager.Profile pr = curList.get(idx);
+
+                        final LinearLayout item = new LinearLayout(act);
+                        item.setOrientation(LinearLayout.VERTICAL);
+                        item.setGravity(Gravity.CENTER_HORIZONTAL);
+                        item.setClickable(true);
+                        item.setFocusable(true);
+                        item.setClipChildren(false);
+                        item.setClipToPadding(false);
+                        if (Build.VERSION.SDK_INT >= 26) item.setDefaultFocusHighlightEnabled(false);
+
+                        final FrameLayout avatarBox = new FrameLayout(act);
+                        avatarBox.setClipChildren(false);
+                        avatarBox.setClipToPadding(false);
+
+                        final AvatarCrestView avatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
+                        avatarBox.addView(avatar, new FrameLayout.LayoutParams(dp(act, avDp), dp(act, avDp)));
+
+                        // Modo Editar: scrim escuro translúcido (#99000000) + lápis vetorial branco central
+                        if (editMode[0]) {
+                            View editScrim = new View(act);
+                            GradientDrawable scrimGd = new GradientDrawable();
+                            scrimGd.setColor(Color.parseColor("#99000000"));
+                            scrimGd.setCornerRadius(dp(act, 10));
+                            editScrim.setBackground(scrimGd);
+                            editScrim.setAlpha(0f);
+                            avatarBox.addView(editScrim, new FrameLayout.LayoutParams(dp(act, avDp), dp(act, avDp)));
+                            editScrim.animate().alpha(1f).setDuration(180L).start();
+
+                            ImageView pencilIv = new ImageView(act);
+                            pencilIv.setImageResource(R.drawable.ic_edit_pencil_24);
+                            pencilIv.setColorFilter(Color.WHITE);
+                            pencilIv.setAlpha(0f);
+                            pencilIv.setScaleX(0.85f);
+                            pencilIv.setScaleY(0.85f);
+                            FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(
+                                    dp(act, 28), dp(act, 28), Gravity.CENTER);
+                            avatarBox.addView(pencilIv, pLp);
+                            pencilIv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).start();
+                        }
+
+                        item.addView(avatarBox, new LinearLayout.LayoutParams(dp(act, avDp), dp(act, avDp)));
+
+                        TextView tvName = new TextView(act);
+                        tvName.setText(pr.name);
+                        tvName.setGravity(Gravity.CENTER);
+                        tvName.setMaxLines(1);
+                        tvName.setEllipsize(TextUtils.TruncateAt.END);
+                        tvName.setTextColor(Color.parseColor(pr.isKids ? "#7DD3FC" : "#E5E5E7"));
+                        tvName.setTextSize(12.5f);
+                        tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                        tvName.setPadding(dp(act, 2), dp(act, 8), dp(act, 2), 0);
+                        item.addView(tvName, new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                        item.setOnTouchListener((v, ev) -> {
+                            int a = ev.getAction();
+                            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                                v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90L).start();
+                            } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                                v.animate().scaleX(1f).scaleY(1f).setDuration(130L).start();
+                            }
+                            return false;
+                        });
+
+                        item.setOnClickListener(v -> {
+                            if (editMode[0]) {
+                                ProfileEditActivity.launch(act, pr.id, () -> {
+                                    if (!act.isFinishing() && !act.isDestroyed() && dlg.isShowing()) renderRef[0].run();
+                                });
+                                return;
+                            }
+                            if (launching[0]) return;
+                            launching[0] = true;
+
+                            // Transição cinematográfica estilo Netflix: avatar cresce suavemente até o centro
+                            int[] avLoc = new int[2];
+                            int[] rootLoc = new int[2];
+                            avatar.getLocationInWindow(avLoc);
+                            root.getLocationInWindow(rootLoc);
+                            int avW = avatar.getWidth() > 0 ? avatar.getWidth() : dp(act, avDp);
+                            int avH = avatar.getHeight() > 0 ? avatar.getHeight() : dp(act, avDp);
+                            float startX = avLoc[0] - rootLoc[0];
+                            float startY = avLoc[1] - rootLoc[1];
+                            float targetX = (root.getWidth() - avW) * 0.5f;
+                            float targetY = (root.getHeight() - avH) * 0.46f;
+
+                            final View zoomVeil = new View(act);
+                            zoomVeil.setBackgroundColor(Color.parseColor("#FF000000"));
+                            zoomVeil.setAlpha(0f);
+                            root.addView(zoomVeil, new FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                            final AvatarCrestView flyAvatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
+                            flyAvatar.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(avW, avH, Gravity.TOP | Gravity.START);
+                            flyAvatar.setTranslationX(startX);
+                            flyAvatar.setTranslationY(startY);
+                            root.addView(flyAvatar, flp);
+
+                            avatar.setVisibility(View.INVISIBLE);
+
+                            android.animation.TimeInterpolator easeOut = (Build.VERSION.SDK_INT >= 21)
+                                    ? new PathInterpolator(0.22f, 1f, 0.36f, 1f)
+                                    : new DecelerateInterpolator(2.2f);
+
+                            zoomVeil.animate().alpha(1f).setDuration(260L).setInterpolator(easeOut).start();
+                            content.animate().alpha(0f).setDuration(200L).start();
+                            brand.animate().alpha(0f).setDuration(180L).start();
+
+                            flyAvatar.animate()
+                                    .translationX(targetX)
+                                    .translationY(targetY)
+                                    .scaleX(1.72f)
+                                    .scaleY(1.72f)
+                                    .setDuration(360L)
+                                    .setInterpolator(easeOut)
+                                    .withEndAction(() -> {
+                                        if (!act.isFinishing() && !act.isDestroyed()) {
+                                            ProfileManager.switchToProfile(act, pr.id, onSelected);
+                                        }
+                                        flyAvatar.postDelayed(() -> {
+                                            flyAvatar.animate()
+                                                    .scaleX(2.05f)
+                                                    .scaleY(2.05f)
+                                                    .alpha(0f)
+                                                    .setDuration(210L)
+                                                    .setInterpolator(easeOut)
+                                                    .start();
+                                            root.animate()
+                                                    .alpha(0f)
+                                                    .setDuration(230L)
+                                                    .withEndAction(() -> {
+                                                        try { if (dlg.isShowing()) dlg.dismiss(); } catch (Exception ignored) {}
+                                                    })
+                                                    .start();
+                                        }, 180L);
+                                    })
+                                    .start();
+                        });
+
+                        row.addView(item, cellLp);
+                    } else {
+                        // Tile quadrado cinza "Editar" (lápis) -> "Pronto" (X) — idêntico ao modelo Netflix
+                        final LinearLayout editTile = new LinearLayout(act);
+                        editTile.setOrientation(LinearLayout.VERTICAL);
+                        editTile.setGravity(Gravity.CENTER_HORIZONTAL);
+                        editTile.setClickable(true);
+                        editTile.setFocusable(true);
+                        if (Build.VERSION.SDK_INT >= 26) editTile.setDefaultFocusHighlightEnabled(false);
+
+                        FrameLayout tileBox = new FrameLayout(act);
+                        GradientDrawable tileBg = new GradientDrawable();
+                        tileBg.setColor(Color.parseColor("#2C2C2E"));
+                        tileBg.setCornerRadius(dp(act, 10));
+                        tileBox.setBackground(tileBg);
+
+                        ImageView iconIv = new ImageView(act);
+                        iconIv.setImageResource(editMode[0] ? R.drawable.ic_close_24 : R.drawable.ic_edit_pencil_24);
+                        iconIv.setColorFilter(Color.WHITE);
+                        tileBox.addView(iconIv, new FrameLayout.LayoutParams(
+                                dp(act, 26), dp(act, 26), Gravity.CENTER));
+                        editTile.addView(tileBox, new LinearLayout.LayoutParams(dp(act, avDp), dp(act, avDp)));
+
+                        TextView tvEdit = new TextView(act);
+                        tvEdit.setText(editMode[0] ? "Pronto" : "Editar");
+                        tvEdit.setGravity(Gravity.CENTER);
+                        tvEdit.setMaxLines(1);
+                        tvEdit.setTextColor(Color.parseColor("#E5E5E7"));
+                        tvEdit.setTextSize(12.5f);
+                        tvEdit.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                        tvEdit.setPadding(0, dp(act, 8), 0, 0);
+                        editTile.addView(tvEdit, new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                        editTile.setOnTouchListener((v, ev) -> {
+                            int a = ev.getAction();
+                            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                                v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90L).start();
+                            } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                                v.animate().scaleX(1f).scaleY(1f).setDuration(130L).start();
+                            }
+                            return false;
+                        });
+
+                        editTile.setOnClickListener(v -> {
+                            editMode[0] = !editMode[0];
+                            renderRef[0].run();
+                        });
+
+                        row.addView(editTile, cellLp);
+                    }
                 }
 
-                item.setOnTouchListener((v, ev) -> {
-                    int a = ev.getAction();
-                    if (a == android.view.MotionEvent.ACTION_DOWN) {
-                        v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(100L).start();
-                    } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(140L).start();
-                    }
-                    return false;
-                });
-
-                item.setOnClickListener(v -> {
-                    if (editMode[0]) {
-                        ProfileEditActivity.launch(act, pr.id, () -> { if (!act.isFinishing() && !act.isDestroyed()) renderRef[0].run(); });
-                        return;
-                    }
-                    if (launching[0]) return;
-                    launching[0] = true;
-
-                    // Transição cinematográfica estilo Netflix: o avatar cresce suavemente até o centro enquanto o fundo escurece
-                    int[] avLoc = new int[2];
-                    int[] rootLoc = new int[2];
-                    avatar.getLocationInWindow(avLoc);
-                    root.getLocationInWindow(rootLoc);
-                    int avW = avatar.getWidth() > 0 ? avatar.getWidth() : dp(act, avDp);
-                    int avH = avatar.getHeight() > 0 ? avatar.getHeight() : dp(act, avDp);
-                    float startX = avLoc[0] - rootLoc[0];
-                    float startY = avLoc[1] - rootLoc[1];
-                    float targetX = (root.getWidth() - avW) * 0.5f;
-                    float targetY = (root.getHeight() - avH) * 0.46f;
-
-                    // Véu preto OLED que apaga suavemente os demais perfis e o banner
-                    final View zoomVeil = new View(act);
-                    zoomVeil.setBackgroundColor(Color.parseColor("#FF05070C"));
-                    zoomVeil.setAlpha(0f);
-                    root.addView(zoomVeil, new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-                    // Clone flutuante do avatar clicado com camada de hardware para 60fps sedosos
-                    final AvatarCrestView flyAvatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
-                    flyAvatar.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                    FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(avW, avH, Gravity.TOP | Gravity.START);
-                    flyAvatar.setTranslationX(startX);
-                    flyAvatar.setTranslationY(startY);
-                    root.addView(flyAvatar, flp);
-
-                    avatar.setVisibility(View.INVISIBLE);
-
-                    android.animation.TimeInterpolator easeOut = (Build.VERSION.SDK_INT >= 21)
-                            ? new PathInterpolator(0.22f, 1f, 0.36f, 1f)
-                            : new DecelerateInterpolator(2.2f);
-
-                    zoomVeil.animate().alpha(1f).setDuration(260L).setInterpolator(easeOut).start();
-                    content.animate().alpha(0f).setDuration(220L).start();
-
-                    flyAvatar.animate()
-                            .translationX(targetX)
-                            .translationY(targetY)
-                            .scaleX(1.72f)
-                            .scaleY(1.72f)
-                            .setDuration(360L)
-                            .setInterpolator(easeOut)
-                            .withEndAction(() -> {
-                                if (!act.isFinishing() && !act.isDestroyed()) {
-                                    ProfileManager.switchToProfile(act, pr.id, onSelected);
-                                }
-                                flyAvatar.postDelayed(() -> {
-                                    flyAvatar.animate()
-                                            .scaleX(2.05f)
-                                            .scaleY(2.05f)
-                                            .alpha(0f)
-                                            .setDuration(210L)
-                                            .setInterpolator(easeOut)
-                                            .start();
-                                    root.animate()
-                                            .alpha(0f)
-                                            .setDuration(230L)
-                                            .withEndAction(() -> {
-                                                try { if (dlg.isShowing()) dlg.dismiss(); } catch (Exception ignored) {}
-                                            })
-                                            .start();
-                                }, 180L);
-                            })
-                            .start();
-                });
-
-                int itemDp = isTablet ? 156 : (isCompact ? 114 : (isLandscape ? 124 : 136));
-                int gapDp = isTablet ? 32 : (isCompact ? 12 : 24);
-                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                        dp(act, itemDp), ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (i > 0) ilp.leftMargin = dp(act, gapDp);
-                profilesRow.addView(item, ilp);
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (r > 0) rLp.topMargin = dp(act, 18);
+                gridContainer.addView(row, rLp);
             }
-            heading.setText(editMode[0] ? "Toque no perfil para editar" : "Quem está assistindo?");
-            btnEdit.setText(editMode[0] ? "Concluir" : "Editar perfis");
-        };
 
-        btnEdit.setOnClickListener(v -> {
-            editMode[0] = !editMode[0];
-            renderRef[0].run();
-        });
+            heading.setText(editMode[0] ? "Editar perfis" : "Escolha o seu perfil");
+        };
 
         // ==================== SLIDESHOW LENTO E SUAVE (1º BANNER JÁ DECODIFICADO!) ====================
         final Handler slideHandler = new Handler(Looper.getMainLooper());
