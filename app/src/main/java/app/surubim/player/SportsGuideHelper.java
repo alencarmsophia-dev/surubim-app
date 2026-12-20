@@ -731,9 +731,9 @@ public class SportsGuideHelper {
         if (s.contains("mls")) return "MLS";
         if (s.contains("liga-mx")) return "Liga MX";
         if (s.isEmpty() || "regular-season".equals(s)) return "Futebol Internacional";
-        String cleaned = s.replaceAll("^\d{4}(-\d{2})?-", "").replace("-", " ").trim();
+        String cleaned = s.replaceAll("^\\d{4}(-\\d{2})?-", "").replace("-", " ").trim();
         if (cleaned.isEmpty()) return "Futebol Internacional";
-        String[] parts = cleaned.split("\s+");
+        String[] parts = cleaned.split("\\s+");
         StringBuilder sb = new StringBuilder();
         for (String p : parts) {
             if (p.isEmpty()) continue;
