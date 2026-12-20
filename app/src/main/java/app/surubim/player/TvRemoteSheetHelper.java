@@ -2,17 +2,22 @@ package app.surubim.player;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -20,10 +25,20 @@ import java.util.List;
 
 /**
  * Conectar TV (Wi-Fi Local multi-TV — R$ 0, zero nuvem, zero polling):
- * - Suporta 1 ou várias Fire TVs salvas com apelido (ex.: Sala, Quarto).
- * - Se houver 2+ TVs salvas, pergunta em 1 toque qual TV abrir ao enviar um vídeo.
+ * - Suporta 1 ou várias TVs salvas com apelido (ex.: Sala, Quarto).
+ * - Visual nativo OLED (#111217 sólido com cantos arredondados, alça superior e foco dourado).
  */
 public class TvRemoteSheetHelper {
+
+    private static final int C_SHEET = Color.parseColor("#111217");
+    private static final int C_INPUT = Color.parseColor("#181A22");
+    private static final int C_ELEV = Color.parseColor("#1A1C24");
+    private static final int C_STROKE = Color.parseColor("#1FFFFFFF");
+    private static final int C_GOLD = Color.parseColor("#E5B853");
+    private static final int C_TEXT = Color.parseColor("#FFFFFF");
+    private static final int C_MUTED = Color.parseColor("#9BA5B8");
+    private static final int C_DIM = Color.parseColor("#646D80");
+    private static final int C_OK = Color.parseColor("#34D399");
 
     public static void autoLinkFromDeepLink(final Activity act, final String rawCode) {
         if (act == null || act.isFinishing()) return;
@@ -67,41 +82,38 @@ public class TvRemoteSheetHelper {
                                             final String title, final String url, final int type,
                                             final String grp, final String logo, final String seriesName,
                                             final CloudSyncHelper.CastCallback cb) {
-        final Dialog dlg = makeDialog(act);
-        LinearLayout card = makeCard(act);
-        card.addView(makeEyebrow(act, "ESCOLHER FIRE TV  ·  WI-FI LOCAL"));
+        final Dialog dlg = makeBottomSheetDialog(act);
+        LinearLayout panel = makeSheetPanel(act);
+        panel.addView(makeEyebrow(act, "ESCOLHER TV  ·  WI-FI LOCAL"));
 
-        TextView tvTitle = new TextView(act);
-        tvTitle.setText("Em qual TV deseja assistir?");
-        tvTitle.setTextColor(Color.parseColor("#F4F6FA"));
-        tvTitle.setTextSize(17.5f);
-        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        tvTitle.setPadding(0, dp(act, 4), 0, dp(act, 12));
-        card.addView(tvTitle);
+        TextView tvTitle = makeSheetTitle(act, "Em qual TV deseja assistir?");
+        panel.addView(tvTitle);
 
         String activeIp = LocalTvClient.getSavedIp(act);
         for (final LocalTvClient.TvDevice dev : list) {
             boolean isAct = dev.ip.equals(activeIp);
             LinearLayout row = new LinearLayout(act);
             row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(dp(act, 14), dp(act, 11), dp(act, 14), dp(act, 11));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(isAct ? Color.parseColor("#1D1910") : Color.parseColor("#121A2B"));
-            bg.setCornerRadius(dp(act, 10));
-            bg.setStroke(dp(act, 1), isAct ? Color.parseColor("#D9A441") : Color.parseColor("#26324A"));
-            row.setBackground(bg);
+            row.setPadding(dp(act, 14), dp(act, 12), dp(act, 14), dp(act, 12));
+            row.setBackground(rippleBg(act,
+                    isAct ? Color.parseColor("#1AE5B853") : C_INPUT,
+                    14,
+                    isAct ? C_GOLD : C_STROKE,
+                    1,
+                    Color.parseColor("#24FFFFFF")));
 
             TextView n = new TextView(act);
             n.setText(dev.name + (isAct ? "  ·  Ativa" : ""));
-            n.setTextColor(isAct ? Color.parseColor("#E8BC66") : Color.parseColor("#F4F6FA"));
+            n.setTextColor(isAct ? C_GOLD : C_TEXT);
             n.setTextSize(14.5f);
-            n.setTypeface(Typeface.DEFAULT_BOLD);
+            n.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             row.addView(n);
 
             TextView sub = new TextView(act);
             sub.setText(dev.ip + "  ·  PIN " + dev.pin);
-            sub.setTextColor(Color.parseColor("#8D97AB"));
+            sub.setTextColor(C_MUTED);
             sub.setTextSize(12f);
+            sub.setPadding(0, dp(act, 2), 0, 0);
             row.addView(sub);
 
             row.setOnClickListener(v -> {
@@ -111,22 +123,21 @@ public class TvRemoteSheetHelper {
             });
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = dp(act, 8);
-            card.addView(row, rlp);
+            panel.addView(row, rlp);
         }
 
-        TextView btnAdd = makeTextAction(act, "+ Adicionar outra TV", "#D9A441");
+        TextView btnAdd = makeTextAction(act, "+ Adicionar outra TV", C_GOLD);
         btnAdd.setOnClickListener(v -> {
             dlg.dismiss();
             showSetupDialog(act, () -> dispatchNow(act, title, url, type, grp, logo, seriesName, cb));
         });
-        card.addView(btnAdd);
+        panel.addView(btnAdd);
 
-        TextView btnCancel = makeTextAction(act, "Cancelar", "#9BA5B8");
+        TextView btnCancel = makeTextAction(act, "Cancelar", C_MUTED);
         btnCancel.setOnClickListener(v -> dlg.dismiss());
-        card.addView(btnCancel);
+        panel.addView(btnCancel);
 
-        dlg.setContentView(card);
-        showSized(act, dlg);
+        showAsBottomSheet(act, dlg, panel);
     }
 
     private static void dispatchNow(final Activity act, final String title, final String url, final int type,
@@ -152,37 +163,29 @@ public class TvRemoteSheetHelper {
             showSetupDialog(act, null);
             return;
         }
-        final Dialog dlg = makeDialog(act);
-        LinearLayout card = makeCard(act);
+        final Dialog dlg = makeBottomSheetDialog(act);
+        LinearLayout panel = makeSheetPanel(act);
 
         final String ip = LocalTvClient.getSavedIp(act);
         final String pin = LocalTvClient.getSavedPin(act);
         final String name = LocalTvClient.getSavedName(act);
 
-        card.addView(makeEyebrow(act, "CONECTAR TV  ·  WI-FI LOCAL"));
-
-        TextView tvTitle = new TextView(act);
-        tvTitle.setText(initialTitle != null && !initialTitle.isEmpty() ? initialTitle : name);
-        tvTitle.setTextColor(Color.parseColor("#F4F6FA"));
-        tvTitle.setTextSize(18f);
-        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        tvTitle.setMaxLines(2);
-        tvTitle.setPadding(0, dp(act, 4), 0, dp(act, 4));
-        card.addView(tvTitle);
+        panel.addView(makeEyebrow(act, "CONECTAR TV  ·  WI-FI LOCAL"));
+        panel.addView(makeSheetTitle(act, initialTitle != null && !initialTitle.isEmpty() ? initialTitle : name));
 
         TextView tvStatus = new TextView(act);
-        tvStatus.setText((justConnected ? "Conectada agora  ·  " : "Conectada  ·  ") + ip + "  ·  PIN " + pin);
-        tvStatus.setTextColor(Color.parseColor("#4ADE80"));
+        tvStatus.setText("●  " + (justConnected ? "Conectada agora  ·  " : "Conectada  ·  ") + ip + "  ·  PIN " + pin);
+        tvStatus.setTextColor(C_OK);
         tvStatus.setTextSize(12.5f);
-        tvStatus.setTypeface(Typeface.DEFAULT_BOLD);
-        tvStatus.setPadding(0, 0, 0, dp(act, 14));
-        card.addView(tvStatus);
+        tvStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvStatus.setPadding(0, 0, 0, dp(act, 16));
+        panel.addView(tvStatus);
 
         LinearLayout row1 = new LinearLayout(act);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         addControlBtn(act, row1, "Play / Pausa", true, v -> sendLocalCmd(act, "toggle_pause", 0L));
         addControlBtn(act, row1, "Fechar vídeo", false, v -> sendLocalCmd(act, "stop", 0L));
-        card.addView(row1);
+        panel.addView(row1);
 
         LinearLayout row2 = new LinearLayout(act);
         row2.setOrientation(LinearLayout.HORIZONTAL);
@@ -190,31 +193,28 @@ public class TvRemoteSheetHelper {
         r2lp.topMargin = dp(act, 8);
         addControlBtn(act, row2, "-15s", false, v -> sendLocalCmd(act, "seek_rel", -15000L));
         addControlBtn(act, row2, "+15s", false, v -> sendLocalCmd(act, "seek_rel", 15000L));
-        card.addView(row2, r2lp);
+        panel.addView(row2, r2lp);
 
         List<LocalTvClient.TvDevice> saved = LocalTvClient.getSavedDevices(act);
         if (saved.size() > 1) {
             TextView lblSw = new TextView(act);
             lblSw.setText("TROCAR TV SALVA");
-            lblSw.setTextColor(Color.parseColor("#8D97AB"));
+            lblSw.setTextColor(C_DIM);
             lblSw.setTextSize(10.5f);
-            lblSw.setTypeface(Typeface.DEFAULT_BOLD);
-            lblSw.setPadding(0, dp(act, 14), 0, dp(act, 6));
-            card.addView(lblSw);
+            lblSw.setLetterSpacing(0.08f);
+            lblSw.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            lblSw.setPadding(0, dp(act, 16), 0, dp(act, 8));
+            panel.addView(lblSw);
 
             for (final LocalTvClient.TvDevice dev : saved) {
                 if (dev.ip.equals(ip)) continue;
                 TextView chip = new TextView(act);
                 chip.setText("Mudar para " + dev.name + " (" + dev.ip + ")");
-                chip.setTextColor(Color.parseColor("#E8BC66"));
-                chip.setTextSize(12.5f);
-                chip.setTypeface(Typeface.DEFAULT_BOLD);
-                chip.setPadding(dp(act, 12), dp(act, 9), dp(act, 12), dp(act, 9));
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Color.parseColor("#141D30"));
-                bg.setCornerRadius(dp(act, 8));
-                bg.setStroke(dp(act, 1), Color.parseColor("#2B3854"));
-                chip.setBackground(bg);
+                chip.setTextColor(C_GOLD);
+                chip.setTextSize(13f);
+                chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                chip.setPadding(dp(act, 14), dp(act, 11), dp(act, 14), dp(act, 11));
+                chip.setBackground(rippleBg(act, C_INPUT, 12, C_STROKE, 1, Color.parseColor("#24FFFFFF")));
                 chip.setOnClickListener(v -> {
                     LocalTvClient.selectActive(act, dev);
                     dlg.dismiss();
@@ -222,14 +222,14 @@ public class TvRemoteSheetHelper {
                 });
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 clp.bottomMargin = dp(act, 6);
-                card.addView(chip, clp);
+                panel.addView(chip, clp);
             }
         }
 
         LinearLayout foot = new LinearLayout(act);
         foot.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        flp.topMargin = dp(act, 12);
+        flp.topMargin = dp(act, 14);
         addControlBtn(act, foot, "+ Adicionar TV", false, v -> {
             dlg.dismiss();
             showSetupDialog(act, null);
@@ -239,60 +239,53 @@ public class TvRemoteSheetHelper {
             dlg.dismiss();
             Toast.makeText(act, name + " removida.", Toast.LENGTH_SHORT).show();
         });
-        card.addView(foot, flp);
+        panel.addView(foot, flp);
 
-        TextView btnClose = makeTextAction(act, "Fechar", "#9BA5B8");
+        TextView btnClose = makeTextAction(act, "Fechar", C_MUTED);
         btnClose.setOnClickListener(v -> dlg.dismiss());
-        card.addView(btnClose);
+        panel.addView(btnClose);
 
-        dlg.setContentView(card);
-        showSized(act, dlg);
+        showAsBottomSheet(act, dlg, panel);
     }
 
     private static void showSetupDialog(final Activity act, final Runnable onConnected) {
-        final Dialog dlg = makeDialog(act);
-        LinearLayout card = makeCard(act);
+        final Dialog dlg = makeBottomSheetDialog(act);
+        LinearLayout panel = makeSheetPanel(act);
 
-        card.addView(makeEyebrow(act, "CONECTAR TV  ·  WI-FI LOCAL"));
-
-        TextView tvTitle = new TextView(act);
-        tvTitle.setText("Adicionar Fire TV na rede local");
-        tvTitle.setTextColor(Color.parseColor("#F4F6FA"));
-        tvTitle.setTextSize(18f);
-        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        tvTitle.setPadding(0, dp(act, 4), 0, dp(act, 6));
-        card.addView(tvTitle);
+        panel.addView(makeEyebrow(act, "CONECTAR TV  ·  WI-FI LOCAL"));
+        panel.addView(makeSheetTitle(act, "Adicionar TV na rede local"));
 
         TextView tvDesc = new TextView(act);
-        tvDesc.setText("Na Fire TV, abra \"Conectar Celular\" e informe abaixo o apelido (opcional), o IP e o PIN de 4 dígitos exibidos na tela.");
-        tvDesc.setTextColor(Color.parseColor("#9BA5B8"));
-        tvDesc.setTextSize(12.5f);
-        tvDesc.setPadding(0, 0, 0, dp(act, 12));
-        card.addView(tvDesc);
+        tvDesc.setText("Na sua TV, abra \"Conectar Celular\" e informe abaixo o apelido (opcional), o IP e o PIN de 4 dígitos exibidos na tela.");
+        tvDesc.setTextColor(C_MUTED);
+        tvDesc.setTextSize(13f);
+        tvDesc.setLineSpacing(dp(act, 2), 1f);
+        tvDesc.setPadding(0, 0, 0, dp(act, 16));
+        panel.addView(tvDesc);
 
         final EditText etName = makeInput(act, "Apelido (ex: TV da Sala, Quarto)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-        card.addView(etName);
+        panel.addView(etName);
 
-        final EditText etIp = makeInput(act, "IP da Fire TV (ex: 192.168.0.15)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        final EditText etIp = makeInput(act, "IP da TV (ex: 192.168.0.15)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.topMargin = dp(act, 9);
-        card.addView(etIp, ilp);
+        ilp.topMargin = dp(act, 10);
+        panel.addView(etIp, ilp);
 
         final EditText etPin = makeInput(act, "PIN de 4 dígitos (ex: 4821)", InputType.TYPE_CLASS_NUMBER);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.topMargin = dp(act, 9);
-        card.addView(etPin, plp);
+        plp.topMargin = dp(act, 10);
+        panel.addView(etPin, plp);
 
         final TextView tvErr = new TextView(act);
         tvErr.setTextColor(Color.parseColor("#F87171"));
-        tvErr.setTextSize(12f);
-        tvErr.setPadding(0, dp(act, 8), 0, 0);
+        tvErr.setTextSize(12.5f);
+        tvErr.setPadding(0, dp(act, 10), 0, 0);
         tvErr.setVisibility(View.GONE);
-        card.addView(tvErr);
+        panel.addView(tvErr);
 
         final TextView btnConnect = makePrimaryBtn(act, "Conectar e salvar TV");
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 46));
-        blp.topMargin = dp(act, 14);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 48));
+        blp.topMargin = dp(act, 16);
         btnConnect.setOnClickListener(v -> {
             String nameVal = etName.getText() != null ? etName.getText().toString().trim() : "";
             String ipVal = etIp.getText() != null ? etIp.getText().toString().trim() : "";
@@ -315,14 +308,13 @@ public class TvRemoteSheetHelper {
                 }
             });
         });
-        card.addView(btnConnect, blp);
+        panel.addView(btnConnect, blp);
 
-        TextView btnCancel = makeTextAction(act, "Cancelar", "#9BA5B8");
+        TextView btnCancel = makeTextAction(act, "Cancelar", C_MUTED);
         btnCancel.setOnClickListener(v -> dlg.dismiss());
-        card.addView(btnCancel);
+        panel.addView(btnCancel);
 
-        dlg.setContentView(card);
-        showSized(act, dlg);
+        showAsBottomSheet(act, dlg, panel);
     }
 
     private static void sendLocalCmd(Activity act, String op, long deltaMs) {
@@ -331,100 +323,153 @@ public class TvRemoteSheetHelper {
         });
     }
 
-    private static Dialog makeDialog(Activity act) {
-        Dialog dlg = new Dialog(act);
+    private static Dialog makeBottomSheetDialog(Activity act) {
+        Dialog dlg = new Dialog(act, android.R.style.Theme_Translucent_NoTitleBar);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (dlg.getWindow() != null) {
-            dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        }
         return dlg;
     }
 
-    private static void showSized(Activity act, Dialog dlg) {
-        dlg.show();
-        if (dlg.getWindow() != null) {
-            int w = (int) (act.getResources().getDisplayMetrics().widthPixels * 0.92f);
-            dlg.getWindow().setLayout(Math.min(w, dp(act, 420)), ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
+    private static LinearLayout makeSheetPanel(Activity act) {
+        LinearLayout panel = new LinearLayout(act);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(C_SHEET);
+        bg.setCornerRadii(new float[]{dp(act, 24), dp(act, 24), dp(act, 24), dp(act, 24), 0, 0, 0, 0});
+        bg.setStroke(dp(act, 1), C_STROKE);
+        bg.setDither(true);
+        panel.setBackground(bg);
+        panel.setPadding(dp(act, 22), dp(act, 12), dp(act, 22), dp(act, 24));
+        panel.setClickable(true);
+
+        View handle = new View(act);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setColor(Color.parseColor("#38FFFFFF"));
+        hBg.setCornerRadius(dp(act, 99));
+        handle.setBackground(hBg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(act, 40), dp(act, 4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = dp(act, 16);
+        panel.addView(handle, hlp);
+
+        return panel;
     }
 
-    private static LinearLayout makeCard(Activity act) {
-        LinearLayout card = new LinearLayout(act);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_glass_card);
-        card.setPadding(dp(act, 20), dp(act, 20), dp(act, 20), dp(act, 14));
-        return card;
+    private static void showAsBottomSheet(Activity act, final Dialog dlg, final LinearLayout panel) {
+        FrameLayout backdrop = new FrameLayout(act);
+        backdrop.setBackgroundColor(Color.parseColor("#CC000000"));
+        backdrop.setOnClickListener(v -> dlg.dismiss());
+
+        ScrollView sc = new ScrollView(act);
+        sc.setVerticalScrollBarEnabled(false);
+        sc.addView(panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        backdrop.addView(sc, slp);
+        dlg.setContentView(backdrop);
+
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setFormat(PixelFormat.RGBA_8888);
+            dlg.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+
+        panel.setTranslationY(dp(act, 260));
+        dlg.show();
+        panel.animate().translationY(0f).setDuration(220).setInterpolator(new DecelerateInterpolator(1.6f)).start();
     }
 
     private static TextView makeEyebrow(Activity act, String text) {
         TextView k = new TextView(act);
         k.setText(text);
-        k.setTextColor(Color.parseColor("#D9A441"));
+        k.setTextColor(C_GOLD);
         k.setTextSize(10.5f);
-        k.setLetterSpacing(0.14f);
-        k.setTypeface(Typeface.DEFAULT_BOLD);
+        k.setLetterSpacing(0.12f);
+        k.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         return k;
     }
 
-    private static EditText makeInput(Activity act, String hint, int inputType) {
-        EditText et = new EditText(act);
+    private static TextView makeSheetTitle(Activity act, String text) {
+        TextView tv = new TextView(act);
+        tv.setText(text);
+        tv.setTextColor(C_TEXT);
+        tv.setTextSize(20f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setMaxLines(2);
+        tv.setPadding(0, dp(act, 6), 0, dp(act, 8));
+        return tv;
+    }
+
+    private static EditText makeInput(final Activity act, String hint, int inputType) {
+        final EditText et = new EditText(act);
         et.setHint(hint);
-        et.setHintTextColor(Color.parseColor("#6B768C"));
-        et.setTextColor(Color.parseColor("#F4F6FA"));
+        et.setHintTextColor(C_DIM);
+        et.setTextColor(C_TEXT);
         et.setTextSize(14.5f);
         et.setSingleLine(true);
         et.setInputType(inputType);
-        et.setPadding(dp(act, 14), dp(act, 12), dp(act, 14), dp(act, 12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#111217"));
-        bg.setCornerRadius(dp(act, 10));
-        bg.setStroke(dp(act, 1), Color.parseColor("#2A354B"));
-        et.setBackground(bg);
+        et.setPadding(dp(act, 14), dp(act, 13), dp(act, 14), dp(act, 13));
+        et.setBackground(roundBg(act, C_INPUT, 12, C_STROKE, 1));
+        et.setOnFocusChangeListener((v, hasFocus) ->
+                et.setBackground(roundBg(act, C_INPUT, 12, hasFocus ? C_GOLD : C_STROKE, 1)));
         return et;
     }
 
     private static TextView makePrimaryBtn(Activity act, String text) {
         TextView b = new TextView(act);
         b.setText(text);
-        b.setTextColor(Color.parseColor("#120E08"));
-        b.setTextSize(14f);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(Color.BLACK);
+        b.setTextSize(14.5f);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         b.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#D9A441"));
-        bg.setCornerRadius(dp(act, 10));
-        b.setBackground(bg);
+        b.setBackground(rippleBg(act, C_GOLD, 12, 0, 0, Color.parseColor("#33000000")));
         return b;
     }
 
     private static void addControlBtn(Activity act, LinearLayout row, String label, boolean gold, View.OnClickListener onClick) {
         TextView b = new TextView(act);
         b.setText(label);
-        b.setTextColor(gold ? Color.parseColor("#120E08") : Color.parseColor("#F4F6FA"));
+        b.setTextColor(gold ? Color.BLACK : C_TEXT);
         b.setTextSize(13f);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(act, 8), dp(act, 12), dp(act, 8), dp(act, 12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(gold ? Color.parseColor("#D9A441") : Color.parseColor("#141D30"));
-        bg.setCornerRadius(dp(act, 10));
-        if (!gold) bg.setStroke(dp(act, 1), Color.parseColor("#283550"));
-        b.setBackground(bg);
+        b.setPadding(dp(act, 10), dp(act, 13), dp(act, 10), dp(act, 13));
+        b.setBackground(rippleBg(act,
+                gold ? C_GOLD : C_ELEV,
+                12,
+                gold ? 0 : C_STROKE,
+                gold ? 0 : 1,
+                gold ? Color.parseColor("#33000000") : Color.parseColor("#24FFFFFF")));
         b.setOnClickListener(onClick);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         if (row.getChildCount() > 0) lp.leftMargin = dp(act, 8);
         row.addView(b, lp);
     }
 
-    private static TextView makeTextAction(Activity act, String text, String hexColor) {
+    private static TextView makeTextAction(Activity act, String text, int color) {
         TextView tv = new TextView(act);
         tv.setText(text);
-        tv.setTextColor(Color.parseColor(hexColor));
+        tv.setTextColor(color);
         tv.setTextSize(13.5f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(0, dp(act, 12), 0, dp(act, 4));
+        tv.setPadding(0, dp(act, 14), 0, dp(act, 4));
         return tv;
+    }
+
+    private static GradientDrawable roundBg(Activity act, int fill, int radiusDp, int strokeColor, int strokeDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(act, radiusDp));
+        if (strokeDp > 0 && strokeColor != 0) g.setStroke(dp(act, strokeDp), strokeColor);
+        g.setDither(true);
+        return g;
+    }
+
+    private static RippleDrawable rippleBg(Activity act, int fill, int radiusDp, int strokeColor, int strokeDp, int ripple) {
+        GradientDrawable content = roundBg(act, fill, radiusDp, strokeColor, strokeDp);
+        GradientDrawable mask = roundBg(act, Color.WHITE, radiusDp, 0, 0);
+        return new RippleDrawable(ColorStateList.valueOf(ripple), content, mask);
     }
 
     private static int dp(Activity act, int v) {

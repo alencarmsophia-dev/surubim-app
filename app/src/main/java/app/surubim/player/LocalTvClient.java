@@ -21,10 +21,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Cliente Wi-Fi Local multi-TV para Fire TV (porta 8765):
+ * Cliente Wi-Fi Local multi-TV para TV (porta 8765):
  * - Custo R$ 0: conversa direto na rede local sem tocar em Vercel ou Supabase.
  * - Zero polling em segundo plano: só envia 1 requisição quando o usuário toca.
- * - Suporta várias Fire TVs salvas com apelido (ex.: Sala, Quarto).
+ * - Suporta várias TVs salvas com apelido (ex.: Sala, Quarto).
  */
 public final class LocalTvClient {
     public static final int DEFAULT_PORT = 8765;
@@ -40,7 +40,7 @@ public final class LocalTvClient {
         public final String pin;
 
         public TvDevice(String name, String ip, String pin) {
-            this.name = (name == null || name.trim().isEmpty()) ? ("Fire TV (" + ip + ")") : name.trim();
+            this.name = (name == null || name.trim().isEmpty()) ? ("TV (" + ip + ")") : name.trim();
             this.ip = ip;
             this.pin = pin;
         }
@@ -73,7 +73,7 @@ public final class LocalTvClient {
         if (out.isEmpty()) {
             String ip = sp.getString(PREF_IP, "").trim();
             String pin = sp.getString(PREF_PIN, "").trim();
-            String name = sp.getString(PREF_NAME, "Minha Fire TV").trim();
+            String name = sp.getString(PREF_NAME, "Minha TV").trim();
             if (!ip.isEmpty() && !pin.isEmpty()) {
                 TvDevice d = new TvDevice(name, ip, pin);
                 out.add(d);
@@ -121,7 +121,7 @@ public final class LocalTvClient {
         for (TvDevice d : getSavedDevices(ctx)) {
             if (d.ip.equals(ip)) return d.name;
         }
-        return ip.isEmpty() ? "" : ("Fire TV (" + ip + ")");
+        return ip.isEmpty() ? "" : ("TV (" + ip + ")");
     }
 
     public static boolean isConfigured(Context ctx) {
@@ -141,7 +141,7 @@ public final class LocalTvClient {
         if (ctx == null) return;
         String cIp = cleanIp(ip);
         String cPin = pin == null ? "" : pin.trim();
-        String cName = (name == null || name.trim().isEmpty()) ? ("Fire TV (" + cIp + ")") : name.trim();
+        String cName = (name == null || name.trim().isEmpty()) ? ("TV (" + cIp + ")") : name.trim();
         TvDevice dev = new TvDevice(cName, cIp, cPin);
 
         List<TvDevice> list = getSavedDevices(ctx);
@@ -214,7 +214,7 @@ public final class LocalTvClient {
         final String ip = parsed[0];
         final String pin = parsed[1];
         if (ip.isEmpty() || pin.isEmpty()) {
-            post(cb, false, "Informe o IP da Fire TV e o PIN de 4 dígitos.");
+            post(cb, false, "Informe o IP da TV e o PIN de 4 dígitos.");
             return;
         }
         AppExecutors.io(() -> {
@@ -230,12 +230,12 @@ public final class LocalTvClient {
                     saveConnection(ctx, rawName, ip, pin);
                     post(cb, true, "Conectada: " + getSavedName(ctx) + " (" + ip + ")");
                 } else if (code == 403) {
-                    post(cb, false, "PIN inválido. Confira o código atual na tela da Fire TV.");
+                    post(cb, false, "PIN inválido. Confira o código atual na tela da TV.");
                 } else {
-                    post(cb, false, "A Fire TV respondeu HTTP " + code + ".");
+                    post(cb, false, "A TV respondeu HTTP " + code + ".");
                 }
             } catch (Exception e) {
-                post(cb, false, "Não foi possível achar a TV em " + ip + ". Verifique se estão no mesmo Wi-Fi e com o Surubim aberto na Fire TV.");
+                post(cb, false, "Não foi possível achar a TV em " + ip + ". Verifique se estão no mesmo Wi-Fi e com o Surubim aberto na TV.");
             } finally {
                 if (conn != null) conn.disconnect();
             }
@@ -252,7 +252,7 @@ public final class LocalTvClient {
         final String ip = getSavedIp(ctx);
         final String pin = getSavedPin(ctx);
         if (ip.isEmpty() || pin.isEmpty()) {
-            post(cb, false, "Conecte sua Fire TV primeiro em Conectar TV (Wi-Fi Local).");
+            post(cb, false, "Conecte sua TV primeiro em Conectar TV (Wi-Fi Local).");
             return;
         }
         AppExecutors.io(() -> {
@@ -277,7 +277,7 @@ public final class LocalTvClient {
         final String ip = getSavedIp(ctx);
         final String pin = getSavedPin(ctx);
         if (ip.isEmpty() || pin.isEmpty()) {
-            post(cb, false, "Nenhuma Fire TV conectada no Wi-Fi Local.");
+            post(cb, false, "Nenhuma TV conectada no Wi-Fi Local.");
             return;
         }
         AppExecutors.io(() -> {
@@ -311,7 +311,7 @@ public final class LocalTvClient {
             int code = conn.getResponseCode();
             String resp = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
             if (code == 403) {
-                post(cb, false, "PIN expirado. Abra Conectar Celular na Fire TV e atualize o PIN.");
+                post(cb, false, "PIN expirado. Abra Conectar Celular na TV e atualize o PIN.");
                 return;
             }
             JSONObject j = resp.startsWith("{") ? new JSONObject(resp) : null;
@@ -320,11 +320,11 @@ public final class LocalTvClient {
             } else {
                 String err = (j != null && !j.optString("error", "").isEmpty())
                         ? j.optString("error")
-                        : "Não foi possível comunicar com a Fire TV.";
+                        : "Não foi possível comunicar com a TV.";
                 post(cb, false, err);
             }
         } catch (Exception e) {
-            post(cb, false, "Sem resposta da Fire TV (" + ip + "). Confira se está no mesmo Wi-Fi.");
+            post(cb, false, "Sem resposta da TV (" + ip + "). Confira se está no mesmo Wi-Fi.");
         } finally {
             if (conn != null) conn.disconnect();
         }

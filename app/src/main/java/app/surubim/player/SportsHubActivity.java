@@ -1,7 +1,6 @@
 package app.surubim.player;
 
 import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
@@ -50,19 +49,19 @@ import androidx.core.view.WindowInsetsCompat;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Central de Esportes v9 — Tela Nativa Edge-to-Edge OLED (#000000):
- * - Zero pixelização (RGBA_8888 + dither em todos os gradientes)
- * - Pré-aquecimento e cache 3 camadas (abertura instantânea 0ms + skeleton shimmer animado)
- * - Guia inteligente recolhível ("Como assistir") com botão (?)
- * - Abas segmentadas com indicador deslizante: Hoje | Campeonatos (7 dias) | Canais
+ * Central de Esportes v10 — Tela Nativa Edge-to-Edge OLED (#000000):
+ * - Zero jogos encerrados em qualquer aba (somente Ao Vivo e Próximos jogos)
+ * - Nova aba dedicada "Agenda 7d" com seletor horizontal de dias (próximos 6–7 dias), contagem por dia e filtros
+ * - Abas segmentadas com indicador deslizante: Hoje | Agenda 7d | Ligas | Canais
  * - Motor SportsChannelMatcher com pontuação multi-camadas e Bottom Sheet de 1 toque para o Player
  * - Blindagem 100% no Perfil Kids
  */
@@ -76,7 +75,6 @@ public class SportsHubActivity extends AppCompatActivity {
     private static final int C_ELEV = Color.parseColor("#14151B");
     private static final int C_STROKE = Color.parseColor("#1AFFFFFF");
     private static final int C_GOLD = Color.parseColor("#E5B853");
-    private static final int C_GOLD_DIM = Color.parseColor("#D9A441");
     private static final int C_TEXT = Color.parseColor("#FFFFFF");
     private static final int C_MUTED = Color.parseColor("#9BA5B8");
     private static final int C_DIM = Color.parseColor("#646D80");
@@ -89,8 +87,9 @@ public class SportsHubActivity extends AppCompatActivity {
     private final List<Animator> activeAnimators = new ArrayList<>();
 
     private float density;
-    private int activeTab = 0; // 0=Hoje, 1=Campeonatos, 2=Canais
+    private int activeTab = 0; // 0=Hoje, 1=Agenda 7d, 2=Ligas, 3=Canais
     private String activeSportFilter = "todos"; // todos, live, futebol, basquete, lutas
+    private String selectedAgendaDay = "ALL";
     private String searchQuery = "";
     private SportsGuideHelper.League selectedLeague = null;
 
@@ -107,7 +106,7 @@ public class SportsHubActivity extends AppCompatActivity {
     private HorizontalScrollView chipsScroll;
     private View headerDivider, tabIndicator;
     private TextView tvLivePill, tvLiveDot, btnHelp, btnRefresh, btnClearSearch;
-    private final TextView[] tabLabels = new TextView[3];
+    private final TextView[] tabLabels = new TextView[4];
     private final Map<String, TextView> chipViews = new LinkedHashMap<>();
     private EditText etSearch;
     private ScrollView mainScroll;
@@ -128,16 +127,13 @@ public class SportsHubActivity extends AppCompatActivity {
         activeTab = savedInstanceState != null
                 ? savedInstanceState.getInt("active_tab", 0)
                 : getIntent().getIntExtra("initial_tab", 0);
-        if (activeTab < 0 || activeTab > 2) activeTab = 0;
+        if (activeTab < 0 || activeTab > 3) activeTab = 0;
 
         configureOledWindow();
         buildUi();
         setContentView(rootCol);
 
-        // Indexa canais Ao Vivo do CatalogDb em background (<10ms)
         loadLiveChannelsIndexAsync();
-
-        // Carrega dados do guia esportivo (0ms do cache se disponível + refresh silencioso)
         fetchSportsData(false);
     }
 
@@ -174,7 +170,7 @@ public class SportsHubActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        if (activeTab == 1 && selectedLeague != null) {
+        if (activeTab == 2 && selectedLeague != null) {
             selectedLeague = null;
             renderCurrentTab(true);
             return;
@@ -260,7 +256,6 @@ public class SportsHubActivity extends AppCompatActivity {
         tvTitle.setPadding(dp(4), 0, dp(8), 0);
         headerBar.addView(tvTitle);
 
-        // Pill AO VIVO pulsante
         LinearLayout livePillWrap = new LinearLayout(this);
         livePillWrap.setOrientation(LinearLayout.HORIZONTAL);
         livePillWrap.setGravity(Gravity.CENTER_VERTICAL);
@@ -284,10 +279,8 @@ public class SportsHubActivity extends AppCompatActivity {
         livePillWrap.addView(tvLivePill);
         headerBar.addView(livePillWrap);
 
-        View spacer = new View(this);
-        headerBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        headerBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Botão (?) Guia de Instruções
         btnHelp = new TextView(this);
         btnHelp.setText("?");
         btnHelp.setTextSize(14f);
@@ -300,7 +293,6 @@ public class SportsHubActivity extends AppCompatActivity {
         hlp.rightMargin = dp(8);
         headerBar.addView(btnHelp, hlp);
 
-        // Botão Atualizar (com rotação animada + cooldown 10s)
         btnRefresh = new TextView(this);
         btnRefresh.setText("↻");
         btnRefresh.setTextColor(C_TEXT);
@@ -319,7 +311,7 @@ public class SportsHubActivity extends AppCompatActivity {
         headerDivider.setAlpha(0f);
         rootCol.addView(headerDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
-        // ===== [B] GUIA INTELIGENTE RECOLHÍVEL ("COMO ASSISTIR") =====
+        // ===== [B] GUIA INTELIGENTE RECOLHÍVEL =====
         SharedPreferences uiSp = getSharedPreferences(PREFS_UI, MODE_PRIVATE);
         guideVisible = !uiSp.getBoolean(KEY_GUIDE_DISMISSED, false);
         guideCard = buildGuideCard();
@@ -329,7 +321,6 @@ public class SportsHubActivity extends AppCompatActivity {
         glp.setMargins(dp(16), dp(6), dp(16), dp(4));
         rootCol.addView(guideCard, glp);
 
-        // Banner discreto de aviso offline (quando exibindo cache)
         offlineBanner = new LinearLayout(this);
         offlineBanner.setOrientation(LinearLayout.HORIZONTAL);
         offlineBanner.setGravity(Gravity.CENTER_VERTICAL);
@@ -352,7 +343,7 @@ public class SportsHubActivity extends AppCompatActivity {
         olp.setMargins(dp(16), dp(4), dp(16), dp(2));
         rootCol.addView(offlineBanner, olp);
 
-        // ===== [C] ABAS SEGMENTADAS COM INDICADOR DESLIZANTE =====
+        // ===== [C] 4 ABAS SEGMENTADAS (Hoje | Agenda 7d | Ligas | Canais) =====
         FrameLayout tabContainer = new FrameLayout(this);
         tabContainer.setBackground(roundBg(C_ELEV, 12, C_STROKE, 1));
         tabContainer.setPadding(dp(3), dp(3), dp(3), dp(3));
@@ -363,12 +354,12 @@ public class SportsHubActivity extends AppCompatActivity {
 
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] titles = {"Hoje", "Campeonatos", "Canais"};
-        for (int i = 0; i < 3; i++) {
+        String[] titles = {"Hoje", "Agenda 7d", "Ligas", "Canais"};
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             TextView tv = new TextView(this);
             tv.setText(titles[i]);
-            tv.setTextSize(13f);
+            tv.setTextSize(12.2f);
             tv.setGravity(Gravity.CENTER);
             tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             tv.setOnClickListener(v -> switchTab(idx));
@@ -444,7 +435,6 @@ public class SportsHubActivity extends AppCompatActivity {
         slp.setMargins(dp(16), dp(10), dp(16), dp(0));
         rootCol.addView(searchRow, slp);
 
-        // Horizontal Sport Filter Chips
         chipsScroll = new HorizontalScrollView(this);
         chipsScroll.setHorizontalScrollBarEnabled(false);
         chipsScroll.setClipToPadding(false);
@@ -502,7 +492,6 @@ public class SportsHubActivity extends AppCompatActivity {
             }
         });
 
-        // Insets Edge-to-Edge
         ViewCompat.setOnApplyWindowInsetsListener(rootCol, (v, insets) -> {
             int top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
             int bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.ime()).bottom;
@@ -546,7 +535,7 @@ public class SportsHubActivity extends AppCompatActivity {
         card.addView(top);
 
         TextView body = new TextView(this);
-        body.setText("1. Escolha o jogo ou campeonato  ·  2. Toque no card para abrir os canais compatíveis em ordem de precisão e qualidade (4K/FHD/HD)  ·  3. Clique no canal para abrir o player direto.");
+        body.setText("1. Escolha o jogo de hoje ou da Agenda 7d  ·  2. Toque no card para abrir os canais ranqueados em 4K/FHD/HD  ·  3. Clique no canal para abrir o player direto.");
         body.setTextColor(C_MUTED);
         body.setTextSize(12f);
         body.setLineSpacing(dp(2), 1f);
@@ -583,9 +572,12 @@ public class SportsHubActivity extends AppCompatActivity {
         if (idx == activeTab && selectedLeague == null) return;
         activeTab = idx;
         selectedLeague = null;
+        if (idx == 1 && "live".equals(activeSportFilter)) {
+            activeSportFilter = "todos";
+            updateChipStyles();
+        }
         positionTabIndicator(idx, true);
         updateTabLabelColors();
-        chipsScroll.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         if (mainScroll != null) mainScroll.scrollTo(0, 0);
 
         contentBox.animate().alpha(0f).setDuration(90).withEndAction(() -> {
@@ -601,7 +593,7 @@ public class SportsHubActivity extends AppCompatActivity {
         View parent = (View) tabIndicator.getParent();
         int innerW = parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight();
         if (innerW <= 0) return;
-        int segW = innerW / 3;
+        int segW = innerW / 4;
         ViewGroup.LayoutParams lp = tabIndicator.getLayoutParams();
         if (lp.width != segW) {
             lp.width = segW;
@@ -617,13 +609,18 @@ public class SportsHubActivity extends AppCompatActivity {
     }
 
     private void updateTabLabelColors() {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             if (tabLabels[i] != null) {
                 tabLabels[i].setTextColor(i == activeTab ? C_TEXT : C_MUTED);
             }
         }
         if (chipsScroll != null) {
-            chipsScroll.setVisibility(activeTab == 0 ? View.VISIBLE : View.GONE);
+            boolean showChips = (activeTab == 0 || activeTab == 1);
+            chipsScroll.setVisibility(showChips ? View.VISIBLE : View.GONE);
+            TextView liveChip = chipViews.get("live");
+            if (liveChip != null) {
+                liveChip.setVisibility(activeTab == 0 ? View.VISIBLE : View.GONE);
+            }
         }
     }
 
@@ -831,19 +828,22 @@ public class SportsHubActivity extends AppCompatActivity {
         if (activeTab == 0) {
             renderTodayTab(animateEntrance);
         } else if (activeTab == 1) {
+            renderAgenda7DaysTab(animateEntrance);
+        } else if (activeTab == 2) {
             renderLeaguesTab(animateEntrance);
         } else {
             renderQuickChannelsTab(animateEntrance);
         }
     }
 
-    // ==================== ABA 0: HOJE ====================
+    // ==================== ABA 0: HOJE (ZERO ENCERRADOS) ====================
     private void renderTodayTab(boolean animateEntrance) {
         List<SportsGuideHelper.Match> all = currentData != null ? currentData.matches : Collections.emptyList();
         List<SportsGuideHelper.Match> filtered = new ArrayList<>();
         String qNorm = normSearch(searchQuery);
 
         for (SportsGuideHelper.Match m : all) {
+            if (SportsGuideHelper.isEnded(m)) continue; // Nunca exibir jogos encerrados
             if ("live".equals(activeSportFilter) && !SportsGuideHelper.isLive(m)) continue;
             if ("futebol".equals(activeSportFilter) && !"futebol".equals(m.sport)) continue;
             if ("basquete".equals(activeSportFilter) && !"basquete".equals(m.sport)) continue;
@@ -856,15 +856,21 @@ public class SportsHubActivity extends AppCompatActivity {
             filtered.add(m);
         }
 
-        // Ordena: Ao Vivo primeiro -> Programados -> Encerrados
-        Collections.sort(filtered, (a, b) -> Integer.compare(statusRank(a), statusRank(b)));
+        Collections.sort(filtered, (a, b) -> {
+            int sa = SportsGuideHelper.isLive(a) ? 0 : 1;
+            int sb = SportsGuideHelper.isLive(b) ? 0 : 1;
+            if (sa != sb) return Integer.compare(sa, sb);
+            String ta = a.timeBrt != null ? a.timeBrt : "99:99";
+            String tb = b.timeBrt != null ? b.timeBrt : "99:99";
+            return ta.compareTo(tb);
+        });
 
         if (filtered.isEmpty()) {
             renderEmptyState(
                     currentData != null && currentData.networkError && all.isEmpty()
                             ? "Sem conexão com o guia esportivo"
-                            : (qNorm.isEmpty() ? "Nenhum jogo nesta categoria agora" : "Nenhum jogo encontrado para \"" + searchQuery + "\""),
-                    "Você pode conferir a agenda de 7 dias em Campeonatos ou abrir os Canais de Esportes diretamente.",
+                            : (qNorm.isEmpty() ? "Sem jogos ao vivo ou pendentes hoje" : "Nenhum jogo encontrado para \"" + searchQuery + "\""),
+                    "Confira os próximos jogos na Agenda 7d ou abra os Canais de Esportes diretamente.",
                     true
             );
             return;
@@ -872,7 +878,7 @@ public class SportsHubActivity extends AppCompatActivity {
 
         int animIdx = 0;
         for (SportsGuideHelper.Match m : filtered) {
-            View card = buildMatchCard(m);
+            View card = buildMatchCard(m, false);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(10);
             contentBox.addView(card, lp);
@@ -887,16 +893,194 @@ public class SportsHubActivity extends AppCompatActivity {
         }
     }
 
-    private int statusRank(SportsGuideHelper.Match m) {
-        if (SportsGuideHelper.isLive(m)) return 0;
-        if (!SportsGuideHelper.isEnded(m)) return 1;
-        return 2;
+    // ==================== ABA 1: AGENDA DOS PRÓXIMOS 6–7 DIAS ====================
+    private void renderAgenda7DaysTab(boolean animateEntrance) {
+        List<SportsGuideHelper.Match> pool = collectAllUpcoming7Days();
+        String qNorm = normSearch(searchQuery);
+
+        List<SportsGuideHelper.Match> filtered = new ArrayList<>();
+        for (SportsGuideHelper.Match m : pool) {
+            if (SportsGuideHelper.isEnded(m)) continue;
+            if ("futebol".equals(activeSportFilter) && !"futebol".equals(m.sport)) continue;
+            if ("basquete".equals(activeSportFilter) && !"basquete".equals(m.sport)) continue;
+            if ("lutas".equals(activeSportFilter) && !"lutas".equals(m.sport)) continue;
+            if (!qNorm.isEmpty()) {
+                String hay = normSearch(m.home + " " + m.away + " " + m.league + " " + m.channelsText() + " " + m.dateBrt + " " + m.timeBrt);
+                if (!hay.contains(qNorm)) continue;
+            }
+            filtered.add(m);
+        }
+
+        if (filtered.isEmpty()) {
+            renderEmptyState(
+                    "Nenhum jogo futuro encontrado nos próximos 7 dias",
+                    "Toque em Atualizar para sincronizar a agenda ou explore os Canais de Esportes.",
+                    false
+            );
+            return;
+        }
+
+        // Agrupa por dia ordenado cronologicamente
+        Map<String, List<SportsGuideHelper.Match>> byDay = new LinkedHashMap<>();
+        for (SportsGuideHelper.Match m : filtered) {
+            String dayKey = (m.dateBrt != null && !m.dateBrt.trim().isEmpty()) ? m.dateBrt.trim() : "Próximos jogos";
+            List<SportsGuideHelper.Match> lst = byDay.get(dayKey);
+            if (lst == null) {
+                lst = new ArrayList<>();
+                byDay.put(dayKey, lst);
+            }
+            lst.add(m);
+        }
+
+        if (!"ALL".equals(selectedAgendaDay) && !byDay.containsKey(selectedAgendaDay)) {
+            selectedAgendaDay = "ALL";
+        }
+
+        // Seletor horizontal de dias da semana (6–7 dias)
+        HorizontalScrollView dayScroll = new HorizontalScrollView(this);
+        dayScroll.setHorizontalScrollBarEnabled(false);
+        dayScroll.setClipToPadding(false);
+        LinearLayout dayStrip = new LinearLayout(this);
+        dayStrip.setOrientation(LinearLayout.HORIZONTAL);
+
+        dayStrip.addView(buildDayPill("ALL", "Todos (" + filtered.size() + ")", "ALL".equals(selectedAgendaDay)));
+        for (Map.Entry<String, List<SportsGuideHelper.Match>> e : byDay.entrySet()) {
+            String dKey = e.getKey();
+            String shortLabel = shortDayLabel(dKey) + " · " + e.getValue().size();
+            dayStrip.addView(buildDayPill(dKey, shortLabel, dKey.equals(selectedAgendaDay)));
+        }
+        dayScroll.addView(dayStrip);
+        LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dslp.bottomMargin = dp(12);
+        contentBox.addView(dayScroll, dslp);
+
+        int animIdx = 0;
+        for (Map.Entry<String, List<SportsGuideHelper.Match>> e : byDay.entrySet()) {
+            if (!"ALL".equals(selectedAgendaDay) && !selectedAgendaDay.equals(e.getKey())) continue;
+
+            LinearLayout dayHdrRow = new LinearLayout(this);
+            dayHdrRow.setOrientation(LinearLayout.HORIZONTAL);
+            dayHdrRow.setGravity(Gravity.CENTER_VERTICAL);
+            dayHdrRow.setPadding(dp(2), dp(6), dp(2), dp(8));
+
+            TextView tvDay = new TextView(this);
+            tvDay.setText(e.getKey().toUpperCase(Locale.ROOT));
+            tvDay.setTextColor(C_GOLD);
+            tvDay.setTextSize(11.5f);
+            tvDay.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tvDay.setLetterSpacing(0.06f);
+            dayHdrRow.addView(tvDay, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvCnt = new TextView(this);
+            int n = e.getValue().size();
+            tvCnt.setText(n + (n == 1 ? " jogo" : " jogos"));
+            tvCnt.setTextColor(C_DIM);
+            tvCnt.setTextSize(11f);
+            dayHdrRow.addView(tvCnt);
+            contentBox.addView(dayHdrRow);
+
+            for (SportsGuideHelper.Match m : e.getValue()) {
+                View card = buildMatchCard(m, true);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.bottomMargin = dp(10);
+                contentBox.addView(card, lp);
+                if (animateEntrance && animIdx < 6) {
+                    card.setAlpha(0f);
+                    card.setTranslationY(dp(12));
+                    card.animate().alpha(1f).translationY(0f).setDuration(180)
+                            .setStartDelay(animIdx * 28L)
+                            .setInterpolator(new DecelerateInterpolator(1.6f)).start();
+                }
+                animIdx++;
+            }
+        }
     }
 
-    private View buildMatchCard(final SportsGuideHelper.Match m) {
+    private View buildDayPill(final String dayKey, String label, boolean selected) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(11.5f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTextColor(selected ? Color.BLACK : C_MUTED);
+        tv.setBackground(roundBg(selected ? C_GOLD : C_ELEV, 10, selected ? C_GOLD : C_STROKE, 1));
+        tv.setPadding(dp(12), dp(7), dp(12), dp(7));
+        tv.setOnClickListener(v -> {
+            selectedAgendaDay = dayKey;
+            renderCurrentTab(true);
+        });
+        attachPressScale(tv, 0.94f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(8);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private List<SportsGuideHelper.Match> collectAllUpcoming7Days() {
+        if (currentData == null) return Collections.emptyList();
+        List<SportsGuideHelper.Match> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+
+        for (SportsGuideHelper.Match m : currentData.matches) {
+            if (m == null || SportsGuideHelper.isEnded(m)) continue;
+            String k = dedupKey(m);
+            if (seen.add(k)) out.add(m);
+        }
+        for (SportsGuideHelper.League lg : currentData.leagues) {
+            if (lg == null || lg.upcoming == null) continue;
+            for (SportsGuideHelper.Match m : lg.upcoming) {
+                if (m == null || SportsGuideHelper.isEnded(m)) continue;
+                String k = dedupKey(m);
+                if (seen.add(k)) out.add(m);
+            }
+        }
+
+        Collections.sort(out, (a, b) -> {
+            int da = dateSortKey(a.dateBrt);
+            int db = dateSortKey(b.dateBrt);
+            if (da != db) return Integer.compare(da, db);
+            int la = SportsGuideHelper.isLive(a) ? 0 : 1;
+            int lb = SportsGuideHelper.isLive(b) ? 0 : 1;
+            if (la != lb) return Integer.compare(la, lb);
+            String ta = a.timeBrt != null ? a.timeBrt : "99:99";
+            String tb = b.timeBrt != null ? b.timeBrt : "99:99";
+            return ta.compareTo(tb);
+        });
+        return out;
+    }
+
+    private static String dedupKey(SportsGuideHelper.Match m) {
+        return normSearch((m.dateBrt != null ? m.dateBrt : "") + "|" + m.home + "|" + m.away);
+    }
+
+    private static int dateSortKey(String dateBrt) {
+        if (dateBrt == null || dateBrt.trim().isEmpty()) return 99999999;
+        String s = dateBrt.trim().toLowerCase(Locale.ROOT);
+        if (s.contains("hoje")) return 0;
+        if (s.contains("amanha") || s.contains("amanhã")) return 1;
+        // Procura padrão DD/MM ou YYYY-MM-DD
+        java.util.regex.Matcher iso = java.util.regex.Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})").matcher(s);
+        if (iso.find()) {
+            return Integer.parseInt(iso.group(1)) * 10000 + Integer.parseInt(iso.group(2)) * 100 + Integer.parseInt(iso.group(3));
+        }
+        java.util.regex.Matcher br = java.util.regex.Pattern.compile("(\\d{1,2})/(\\d{1,2})").matcher(s);
+        if (br.find()) {
+            int dd = Integer.parseInt(br.group(1));
+            int mm = Integer.parseInt(br.group(2));
+            return 20260000 + mm * 100 + dd;
+        }
+        return 99999998;
+    }
+
+    private static String shortDayLabel(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "Em breve";
+        String s = raw.trim();
+        if (s.length() <= 12) return s;
+        return s.substring(0, 12);
+    }
+
+    private View buildMatchCard(final SportsGuideHelper.Match m, boolean isAgendaMode) {
         final boolean isLive = SportsGuideHelper.isLive(m);
-        final boolean isEnded = SportsGuideHelper.isEnded(m);
-        final boolean showScores = SportsGuideHelper.shouldShowScores(m);
+        final boolean showScores = isLive && SportsGuideHelper.shouldShowScores(m);
         final List<SportsChannelMatcher.MatchResult> previewMatches = channelsReady
                 ? SportsChannelMatcher.matchForMatch(m, indexedChannels, 6)
                 : Collections.emptyList();
@@ -932,7 +1116,6 @@ public class SportsHubActivity extends AppCompatActivity {
         tvLeague.setEllipsize(TextUtils.TruncateAt.END);
         metaRow.addView(tvLeague, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Status Pill
         LinearLayout stPill = new LinearLayout(this);
         stPill.setOrientation(LinearLayout.HORIZONTAL);
         stPill.setGravity(Gravity.CENTER_VERTICAL);
@@ -952,18 +1135,17 @@ public class SportsHubActivity extends AppCompatActivity {
             tvSt.setTextSize(10f);
             tvSt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             stPill.addView(tvSt);
-        } else if (isEnded) {
-            stPill.setBackground(roundBg(Color.parseColor("#14FFFFFF"), 99, C_STROKE, 1));
-            TextView tvSt = new TextView(this);
-            tvSt.setText("ENCERRADO");
-            tvSt.setTextColor(C_DIM);
-            tvSt.setTextSize(10f);
-            tvSt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            stPill.addView(tvSt);
         } else {
             stPill.setBackground(roundBg(Color.parseColor("#1AE5B853"), 99, Color.parseColor("#44E5B853"), 1));
             TextView tvSt = new TextView(this);
-            tvSt.setText(SportsGuideHelper.formatStatusBadge(m));
+            String tm = m.timeBrt != null ? m.timeBrt.trim() : "";
+            String badgeTxt;
+            if (isAgendaMode) {
+                badgeTxt = tm.isEmpty() ? "PROGRAMADO" : tm;
+            } else {
+                badgeTxt = SportsGuideHelper.formatStatusBadge(m);
+            }
+            tvSt.setText(badgeTxt);
             tvSt.setTextColor(C_GOLD);
             tvSt.setTextSize(10f);
             tvSt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -972,13 +1154,12 @@ public class SportsHubActivity extends AppCompatActivity {
         metaRow.addView(stPill);
         card.addView(metaRow);
 
-        // Row 2 & 3: Times / Lutadores + Placar Tabular
-        card.addView(buildTeamRow(m.home, m.homeLogo, showScores ? (m.homeScore.isEmpty() ? "—" : m.homeScore) : "", isEnded),
+        // Row 2 & 3: Times / Lutadores + Placar Tabular (apenas ao vivo)
+        card.addView(buildTeamRow(m.home, m.homeLogo, showScores ? (m.homeScore.isEmpty() ? "—" : m.homeScore) : ""),
                 marginTopLp(11));
-        card.addView(buildTeamRow(m.away, m.awayLogo, showScores ? (m.awayScore.isEmpty() ? "—" : m.awayScore) : "", isEnded),
+        card.addView(buildTeamRow(m.away, m.awayLogo, showScores ? (m.awayScore.isEmpty() ? "—" : m.awayScore) : ""),
                 marginTopLp(7));
 
-        // Divider
         View div = new View(this);
         div.setBackgroundColor(C_STROKE);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
@@ -986,7 +1167,6 @@ public class SportsHubActivity extends AppCompatActivity {
         dlp.bottomMargin = dp(10);
         card.addView(div, dlp);
 
-        // Row 4: Canais detectados + CTA Pill
         LinearLayout foot = new LinearLayout(this);
         foot.setOrientation(LinearLayout.HORIZONTAL);
         foot.setGravity(Gravity.CENTER_VERTICAL);
@@ -1009,10 +1189,6 @@ public class SportsHubActivity extends AppCompatActivity {
             cta.setText(foundCnt > 0 ? ("Assistir (" + foundCnt + ")") : "Assistir agora");
             cta.setTextColor(Color.BLACK);
             cta.setBackground(roundBg(C_GOLD, 99, 0, 0));
-        } else if (isEnded) {
-            cta.setText("Ver canais");
-            cta.setTextColor(C_MUTED);
-            cta.setBackground(roundBg(C_ELEV, 99, C_STROKE, 1));
         } else {
             cta.setText(foundCnt > 0 ? ("Ver canais (" + foundCnt + ")") : "Ver canais");
             cta.setTextColor(C_GOLD);
@@ -1026,12 +1202,11 @@ public class SportsHubActivity extends AppCompatActivity {
         return card;
     }
 
-    private LinearLayout buildTeamRow(String name, String logoUrl, String score, boolean muted) {
+    private LinearLayout buildTeamRow(String name, String logoUrl, String score) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Crest medallion com monograma fallback limpo
         FrameLayout crest = new FrameLayout(this);
         crest.setBackground(roundBg(Color.parseColor("#181A22"), 99, C_STROKE, 1));
         TextView mono = new TextView(this);
@@ -1053,7 +1228,7 @@ public class SportsHubActivity extends AppCompatActivity {
 
         TextView tvName = new TextView(this);
         tvName.setText(name != null && !name.trim().isEmpty() ? name.trim() : "A definir");
-        tvName.setTextColor(muted ? C_MUTED : C_TEXT);
+        tvName.setTextColor(C_TEXT);
         tvName.setTextSize(14.5f);
         tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvName.setMaxLines(1);
@@ -1064,7 +1239,7 @@ public class SportsHubActivity extends AppCompatActivity {
         if (score != null && !score.isEmpty()) {
             TextView tvSc = new TextView(this);
             tvSc.setText(score);
-            tvSc.setTextColor(muted ? C_MUTED : C_TEXT);
+            tvSc.setTextColor(C_TEXT);
             tvSc.setTextSize(18f);
             tvSc.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             if (Build.VERSION.SDK_INT >= 21) tvSc.setFontFeatureSettings("tnum");
@@ -1075,10 +1250,10 @@ public class SportsHubActivity extends AppCompatActivity {
         return row;
     }
 
-    // ==================== ABA 1: CAMPEONATOS (7 DIAS) ====================
+    // ==================== ABA 2: LIGAS / CAMPEONATOS (ZERO ENCERRADOS) ====================
     private void renderLeaguesTab(boolean animateEntrance) {
         if (selectedLeague != null) {
-            renderLeagueSchedule(selectedLeague, animateEntrance);
+            renderLeagueSchedule(selectedLeague);
             return;
         }
         List<SportsGuideHelper.League> leagues = currentData != null ? currentData.leagues : Collections.emptyList();
@@ -1097,7 +1272,6 @@ public class SportsHubActivity extends AppCompatActivity {
             return;
         }
 
-        // Grade limpa de 2 colunas
         for (int i = 0; i < filtered.size(); i += 2) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1123,6 +1297,13 @@ public class SportsHubActivity extends AppCompatActivity {
     }
 
     private View buildLeagueCard(final SportsGuideHelper.League lg) {
+        int activeUpcoming = 0;
+        if (lg.upcoming != null) {
+            for (SportsGuideHelper.Match m : lg.upcoming) {
+                if (m != null && !SportsGuideHelper.isEnded(m)) activeUpcoming++;
+            }
+        }
+
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(rippleCard(C_CARD, 16, C_STROKE, 1, Color.parseColor("#1FFFFFFF")));
@@ -1182,8 +1363,7 @@ public class SportsHubActivity extends AppCompatActivity {
         card.addView(tvName);
 
         TextView tvCnt = new TextView(this);
-        int total = Math.max(lg.upcomingCount, lg.upcoming.size());
-        tvCnt.setText(total > 0 ? (total + " jogos nos próximos 7d") : "Ver canais do torneio");
+        tvCnt.setText(activeUpcoming > 0 ? (activeUpcoming + " jogos nos próximos 7d") : "Ver canais do torneio");
         tvCnt.setTextColor(C_MUTED);
         tvCnt.setTextSize(11f);
         card.addView(tvCnt);
@@ -1191,7 +1371,7 @@ public class SportsHubActivity extends AppCompatActivity {
         return card;
     }
 
-    private void renderLeagueSchedule(SportsGuideHelper.League lg, boolean animateEntrance) {
+    private void renderLeagueSchedule(SportsGuideHelper.League lg) {
         LinearLayout backRow = new LinearLayout(this);
         backRow.setOrientation(LinearLayout.HORIZONTAL);
         backRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1224,14 +1404,9 @@ public class SportsHubActivity extends AppCompatActivity {
         blp.bottomMargin = dp(12);
         contentBox.addView(backRow, blp);
 
-        if (lg.upcoming.isEmpty()) {
-            renderEmptyState("Sem jogos agendados nos próximos 7 dias", "Você ainda pode abrir os canais oficiais desta competição.", false);
-            return;
-        }
-
-        // Agrupa por dia (dateBrt)
         Map<String, List<SportsGuideHelper.Match>> byDay = new LinkedHashMap<>();
         for (SportsGuideHelper.Match m : lg.upcoming) {
+            if (m == null || SportsGuideHelper.isEnded(m)) continue; // Zero encerrados
             String day = (m.dateBrt != null && !m.dateBrt.trim().isEmpty()) ? m.dateBrt.trim() : "Próximos jogos";
             List<SportsGuideHelper.Match> lst = byDay.get(day);
             if (lst == null) {
@@ -1239,6 +1414,11 @@ public class SportsHubActivity extends AppCompatActivity {
                 byDay.put(day, lst);
             }
             lst.add(m);
+        }
+
+        if (byDay.isEmpty()) {
+            renderEmptyState("Sem jogos pendentes nos próximos 7 dias", "Você ainda pode abrir os canais oficiais desta competição.", false);
+            return;
         }
 
         for (Map.Entry<String, List<SportsGuideHelper.Match>> e : byDay.entrySet()) {
@@ -1252,7 +1432,7 @@ public class SportsHubActivity extends AppCompatActivity {
             contentBox.addView(dayHdr);
 
             for (SportsGuideHelper.Match m : e.getValue()) {
-                View card = buildMatchCard(m);
+                View card = buildMatchCard(m, true);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.bottomMargin = dp(10);
                 contentBox.addView(card, lp);
@@ -1260,7 +1440,7 @@ public class SportsHubActivity extends AppCompatActivity {
         }
     }
 
-    // ==================== ABA 2: CANAIS RÁPIDOS ====================
+    // ==================== ABA 3: CANAIS RÁPIDOS ====================
     private void renderQuickChannelsTab(boolean animateEntrance) {
         String[][] networks = {
                 {"Premiere", "PR", "Futebol BR"},
@@ -1299,7 +1479,6 @@ public class SportsHubActivity extends AppCompatActivity {
             contentBox.addView(row, rlp);
         }
 
-        // Botão para grade completa de Esportes
         TextView btnAll = new TextView(this);
         btnAll.setText("Ver todos os canais de Esportes");
         btnAll.setTextColor(C_GOLD);
@@ -1387,7 +1566,7 @@ public class SportsHubActivity extends AppCompatActivity {
         activeSheet = sheet;
 
         FrameLayout backdrop = new FrameLayout(this);
-        backdrop.setBackgroundColor(Color.parseColor("#B3000000"));
+        backdrop.setBackgroundColor(Color.parseColor("#CC000000"));
         backdrop.setOnClickListener(v -> sheet.dismiss());
 
         LinearLayout panel = new LinearLayout(this);
@@ -1401,7 +1580,6 @@ public class SportsHubActivity extends AppCompatActivity {
         panel.setPadding(dp(18), dp(12), dp(18), dp(22));
         panel.setClickable(true);
 
-        // Handle bar
         View handle = new View(this);
         handle.setBackground(roundBg(Color.parseColor("#38FFFFFF"), 99, 0, 0));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(38), dp(4));
@@ -1492,7 +1670,6 @@ public class SportsHubActivity extends AppCompatActivity {
         row.setOnClickListener(v -> onTap.run());
         attachPressScale(row, 0.98f);
 
-        // Logo / Monograma do canal
         FrameLayout iconBox = new FrameLayout(this);
         iconBox.setBackground(roundBg(C_ELEV, 10, C_STROKE, 1));
         TextView mono = new TextView(this);
@@ -1623,7 +1800,7 @@ public class SportsHubActivity extends AppCompatActivity {
             btns.setGravity(Gravity.CENTER);
 
             TextView b1 = new TextView(this);
-            b1.setText("Campeonatos (7d)");
+            b1.setText("Agenda 7 dias");
             b1.setTextColor(Color.BLACK);
             b1.setTextSize(12f);
             b1.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -1639,7 +1816,7 @@ public class SportsHubActivity extends AppCompatActivity {
             b2.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             b2.setBackground(roundBg(C_ELEV, 99, C_STROKE, 1));
             b2.setPadding(dp(14), dp(8), dp(14), dp(8));
-            b2.setOnClickListener(v -> switchTab(2));
+            b2.setOnClickListener(v -> switchTab(3));
             LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp2.leftMargin = dp(8);
             btns.addView(b2, lp2);

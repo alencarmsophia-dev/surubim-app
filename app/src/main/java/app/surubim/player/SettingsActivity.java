@@ -294,7 +294,7 @@ public class SettingsActivity extends AppCompatActivity {
             item.setClickable(true);
             item.setFocusable(true);
 
-            int sz = dp(isActive ? 82 : 70);
+            int sz = dp(isActive ? 104 : 88);
             FrameLayout ringWrap = new FrameLayout(this);
             if (isActive) {
                 GradientDrawable halo = new GradientDrawable();
@@ -302,10 +302,10 @@ public class SettingsActivity extends AppCompatActivity {
                 halo.setStroke(dp(2), Color.parseColor(pr.isKids ? "#38BDF8" : "#FFFFFF"));
                 halo.setColor(Color.TRANSPARENT);
                 ringWrap.setBackground(halo);
-                ringWrap.setPadding(dp(3), dp(3), dp(3), dp(3));
+                ringWrap.setPadding(dp(4), dp(4), dp(4), dp(4));
             }
             ProfilePickerHelper.AvatarCrestView av = new ProfilePickerHelper.AvatarCrestView(this, pr.color, pr.name, pr.avatar);
-            av.setAlpha(isActive ? 1f : 0.58f);
+            av.setAlpha(isActive ? 1f : 0.70f);
             ringWrap.addView(av, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -316,12 +316,12 @@ public class SettingsActivity extends AppCompatActivity {
             TextView tvName = new TextView(this);
             tvName.setText(pr.name);
             tvName.setTextColor(Color.parseColor(isActive ? "#FFFFFF" : "#808694"));
-            tvName.setTextSize(isActive ? 13.5f : 12.5f);
+            tvName.setTextSize(isActive ? 15f : 13.5f);
             tvName.setTypeface(Typeface.create("sans-serif-medium", isActive ? Typeface.BOLD : Typeface.NORMAL));
             tvName.setMaxLines(1);
             tvName.setEllipsize(TextUtils.TruncateAt.END);
             tvName.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(110), ViewGroup.LayoutParams.WRAP_CONTENT);
             nlp.topMargin = dp(10);
             item.addView(tvName, nlp);
 
@@ -374,7 +374,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         ProfilePickerHelper.AvatarCrestView avatar = new ProfilePickerHelper.AvatarCrestView(
                 this, active.color, active.name, active.avatar);
-        hero.addView(avatar, new LinearLayout.LayoutParams(dp(78), dp(78)));
+        hero.addView(avatar, new LinearLayout.LayoutParams(dp(98), dp(98)));
 
         TextView tvDisp = new TextView(this);
         tvDisp.setText(display);
