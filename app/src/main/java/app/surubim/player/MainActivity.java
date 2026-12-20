@@ -998,10 +998,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                         homeRailsBox.removeAllViews();
                 if (!cont.isEmpty()) addPosterRail("Continuar assistindo", cont, false);
                 if (!top10Movies.isEmpty()) addPosterRail(kidsMode ? "Top 10 Filmes Kids" : "Top 10 Filmes em Alta", top10Movies, true);
-                if (!top10Series.isEmpty()) addPosterRail(kidsMode ? "Top 10 Séries Kids" : "Top 10 Séries em Alta", top10Series, true);
-                if (!favs.isEmpty()) addPosterRail("Minha Lista", favs, false);
                 if (!finalMovies.isEmpty()) addPosterRail(kidsMode ? "Filmes Kids" : "Filmes em Destaque", finalMovies, false);
+                if (!top10Series.isEmpty()) addPosterRail(kidsMode ? "Top 10 Séries Kids" : "Top 10 Séries em Alta", top10Series, true);
                 if (!finalSeries.isEmpty()) addPosterRail(kidsMode ? "Séries Kids" : "Séries em Destaque", finalSeries, false);
+                if (!favs.isEmpty()) addPosterRail("Minha Lista", favs, false);
                 if (!kidsMode) addTodayGamesHomeRail();
             });
         });
