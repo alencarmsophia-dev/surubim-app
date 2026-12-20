@@ -1260,16 +1260,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         hdr.setTextColor(Color.WHITE);
         hdr.setTextSize(17);
         hdr.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        hdr.setPadding(dp(18), dp(18), dp(18), dp(10));
+        hdr.setPadding(dp(16), dp(18), dp(16), dp(10));
         homeRailsBox.addView(hdr);
 
         RecyclerView rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
-        rv.setPadding(dp(14), 0, dp(14), dp(4));
+        rv.setPadding(dp(12), 0, dp(12), dp(4));
         rv.setClipToPadding(false);
         rv.setAdapter(new RailAdapter(items, ranked));
         homeRailsBox.addView(rv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ranked ? dp(198) : dp(190)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
     }
 
     private void addLiveHomeRail(String title, List<CatalogDb.Item> items) {
@@ -2811,16 +2811,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         hdr.setTextColor(Color.WHITE);
         hdr.setTextSize(16.5f);
         hdr.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        hdr.setPadding(dp(18), dp(16), dp(18), dp(10));
+        hdr.setPadding(dp(16), dp(16), dp(16), dp(10));
         targetBox.addView(hdr);
 
         RecyclerView rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
-        rv.setPadding(dp(14), 0, dp(14), dp(4));
+        rv.setPadding(dp(12), 0, dp(12), dp(4));
         rv.setClipToPadding(false);
         rv.setAdapter(new RailAdapter(items, ranked));
         targetBox.addView(rv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ranked ? dp(198) : dp(190)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
     }
 
     // ==================== 4. DOWNLOADS OFFLINE ====================
@@ -3947,9 +3947,12 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             if (ranked) {
                 tvRank = new TextView(MainActivity.this);
                 tvRank.setTextColor(Color.parseColor(ProfileManager.isKidsMode(MainActivity.this) ? "#38BDF8" : "#D9A441"));
-                tvRank.setTextSize(46);
+                tvRank.setTextSize(44);
+                tvRank.setIncludeFontPadding(false);
+                tvRank.setGravity(Gravity.BOTTOM | Gravity.END);
                 tvRank.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
-                tvRank.setPadding(dp(2), 0, dp(2), 0);
+                tvRank.setPadding(0, 0, dp(4), 0);
+                tvRank.setTranslationY(dp(2));
                 row.addView(tvRank, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
 

@@ -90,6 +90,7 @@ public class SportsHubActivity extends AppCompatActivity {
     private int activeTab = 0; // 0=Hoje, 1=Agenda 7d, 2=Ligas, 3=Canais
     private String activeSportFilter = "todos"; // todos, live, futebol, basquete, lutas
     private String selectedAgendaDay = "ALL";
+    private int agendaRenderLimit = 18;
     private String searchQuery = "";
     private SportsGuideHelper.League selectedLeague = null;
 
@@ -463,8 +464,9 @@ public class SportsHubActivity extends AppCompatActivity {
             tv.setPadding(dp(14), dp(6), dp(14), dp(6));
             tv.setOnClickListener(v -> {
                 activeSportFilter = key;
+                agendaRenderLimit = 18;
                 updateChipStyles();
-                renderCurrentTab(true);
+                renderCurrentTab(false);
             });
             attachPressScale(tv, 0.94f);
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
@@ -994,9 +996,16 @@ public class SportsHubActivity extends AppCompatActivity {
         dslp.bottomMargin = dp(12);
         contentBox.addView(dayScroll, dslp);
 
-        int animIdx = 0;
+        int rendered = 0;
+        int totalVisible = 0;
         for (Map.Entry<String, List<SportsGuideHelper.Match>> e : byDay.entrySet()) {
             if (!"ALL".equals(selectedAgendaDay) && !selectedAgendaDay.equals(e.getKey())) continue;
+            totalVisible += e.getValue().size();
+        }
+
+        for (Map.Entry<String, List<SportsGuideHelper.Match>> e : byDay.entrySet()) {
+            if (!"ALL".equals(selectedAgendaDay) && !selectedAgendaDay.equals(e.getKey())) continue;
+            if (rendered >= agendaRenderLimit) break;
 
             LinearLayout dayHdrRow = new LinearLayout(this);
             dayHdrRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1020,19 +1029,33 @@ public class SportsHubActivity extends AppCompatActivity {
             contentBox.addView(dayHdrRow);
 
             for (SportsGuideHelper.Match m : e.getValue()) {
+                if (rendered >= agendaRenderLimit) break;
                 View card = buildMatchCard(m, true);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.bottomMargin = dp(10);
                 contentBox.addView(card, lp);
-                if (animateEntrance && animIdx < 6) {
-                    card.setAlpha(0f);
-                    card.setTranslationY(dp(12));
-                    card.animate().alpha(1f).translationY(0f).setDuration(180)
-                            .setStartDelay(animIdx * 28L)
-                            .setInterpolator(new DecelerateInterpolator(1.6f)).start();
-                }
-                animIdx++;
+                rendered++;
             }
+        }
+
+        int remaining = totalVisible - rendered;
+        if (remaining > 0) {
+            TextView btnMore = new TextView(this);
+            btnMore.setText("Carregar mais jogos (+" + remaining + ")");
+            btnMore.setTextColor(C_GOLD);
+            btnMore.setTextSize(12.5f);
+            btnMore.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            btnMore.setGravity(Gravity.CENTER);
+            btnMore.setBackground(rippleCard(C_ELEV, 12, Color.parseColor("#44E5B853"), 1, Color.parseColor("#24FFFFFF")));
+            btnMore.setPadding(dp(16), dp(12), dp(16), dp(12));
+            btnMore.setOnClickListener(v -> {
+                agendaRenderLimit += 20;
+                renderCurrentTab(false);
+            });
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = dp(4);
+            mlp.bottomMargin = dp(12);
+            contentBox.addView(btnMore, mlp);
         }
     }
 
@@ -1040,13 +1063,16 @@ public class SportsHubActivity extends AppCompatActivity {
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextSize(11.5f);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
         tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tv.setTextColor(selected ? Color.BLACK : C_MUTED);
         tv.setBackground(roundBg(selected ? C_GOLD : C_ELEV, 10, selected ? C_GOLD : C_STROKE, 1));
-        tv.setPadding(dp(12), dp(7), dp(12), dp(7));
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
         tv.setOnClickListener(v -> {
             selectedAgendaDay = dayKey;
-            renderCurrentTab(true);
+            agendaRenderLimit = 18;
+            renderCurrentTab(false);
         });
         attachPressScale(tv, 0.94f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1188,7 +1214,7 @@ public class SportsHubActivity extends AppCompatActivity {
     private View buildMatchCard(final SportsGuideHelper.Match m, boolean isAgendaMode) {
         final boolean isLive = SportsGuideHelper.isLive(m);
         final boolean showScores = isLive && SportsGuideHelper.shouldShowScores(m);
-        final List<SportsChannelMatcher.MatchResult> previewMatches = channelsReady
+        final List<SportsChannelMatcher.MatchResult> previewMatches = (!isAgendaMode && channelsReady)
                 ? SportsChannelMatcher.matchForMatch(m, indexedChannels, 6)
                 : Collections.emptyList();
 
@@ -1248,7 +1274,14 @@ public class SportsHubActivity extends AppCompatActivity {
             String tm = m.timeBrt != null ? m.timeBrt.trim() : "";
             String badgeTxt;
             if (isAgendaMode) {
-                badgeTxt = tm.isEmpty() ? "PROGRAMADO" : tm;
+                String dayShort = shortDayLabel(m.dateBrt).toUpperCase(Locale.ROOT);
+                if (!dayShort.isEmpty() && !tm.isEmpty()) {
+                    badgeTxt = dayShort + " · " + tm;
+                } else if (!dayShort.isEmpty()) {
+                    badgeTxt = dayShort;
+                } else {
+                    badgeTxt = tm.isEmpty() ? "PROGRAMADO" : tm;
+                }
             } else {
                 badgeTxt = SportsGuideHelper.formatStatusBadge(m);
             }
