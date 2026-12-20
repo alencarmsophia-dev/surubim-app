@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -5,45 +6,42 @@
     android:viewportHeight="24"
     android:tint="#FFFFFF">
 
-    <!-- Onda superior de transmissão ao vivo -->
+    <!-- Contorno externo da bola de futebol -->
     <path
-        android:name="broadcast_arc"
-        android:pathData="M8.6,5.5 C9.6,4.7 10.7,4.3 12,4.3 C13.3,4.3 14.4,4.7 15.4,5.5"
+        android:name="ball_outline"
+        android:fillColor="#00000000"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.8"
+        android:strokeWidth="1.85"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:strokeLineJoin="round"
+        android:pathData="M12,2.8 A9.2,9.2 0 1,0 12,21.2 A9.2,9.2 0 1,0 12,2.8 Z" />
 
-    <!-- Borda superior da arena -->
+    <!-- Gomo pentágono central -->
     <path
-        android:name="stadium_rim"
-        android:pathData="M3.5,11.7 C3.5,9.5 7.3,8 12,8 C16.7,8 20.5,9.5 20.5,11.7"
+        android:name="center_pentagon"
+        android:fillColor="#FFFFFF"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.8"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:strokeWidth="0.6"
+        android:strokeLineJoin="round"
+        android:pathData="M12.0,8.45 L15.38,10.9 L14.09,14.87 L9.91,14.87 L8.62,10.9 Z" />
 
-    <!-- Concha inferior do estádio -->
+    <!-- Costuras radiais dos gomos -->
     <path
-        android:name="stadium_bowl"
-        android:pathData="M3.5,11.7 C3.5,16.4 7.3,19.7 12,19.7 C16.7,19.7 20.5,16.4 20.5,11.7"
+        android:name="radial_seams"
+        android:fillColor="#00000000"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.8"
+        android:strokeWidth="1.5"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:strokeLineJoin="round"
+        android:pathData="M12.0,8.45 L12.0,5.25 M15.38,10.9 L18.42,9.91 M14.09,14.87 L15.97,17.46 M9.91,14.87 L8.03,17.46 M8.62,10.9 L5.58,9.91" />
 
-    <!-- Arquibancada interna -->
+    <!-- Divisões externas dos gomos na borda -->
     <path
-        android:name="inner_tier"
-        android:pathData="M6.6,14 C8,15.4 9.9,16.2 12,16.2 C14.1,16.2 16,15.4 17.4,14"
+        android:name="rim_panels"
+        android:fillColor="#00000000"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.8"
+        android:strokeWidth="1.45"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-
-    <!-- Ponto central de transmissão ao vivo -->
-    <path
-        android:name="live_dot"
-        android:pathData="M12,10.15 A1.55,1.55 0 1,1 11.999,10.15 Z"
-        android:fillColor="#FFFFFF" />
+        android:strokeLineJoin="round"
+        android:pathData="M8.55,3.47 L12.0,5.25 L15.45,3.47 M19.05,6.09 L18.42,9.91 L21.18,12.64 M19.8,16.88 L15.97,17.46 L14.23,20.93 M9.77,20.93 L8.03,17.46 L4.2,16.88 M2.82,12.64 L5.58,9.91 L4.95,6.09" />
 </vector>
