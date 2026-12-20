@@ -2281,8 +2281,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     // ==================== 3. FILMES & SÉRIES (CARROSSÉIS POR GÊNERO, SEM FILTROS) ====================
     private FrameLayout buildStartupCurtain() {
         FrameLayout f = new FrameLayout(this);
-        f.addView(new CinemaBackdropView(this), new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        f.setBackgroundColor(Color.BLACK);
         SurubimIntroView introView = new SurubimIntroView(this);
         introView.setTag("sb_intro_view");
         f.addView(introView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
