@@ -24,12 +24,11 @@ import java.util.List;
 
 /**
  * TELA 3 (Mobile) — Escolha um ícone (estilo nativo Netflix OLED #000000):
- * - Top bar limpa: ic_arrow_back_24 + "Escolha um ícone"
- * - Fileiras horizontais (avatares quadrados 100dp, raio 10dp, gap 8dp, ZERO texto embaixo):
- *   1. Originais SURUBIM
+ * - Top bar limpa: ic_arrow_back_24 + "Escolha um ícone" alinhada na guia de 16dp
+ * - Fileiras horizontais (avatares quadrados 100dp, raio 10dp, gap 10dp, ZERO texto embaixo):
+ *   1. Os clássicos
  *   2. Histórico (oculto se vazio)
- *   3. 1 fileira por série icônica com LOGO OFICIAL PNG da série via TMDB + 3 retratos de personagens
- *      (Séries adultas ocultas no Modo Kids; animações Kids usam artes do desenho, nunca dubladores)
+ *   3. 1 fileira por série icônica com LOGO OFICIAL PNG da série via TMDB + personagens/artes
  */
 public class ProfileIconPickerActivity extends AppCompatActivity {
 
@@ -39,6 +38,8 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
     public static final String EXTRA_PROFILE_NAME    = "profile_name";
     public static final String EXTRA_KIDS_ONLY       = "kids_only";
     public static final String EXTRA_SELECTED_AVATAR = "selected_avatar";
+
+    private static final int EDGE_DP = 16;
 
     private String profileId;
     private String currentAvatar;
@@ -89,7 +90,7 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackgroundColor(Color.parseColor("#000000"));
-        topBar.setPadding(dp(12), dp(8), dp(16), dp(8));
+        topBar.setPadding(dp(8), dp(8), dp(EDGE_DP), dp(8));
 
         FrameLayout btnBack = new FrameLayout(this);
         btnBack.setClickable(true);
@@ -99,7 +100,7 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
         ivBack.setColorFilter(Color.WHITE);
         btnBack.addView(ivBack, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
         btnBack.setOnClickListener(v -> finish());
-        topBar.addView(btnBack, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        topBar.addView(btnBack, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText("Escolha um ícone");
@@ -119,7 +120,7 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(0, dp(8), 0, dp(32));
+        content.setPadding(0, dp(6), 0, dp(32));
 
         // 1. Originais SURUBIM
         addTextHeader(content, "Os clássicos", false);
@@ -138,7 +139,7 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
             }
         }
 
-        // 3. Fileiras por série com LOGO OFICIAL PNG (TMDB) + 3 personagens/artes
+        // 3. Fileiras por série com LOGO OFICIAL PNG (TMDB) + personagens/artes
         List<AvatarCatalog.SeriesShelf> shelves = AvatarCatalog.getSeriesShelves(kidsOnly);
         for (AvatarCatalog.SeriesShelf shelf : shelves) {
             addSeriesLogoHeader(content, shelf);
@@ -163,22 +164,22 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
         tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(14);
-        lp.topMargin = dp(withTopMargin ? 22 : 6);
-        lp.bottomMargin = dp(10);
+        lp.leftMargin = dp(EDGE_DP);
+        lp.rightMargin = dp(EDGE_DP);
+        lp.topMargin = dp(withTopMargin ? 20 : 4);
+        lp.bottomMargin = dp(8);
         parent.addView(tv, lp);
     }
 
     private void addSeriesLogoHeader(LinearLayout parent, AvatarCatalog.SeriesShelf shelf) {
         FrameLayout headerBox = new FrameLayout(this);
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(32));
-        hLp.leftMargin = dp(14);
-        hLp.rightMargin = dp(14);
-        hLp.topMargin = dp(22);
-        hLp.bottomMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        hLp.leftMargin = dp(EDGE_DP);
+        hLp.rightMargin = dp(EDGE_DP);
+        hLp.topMargin = dp(20);
+        hLp.bottomMargin = dp(8);
 
-        // Fallback tipográfico elegante (visível imediatamente enquanto logo PNG carrega)
         final TextView fallbackTv = new TextView(this);
         fallbackTv.setText(shelf.title.toUpperCase());
         fallbackTv.setTextColor(Color.parseColor("#F5F5F5"));
@@ -191,11 +192,11 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
         final ImageView logoIv = new ImageView(this);
         logoIv.setAdjustViewBounds(true);
         logoIv.setScaleType(ImageView.ScaleType.FIT_START);
-        logoIv.setMaxWidth(dp(200));
-        logoIv.setMaxHeight(dp(28));
+        logoIv.setMaxWidth(dp(210));
+        logoIv.setMaxHeight(dp(32));
         logoIv.setVisibility(View.GONE);
         headerBox.addView(logoIv, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(28), Gravity.START | Gravity.CENTER_VERTICAL));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32), Gravity.START | Gravity.CENTER_VERTICAL));
 
         if (shelf.logoRes != 0) {
             logoIv.setImageResource(shelf.logoRes);
@@ -221,7 +222,7 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
         hsv.setClipToPadding(false);
-        hsv.setPadding(dp(14), 0, dp(14), 0);
+        hsv.setPadding(dp(EDGE_DP), 0, dp(EDGE_DP), 0);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -235,7 +236,7 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
 
     private LinearLayout.LayoutParams tileLp(boolean addGap) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(100), dp(100));
-        if (addGap) lp.leftMargin = dp(8);
+        if (addGap) lp.leftMargin = dp(10);
         return lp;
     }
 
@@ -252,7 +253,6 @@ public class ProfileIconPickerActivity extends AppCompatActivity {
         box.addView(crest, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Borda branca discreta + ic_check_24 apenas no ícone atualmente selecionado
         if (isSelected) {
             View border = new View(this);
             GradientDrawable bGd = new GradientDrawable();

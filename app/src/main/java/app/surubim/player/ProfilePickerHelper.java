@@ -1082,7 +1082,8 @@ public class ProfilePickerHelper {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final TextView heading = new TextView(act);
-        heading.setText("Escolha o seu perfil");
+        heading.setText("");
+        heading.setVisibility(View.GONE);
         heading.setTextColor(Color.parseColor("#C8CDD6"));
         heading.setTextSize(15f);
         heading.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
@@ -1364,7 +1365,13 @@ public class ProfilePickerHelper {
                 gridContainer.addView(row, rLp);
             }
 
-            heading.setText(editMode[0] ? "Editar perfis" : "Escolha o seu perfil");
+            if (editMode[0]) {
+                heading.setText("Editar perfis");
+                heading.setVisibility(View.VISIBLE);
+            } else {
+                heading.setText("");
+                heading.setVisibility(View.GONE);
+            }
         };
 
         // ==================== SLIDESHOW CALMO & SINCRONIZADO (PÔSTER LIMPO + LOGO PNG TMDB) ====================
