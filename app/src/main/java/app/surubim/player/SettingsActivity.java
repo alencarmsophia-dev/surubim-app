@@ -63,6 +63,7 @@ public class SettingsActivity extends AppCompatActivity {
     private SwitchCompat swAutoNext, swHideAdult;
     private boolean updatingSwitches = false;
     private LinearLayout hubProfilesRow;
+    private ProfilePickerHelper.AvatarCrestView accountHeroAvatar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -86,6 +87,9 @@ public class SettingsActivity extends AppCompatActivity {
         super.onResume();
         if ("hub".equals(mode) && hubProfilesRow != null) {
             renderHubProfiles();
+        } else if ("account".equals(mode) && accountHeroAvatar != null) {
+            ProfileManager.Profile ap = ProfileManager.getActiveDisplayProfile(this);
+            if (ap != null) accountHeroAvatar.update(ap.color, ap.name, ap.avatar);
         } else if ("settings".equals(mode)) {
             refreshSettingsValues();
         }
@@ -201,29 +205,61 @@ public class SettingsActivity extends AppCompatActivity {
 
         renderHubProfiles();
 
-        // Botão limpo "Gerenciar perfis"
-        TextView btnManage = new TextView(this);
-        btnManage.setText("Gerenciar perfis");
-        btnManage.setTextColor(Color.WHITE);
-        btnManage.setTextSize(14f);
-        btnManage.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        btnManage.setGravity(Gravity.CENTER);
-        btnManage.setPadding(dp(26), dp(11), dp(26), dp(11));
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(Color.parseColor("#1D1F26"));
-        pillBg.setCornerRadius(dp(10));
-        btnManage.setBackground(pillBg);
-        btnManage.setOnClickListener(v -> ProfilePickerHelper.showPickerDialog(this, () -> {
-            if (!isFinishing() && !isDestroyed()) {
-                renderHubProfiles();
-            }
-        }));
+        // Botões nativos "Editar perfil" + "Gerenciar perfis"
+        LinearLayout profActions = new LinearLayout(this);
+        profActions.setOrientation(LinearLayout.HORIZONTAL);
+        profActions.setGravity(Gravity.CENTER);
+
+        TextView btnEditNow = new TextView(this);
+        btnEditNow.setText("Editar perfil");
+        btnEditNow.setTextColor(Color.parseColor("#05070C"));
+        btnEditNow.setTextSize(13.5f);
+        btnEditNow.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnEditNow.setGravity(Gravity.CENTER);
+        btnEditNow.setPadding(dp(22), dp(11), dp(22), dp(11));
+        GradientDrawable editPillBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#F6D98E"), Color.parseColor("#D9A441")}
+        );
+        editPillBg.setCornerRadius(dp(12));
+        btnEditNow.setBackground(editPillBg);
+        btnEditNow.setOnClickListener(v -> {
+            ProfileManager.Profile ap = ProfileManager.getActiveDisplayProfile(this);
+            ProfileEditActivity.launch(this, ap != null ? ap.id : "p1", () -> {
+                if (!isFinishing() && !isDestroyed()) renderHubProfiles();
+            });
+        });
+        profActions.addView(btnEditNow);
+
+        if (ProfileManager.hasDualProfiles(this)) {
+            TextView btnManage = new TextView(this);
+            btnManage.setText("Gerenciar perfis");
+            btnManage.setTextColor(Color.WHITE);
+            btnManage.setTextSize(13.5f);
+            btnManage.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            btnManage.setGravity(Gravity.CENTER);
+            btnManage.setPadding(dp(20), dp(11), dp(20), dp(11));
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setColor(Color.parseColor("#1D1F26"));
+            pillBg.setCornerRadius(dp(12));
+            btnManage.setBackground(pillBg);
+            btnManage.setOnClickListener(v -> ProfilePickerHelper.showPickerDialog(this, () -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    renderHubProfiles();
+                }
+            }));
+            LinearLayout.LayoutParams mgLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mgLp.leftMargin = dp(10);
+            profActions.addView(btnManage, mgLp);
+        }
+
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mlp.gravity = Gravity.CENTER_HORIZONTAL;
         mlp.topMargin = dp(18);
         mlp.bottomMargin = dp(28);
-        col.addView(btnManage, mlp);
+        col.addView(profActions, mlp);
 
         // Lista nativa limpa full-bleed (sem caixas pesadas com bordas)
         addHairlineDivider(col, 0);
@@ -292,7 +328,8 @@ public class SettingsActivity extends AppCompatActivity {
             FrameLayout ringWrap = new FrameLayout(this);
             if (isActive) {
                 GradientDrawable halo = new GradientDrawable();
-                halo.setShape(GradientDrawable.OVAL);
+                halo.setShape(GradientDrawable.RECTANGLE);
+                halo.setCornerRadius(dp(22));
                 halo.setStroke(dp(2), Color.parseColor(pr.isKids ? "#38BDF8" : "#FFFFFF"));
                 halo.setColor(Color.TRANSPARENT);
                 ringWrap.setBackground(halo);
@@ -320,7 +357,12 @@ public class SettingsActivity extends AppCompatActivity {
             item.addView(tvName, nlp);
 
             item.setOnClickListener(v -> {
-                if (isActive) return;
+                if (isActive) {
+                    ProfileEditActivity.launch(this, pr.id, () -> {
+                        if (!isFinishing() && !isDestroyed()) renderHubProfiles();
+                    });
+                    return;
+                }
                 final boolean[] done = {false};
                 ProfileManager.switchToProfile(this, pr.id, () -> {
                     if (done[0] || isFinishing() || isDestroyed()) return;
@@ -360,15 +402,19 @@ public class SettingsActivity extends AppCompatActivity {
         String ver = getAppVersionName();
         String offlineUsed = DownloadManagerHelper.formatBytes(DownloadManagerHelper.get(this).getTotalStorageBytes());
 
-        ProfileManager.Profile active = ProfileManager.getActiveProfile(this);
+        ProfileManager.Profile active = ProfileManager.getActiveDisplayProfile(this);
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setGravity(Gravity.CENTER_HORIZONTAL);
         hero.setPadding(dp(22), dp(14), dp(22), dp(28));
 
-        ProfilePickerHelper.AvatarCrestView avatar = new ProfilePickerHelper.AvatarCrestView(
-                this, active.color, active.name, active.avatar);
-        hero.addView(avatar, new LinearLayout.LayoutParams(dp(98), dp(98)));
+        String avCol = active != null ? active.color : "gold";
+        String avNam = active != null ? active.name : display;
+        String avId  = active != null ? active.avatar : "orig:surubim";
+        accountHeroAvatar = new ProfilePickerHelper.AvatarCrestView(this, avCol, avNam, avId);
+        accountHeroAvatar.setOnClickListener(v -> ProfileEditActivity.launch(
+                this, active != null ? active.id : "p1", null));
+        hero.addView(accountHeroAvatar, new LinearLayout.LayoutParams(dp(102), dp(102)));
 
         TextView tvDisp = new TextView(this);
         tvDisp.setText(display);

@@ -287,7 +287,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         FrameLayout btn = new FrameLayout(this);
         btn.setOnClickListener(v -> ProfileSheetHelper.show(this));
         topProfileBtns.add(btn);
-        bindProfileBtn(btn, ProfileManager.getActiveProfile(this));
+        bindProfileBtn(btn, ProfileManager.getActiveDisplayProfile(this));
         return btn;
     }
 
@@ -311,7 +311,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     public void refreshTopProfileAvatars() {
-        ProfileManager.Profile ap = ProfileManager.getActiveProfile(this);
+        ProfileManager.Profile ap = ProfileManager.getActiveDisplayProfile(this);
         for (FrameLayout btn : topProfileBtns) {
             bindProfileBtn(btn, ap);
         }

@@ -80,17 +80,19 @@ public class ProfilePickerHelper {
     private static final List<Runnable> readyWaiters = new ArrayList<>();
 
     public static class AvatarCrestView extends View {
-        private static final Map<String, Bitmap> AVATAR_BMP_CACHE = new HashMap<>();
         private String colorKey;
         private String initial;
         private String avatarId;
+        private Bitmap loadedBmp;
         private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final RectF oval = new RectF();
+        private final RectF boxRect = new RectF();
+        private final RectF strokeRect = new RectF();
         private final Path clipPath = new Path();
+        private int lastShaderW = -1, lastShaderH = -1;
+        private String lastShaderColor = "";
 
         public AvatarCrestView(Context ctx, String colorKey, String name) {
             this(ctx, colorKey, name, "");
@@ -102,10 +104,9 @@ public class ProfilePickerHelper {
             this.initial = extractInitial(name);
             this.avatarId = avatarId != null ? avatarId : "";
             ringPaint.setStyle(Paint.Style.STROKE);
-            arcPaint.setStyle(Paint.Style.STROKE);
-            arcPaint.setStrokeCap(Paint.Cap.ROUND);
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            triggerBitmapLoad();
         }
 
         public void update(String colorKey, String name) {
@@ -113,38 +114,36 @@ public class ProfilePickerHelper {
         }
 
         public void update(String colorKey, String name, String avatarId) {
+            String nextAv = avatarId != null ? avatarId : "";
+            boolean avChanged = !nextAv.equals(this.avatarId);
             this.colorKey = colorKey != null ? colorKey : "gold";
             this.initial = extractInitial(name);
-            this.avatarId = avatarId != null ? avatarId : "";
+            this.avatarId = nextAv;
+            this.lastShaderColor = "";
+            if (avChanged || loadedBmp == null || loadedBmp.isRecycled()) {
+                triggerBitmapLoad();
+            }
             invalidate();
         }
 
-        private static int avatarResId(String id) {
-            if ("astro".equals(id)) return R.drawable.av_astro;
-            if ("cat".equals(id)) return R.drawable.av_cat;
-            if ("fox".equals(id)) return R.drawable.av_fox;
-            if ("robot".equals(id)) return R.drawable.av_robot;
-            if ("lion".equals(id)) return R.drawable.av_lion;
-            if ("owl".equals(id)) return R.drawable.av_owl;
-            return 0;
-        }
-
-        private static Bitmap getAvatarBitmap(Context ctx, String id) {
-            int resId = avatarResId(id);
-            if (resId == 0 || ctx == null) return null;
-            synchronized (AVATAR_BMP_CACHE) {
-                Bitmap b = AVATAR_BMP_CACHE.get(id);
-                if (b != null && !b.isRecycled()) return b;
-                try {
-                    BitmapFactory.Options opts = new BitmapFactory.Options();
-                    opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                    b = BitmapFactory.decodeResource(ctx.getResources(), resId, opts);
-                    if (b != null) AVATAR_BMP_CACHE.put(id, b);
-                    return b;
-                } catch (Exception ignored) {
-                    return null;
-                }
+        private void triggerBitmapLoad() {
+            if (avatarId == null || avatarId.isEmpty() || "mono".equals(avatarId)) {
+                loadedBmp = null;
+                return;
             }
+            Bitmap cached = AvatarCatalog.getCachedBitmap(avatarId);
+            if (cached != null && !cached.isRecycled()) {
+                loadedBmp = cached;
+                return;
+            }
+            loadedBmp = null;
+            final String reqId = avatarId;
+            AvatarCatalog.loadBitmapAsync(getContext(), reqId, (id, bmp) -> {
+                if (reqId.equals(AvatarCrestView.this.avatarId) && bmp != null && !bmp.isRecycled()) {
+                    AvatarCrestView.this.loadedBmp = bmp;
+                    invalidate();
+                }
+            });
         }
 
         private static String extractInitial(String name) {
@@ -153,56 +152,56 @@ public class ProfilePickerHelper {
             return t.isEmpty() ? "S" : t.substring(0, 1).toUpperCase();
         }
 
+        private void ensureShaders(int w, int h) {
+            if (w == lastShaderW && h == lastShaderH && colorKey.equals(lastShaderColor)) return;
+            lastShaderW = w;
+            lastShaderH = h;
+            lastShaderColor = colorKey;
+            int mainC = ProfileManager.primaryColor(colorKey);
+            int lightC = ProfileManager.accentLightColor(colorKey);
+            int darkC = ProfileManager.darkSurfaceColor(colorKey);
+            ringPaint.setShader(new LinearGradient(0, 0, w, h, lightC, mainC, Shader.TileMode.CLAMP));
+            bgPaint.setShader(new LinearGradient(0, 0, w, h, blend(darkC, mainC, 0.34f), darkC, Shader.TileMode.CLAMP));
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            float cx = w * 0.5f, cy = h * 0.5f;
-            float r = Math.min(w, h) * 0.48f;
-            int mainC = ProfileManager.primaryColor(colorKey);
-            int lightC = ProfileManager.accentLightColor(colorKey);
-            int darkC = ProfileManager.darkSurfaceColor(colorKey);
-            float stroke = Math.max(2f, r * 0.055f);
+            ensureShaders(w, h);
 
-            Bitmap avBmp = getAvatarBitmap(getContext(), avatarId);
+            float side = Math.min(w, h);
+            float left = (w - side) * 0.5f;
+            float top = (h - side) * 0.5f;
+            float stroke = Math.max(2f, side * 0.032f);
+            float radius = side * 0.20f; // Quadrado arredondado estilo Netflix
+
+            boxRect.set(left + stroke * 0.5f, top + stroke * 0.5f, left + side - stroke * 0.5f, top + side - stroke * 0.5f);
+            strokeRect.set(left + stroke, top + stroke, left + side - stroke, top + side - stroke);
+
+            Bitmap avBmp = loadedBmp;
             if (avBmp != null && !avBmp.isRecycled()) {
-                float imgR = r - stroke * 0.5f;
                 clipPath.reset();
-                clipPath.addCircle(cx, cy, imgR, Path.Direction.CW);
+                clipPath.addRoundRect(boxRect, radius, radius, Path.Direction.CW);
                 canvas.save();
                 canvas.clipPath(clipPath);
-                oval.set(cx - imgR, cy - imgR, cx + imgR, cy + imgR);
-                canvas.drawBitmap(avBmp, null, oval, bmpPaint);
+                canvas.drawBitmap(avBmp, null, boxRect, bmpPaint);
                 canvas.restore();
 
                 ringPaint.setStrokeWidth(stroke);
-                ringPaint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
-                        lightC, mainC, Shader.TileMode.CLAMP));
-                canvas.drawCircle(cx, cy, r - stroke, ringPaint);
+                canvas.drawRoundRect(strokeRect, radius, radius, ringPaint);
                 return;
             }
 
-            bgPaint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
-                    blend(darkC, mainC, 0.24f), darkC, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, r, bgPaint);
-
+            canvas.drawRoundRect(boxRect, radius, radius, bgPaint);
             ringPaint.setStrokeWidth(stroke);
-            ringPaint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
-                    lightC, mainC, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, r - stroke, ringPaint);
+            canvas.drawRoundRect(strokeRect, radius, radius, ringPaint);
 
-            float innerR = r * 0.74f;
-            oval.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR);
-            arcPaint.setStrokeWidth(Math.max(1.5f, r * 0.032f));
-            arcPaint.setColor(Color.argb(90, Color.red(lightC), Color.green(lightC), Color.blue(lightC)));
-            canvas.drawArc(oval, -52f, 104f, false, arcPaint);
-            canvas.drawArc(oval, 128f, 104f, false, arcPaint);
-
-            textPaint.setTextSize(r * 0.88f);
+            textPaint.setTextSize(side * 0.44f);
             textPaint.setColor(Color.parseColor("#F7F9FC"));
             Paint.FontMetrics fm = textPaint.getFontMetrics();
-            float ty = cy - (fm.ascent + fm.descent) * 0.5f;
-            canvas.drawText(initial, cx, ty, textPaint);
+            float ty = (top + side * 0.5f) - (fm.ascent + fm.descent) * 0.5f;
+            canvas.drawText(initial, left + side * 0.5f, ty, textPaint);
         }
 
         private static int blend(int c1, int c2, float ratio) {
@@ -663,7 +662,7 @@ public class ProfilePickerHelper {
 
                 item.setOnClickListener(v -> {
                     if (editMode[0]) {
-                        showEditProfileDialog(act, pr, () -> renderRef[0].run());
+                        ProfileEditActivity.launch(act, pr.id, () -> { if (!act.isFinishing() && !act.isDestroyed()) renderRef[0].run(); });
                         return;
                     }
                     if (launching[0]) return;

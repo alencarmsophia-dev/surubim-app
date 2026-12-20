@@ -26,7 +26,7 @@ public class ProfileManager {
     }
 
     public static final String[] COLORS = { "gold", "sapphire", "emerald", "ruby", "amethyst", "kids" };
-    public static final String[] AVATARS = { "lion", "astro", "cat", "fox", "robot", "owl", "mono" };
+    public static final String[] AVATARS = { "orig:surubim", "orig:leao", "orig:astro", "orig:raposa", "orig:panda", "orig:coruja", "mono" };
 
     private static final Pattern PATH_CREDS = Pattern.compile(
             "^(https?://[^/?#\\s]+/(?:(?:live|movie|series|timeshift)/)?)([^/?#]+)/([^/?#]+)(/.*)$",
@@ -64,7 +64,7 @@ public class ProfileManager {
         if (ctx == null) return;
         ApiClient.prefs(ctx).edit()
                 .remove("dual_profiles_json")
-                .remove("active_profile_id").remove("prof_avatar_p1").remove("prof_avatar_p2").remove("prof_snap_p1").remove("prof_snap_p2").remove("prof_live_p1").remove("prof_live_p2")
+                .remove("active_profile_id").remove("prof_avatar_p1").remove("prof_avatar_p2").remove("prof_snap_p1").remove("prof_snap_p2").remove("prof_live_p1").remove("prof_live_p2").remove("single_profile_name").remove("single_profile_color")
                 .apply();
     }
 
@@ -74,10 +74,32 @@ public class ProfileManager {
             sp.edit().remove("dual_profiles_json").remove("active_profile_id").apply();
             return;
         }
-        sp.edit().putString("dual_profiles_json", arr.toString()).apply();
-        if (sp.getString("active_profile_id", "").isEmpty()) {
-            sp.edit().putString("active_profile_id", "p1").apply();
+        SharedPreferences.Editor ed = sp.edit().putString("dual_profiles_json", arr.toString());
+        for (int i = 0; i < arr.length() && i < 2; i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String pid = o.optString("id", i == 0 ? "p1" : "p2");
+            String av = o.optString("avatar", "").trim();
+            if (!av.isEmpty()) {
+                ed.putString("prof_avatar_" + pid, av);
+            }
         }
+        if (sp.getString("active_profile_id", "").isEmpty()) {
+            ed.putString("active_profile_id", "p1");
+        }
+        ed.apply();
+    }
+
+    public static void applySingleProfileFromJson(Context ctx, JSONObject spObj) {
+        if (ctx == null || spObj == null) return;
+        SharedPreferences.Editor ed = ApiClient.prefs(ctx).edit();
+        String nm = spObj.optString("name", "").trim();
+        String col = spObj.optString("color", "").trim();
+        String av = spObj.optString("avatar", "").trim();
+        if (!nm.isEmpty()) ed.putString("single_profile_name", nm);
+        if (!col.isEmpty()) ed.putString("single_profile_color", col);
+        if (!av.isEmpty()) ed.putString("prof_avatar_p1", av);
+        ed.apply();
     }
 
     public static List<Profile> getProfiles(Context ctx) {
@@ -129,24 +151,67 @@ if (!p.user.isEmpty() && !p.pass.isEmpty()) out.add(p);
         return p != null && p.isKids;
     }
 
-    public static void updateProfileLocal(Context ctx, String profileId, String newName, String newColor) {
+    public static List<Profile> getDisplayProfiles(Context ctx) {
         List<Profile> list = getProfiles(ctx);
-        if (list.size() < 2) return;
+        if (list.size() >= 2) return list;
+        List<Profile> single = new ArrayList<>();
+        SharedPreferences sp = ApiClient.prefs(ctx);
+        Profile p = new Profile();
+        p.id = "p1";
+        String savedName = sp.getString("single_profile_name", "").trim();
+        if (savedName.isEmpty()) savedName = sp.getString("user", "Principal").trim();
+        p.name = savedName.isEmpty() ? "Principal" : savedName;
+        String savedColor = sp.getString("single_profile_color", "gold").trim();
+        p.color = savedColor.isEmpty() ? "gold" : savedColor;
+        p.user = sp.getString("user", "");
+        p.pass = "";
+        p.isBase = true;
+        p.isKids = false;
+        p.avatar = getAvatarId(ctx, "p1");
+        single.add(p);
+        return single;
+    }
+
+    public static Profile getActiveDisplayProfile(Context ctx) {
+        Profile p = getActiveProfile(ctx);
+        if (p != null) return p;
+        List<Profile> d = getDisplayProfiles(ctx);
+        return d.isEmpty() ? null : d.get(0);
+    }
+
+    public static void updateProfileLocal(Context ctx, String profileId, String newName, String newColor) {
+        updateProfileLocal(ctx, profileId, newName, newColor, null);
+    }
+
+    public static void updateProfileLocal(Context ctx, String profileId, String newName, String newColor, String newAvatar) {
+        if (newAvatar != null && !newAvatar.trim().isEmpty()) {
+            setAvatarId(ctx, profileId, newAvatar.trim());
+        }
+        List<Profile> list = getProfiles(ctx);
+        if (list.size() < 2) {
+            SharedPreferences.Editor ed = ApiClient.prefs(ctx).edit();
+            if (newName != null && !newName.trim().isEmpty()) ed.putString("single_profile_name", newName.trim());
+            if (newColor != null && !newColor.trim().isEmpty()) ed.putString("single_profile_color", newColor.trim());
+            ed.apply();
+            return;
+        }
         JSONArray arr = new JSONArray();
         for (Profile p : list) {
             if (p.id.equals(profileId)) {
                 if (newName != null && !newName.trim().isEmpty()) p.name = newName.trim();
-                if (newColor != null && !newColor.trim().isEmpty()) p.color = newColor.trim();
+                if (!p.isKids && newColor != null && !newColor.trim().isEmpty()) p.color = newColor.trim();
+                if (newAvatar != null && !newAvatar.trim().isEmpty()) p.avatar = newAvatar.trim();
             }
             try {
                 JSONObject o = new JSONObject();
                 o.put("id", p.id);
                 o.put("name", p.name);
-                o.put("color", p.color);
+                o.put("color", p.isKids ? "kids" : p.color);
                 o.put("u", p.user);
                 o.put("p", p.pass);
                 o.put("is_base", p.isBase);
                 o.put("is_kids", p.isKids);
+                o.put("avatar", p.avatar != null ? p.avatar : "");
                 arr.put(o);
             } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         }
@@ -228,7 +293,7 @@ if (!p.user.isEmpty() && !p.pass.isEmpty()) out.add(p);
     }
 
     public static String defaultAvatarFor(String profileId) {
-        return "p2".equals(profileId) ? "astro" : "lion";
+        return "p2".equals(profileId) ? "orig:astro" : "orig:surubim";
     }
 
     public static String getAvatarId(Context ctx, String profileId) {
