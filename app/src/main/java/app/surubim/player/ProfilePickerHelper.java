@@ -23,6 +23,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputFilter;
 import android.view.Gravity;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -584,6 +586,7 @@ public class ProfilePickerHelper {
         elp.topMargin = dp(act, 28);
         content.addView(btnEdit, elp);
 
+        final boolean[] launching = { false };
         final Runnable[] renderRef = new Runnable[1];
         renderRef[0] = () -> {
             profilesRow.removeAllViews();
@@ -661,10 +664,76 @@ public class ProfilePickerHelper {
                 item.setOnClickListener(v -> {
                     if (editMode[0]) {
                         showEditProfileDialog(act, pr, () -> renderRef[0].run());
-                    } else {
-                        dlg.dismiss();
-                        showSwitchOverlayAndRun(act, pr, onSelected);
+                        return;
                     }
+                    if (launching[0]) return;
+                    launching[0] = true;
+
+                    // Transição cinematográfica estilo Netflix: o avatar cresce suavemente até o centro enquanto o fundo escurece
+                    int[] avLoc = new int[2];
+                    int[] rootLoc = new int[2];
+                    avatar.getLocationInWindow(avLoc);
+                    root.getLocationInWindow(rootLoc);
+                    int avW = avatar.getWidth() > 0 ? avatar.getWidth() : dp(act, avDp);
+                    int avH = avatar.getHeight() > 0 ? avatar.getHeight() : dp(act, avDp);
+                    float startX = avLoc[0] - rootLoc[0];
+                    float startY = avLoc[1] - rootLoc[1];
+                    float targetX = (root.getWidth() - avW) * 0.5f;
+                    float targetY = (root.getHeight() - avH) * 0.46f;
+
+                    // Véu preto OLED que apaga suavemente os demais perfis e o banner
+                    final View zoomVeil = new View(act);
+                    zoomVeil.setBackgroundColor(Color.parseColor("#FF05070C"));
+                    zoomVeil.setAlpha(0f);
+                    root.addView(zoomVeil, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                    // Clone flutuante do avatar clicado com camada de hardware para 60fps sedosos
+                    final AvatarCrestView flyAvatar = new AvatarCrestView(act, pr.color, pr.name, pr.avatar);
+                    flyAvatar.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                    FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(avW, avH, Gravity.TOP | Gravity.START);
+                    flyAvatar.setTranslationX(startX);
+                    flyAvatar.setTranslationY(startY);
+                    root.addView(flyAvatar, flp);
+
+                    avatar.setVisibility(View.INVISIBLE);
+
+                    android.animation.TimeInterpolator easeOut = (Build.VERSION.SDK_INT >= 21)
+                            ? new PathInterpolator(0.22f, 1f, 0.36f, 1f)
+                            : new DecelerateInterpolator(2.2f);
+
+                    zoomVeil.animate().alpha(1f).setDuration(260L).setInterpolator(easeOut).start();
+                    content.animate().alpha(0f).setDuration(220L).start();
+
+                    flyAvatar.animate()
+                            .translationX(targetX)
+                            .translationY(targetY)
+                            .scaleX(1.72f)
+                            .scaleY(1.72f)
+                            .setDuration(360L)
+                            .setInterpolator(easeOut)
+                            .withEndAction(() -> {
+                                if (!act.isFinishing() && !act.isDestroyed()) {
+                                    ProfileManager.switchToProfile(act, pr.id, onSelected);
+                                }
+                                flyAvatar.postDelayed(() -> {
+                                    flyAvatar.animate()
+                                            .scaleX(2.05f)
+                                            .scaleY(2.05f)
+                                            .alpha(0f)
+                                            .setDuration(210L)
+                                            .setInterpolator(easeOut)
+                                            .start();
+                                    root.animate()
+                                            .alpha(0f)
+                                            .setDuration(230L)
+                                            .withEndAction(() -> {
+                                                try { if (dlg.isShowing()) dlg.dismiss(); } catch (Exception ignored) {}
+                                            })
+                                            .start();
+                                }, 180L);
+                            })
+                            .start();
                 });
 
                 int itemDp = isTablet ? 156 : (isCompact ? 114 : (isLandscape ? 124 : 136));

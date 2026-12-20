@@ -182,7 +182,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // Filmes / Séries — Carrosséis curados por gênero (sem botões de filtro, estilo streaming)
     private TextView tvExpTitle;
-    private View expAmbientBg, expTopSpacer, expTopDivider;
+    private AmbientHeroGlowView expAmbientBg;
+    private View expTopSpacer, expTopDivider;
     private ImageView ivExpHeroBack, ivExpHeroFront, ivExpHeroLogo, ivExpHeroFavIcon;
     private TextView tvExpHeroTitle, tvExpHeroMeta, tvExpHeroFavLabel;
     private LinearLayout expHeroPlayBtn, expHeroFavBtn, expHeroDots;
@@ -219,7 +220,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private final ImageView[] dockIcons = new ImageView[4];
     private final TextView[] dockLabels = new TextView[4];
     private LinearLayout floatingDock;
-    private View homeAmbientBg;
+    private AmbientHeroGlowView homeAmbientBg;
     private LinearLayout homeTopBar, liveTopHdr, liveChTopHdr, exploreTopHdr, downloadsTopHdr, searchTopHdr;
     private LinearLayout searchRecsWrap;
     private RecyclerView rvSearchRecs;
@@ -641,11 +642,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         homeScroll.addView(homeCanvas, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Fundo ambiente dinâmico que sobe por trás da Status Bar (estilo Netflix)
-        homeAmbientBg = new View(this);
-        applyAmbientColor(Color.parseColor("#182534"));
+        // Aura ambiente localizada estilo Netflix (zero pixelização, zero banding, concentrada atrás do Hero)
+        homeAmbientBg = new AmbientHeroGlowView(this);
+        homeAmbientBg.setGlowColor(Color.parseColor("#1B2D45"), false);
         homeCanvas.addView(homeAmbientBg, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(640), Gravity.TOP));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(520), Gravity.TOP));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -2326,11 +2327,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         expScroll.addView(expCanvas, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Fundo ambiente dinâmico que sobe por trás da Status Bar (mesmo estilo da Home)
-        expAmbientBg = new View(this);
-        applyExpAmbientColor(Color.parseColor("#182534"));
+        // Aura ambiente localizada estilo Netflix (zero pixelização, concentrada atrás do Hero)
+        expAmbientBg = new AmbientHeroGlowView(this);
+        expAmbientBg.setGlowColor(Color.parseColor("#1B2D45"), false);
         expCanvas.addView(expAmbientBg, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(640), Gravity.TOP));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(520), Gravity.TOP));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -2557,10 +2558,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void applyExpAmbientColor(int topColor) {
         if (expAmbientBg == null) return;
-        int midColor = Color.argb(210, Color.red(topColor) / 2, Color.green(topColor) / 2, Color.blue(topColor) / 2);
-        expAmbientBg.setBackground(ditheredGrad(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{topColor, midColor, Color.parseColor("#07090E")}));
+        expAmbientBg.setGlowColor(topColor, true);
     }
 
     private void updateExpHeroFavVisual(boolean fav) {
@@ -4619,39 +4617,150 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         return gd;
     }
 
+    /**
+     * Aura luminosa localizada estilo Netflix:
+     * - Concentra o brilho estrategicamente atrás do topo/centro do Hero Card (não espalha pela tela inteira)
+     * - Gradiente radial multi-stop com curva cúbica + DITHER_FLAG + RGBA_8888 (zero pixelização / zero banding)
+     * - Transição suave de cor em 420ms ao trocar o destaque do carrossel
+     */
+    private static final class AmbientHeroGlowView extends View {
+        private final Paint topWashPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint coreAuraPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint edgeVignettePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private int currentColor = Color.parseColor("#1B2D45");
+        private ValueAnimator colorAnim;
+
+        AmbientHeroGlowView(Context ctx) {
+            super(ctx);
+            setLayerType(LAYER_TYPE_HARDWARE, null);
+        }
+
+        void setGlowColor(int targetColor, boolean animate) {
+            if (targetColor == currentColor) return;
+            if (colorAnim != null) colorAnim.cancel();
+            if (!animate || getWidth() <= 0 || getHeight() <= 0) {
+                currentColor = targetColor;
+                rebuildShaders(getWidth(), getHeight());
+                invalidate();
+                return;
+            }
+            final int startColor = currentColor;
+            colorAnim = ValueAnimator.ofObject(new ArgbEvaluator(), startColor, targetColor);
+            colorAnim.setDuration(420L);
+            colorAnim.addUpdateListener(a -> {
+                currentColor = (int) a.getAnimatedValue();
+                rebuildShaders(getWidth(), getHeight());
+                invalidate();
+            });
+            colorAnim.start();
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            rebuildShaders(w, h);
+        }
+
+        private void rebuildShaders(int w, int h) {
+            if (w <= 0 || h <= 0) return;
+            int r = Color.red(currentColor);
+            int g = Color.green(currentColor);
+            int b = Color.blue(currentColor);
+
+            // 1. Lavagem atmosférica suave no topo atrás da barra Início (curva não-linear sem degraus)
+            topWashPaint.setShader(new android.graphics.LinearGradient(
+                    0f, 0f, 0f, h * 0.78f,
+                    new int[]{
+                            Color.argb(215, r, g, b),
+                            Color.argb(175, r, g, b),
+                            Color.argb(115, r, g, b),
+                            Color.argb(52, r, g, b),
+                            Color.argb(14, r, g, b),
+                            0x0007090E
+                    },
+                    new float[]{0f, 0.22f, 0.46f, 0.70f, 0.88f, 1f},
+                    Shader.TileMode.CLAMP
+            ));
+
+            // 2. Aura radial localizada e rica exatamente atrás da metade superior/central do Hero Card
+            float cx = w * 0.50f;
+            float cy = h * 0.30f;
+            float rad = Math.max(w * 0.86f, h * 0.56f);
+            coreAuraPaint.setShader(new RadialGradient(
+                    cx, cy, rad,
+                    new int[]{
+                            Color.argb(190, Math.min(255, (int)(r * 1.18f)), Math.min(255, (int)(g * 1.18f)), Math.min(255, (int)(b * 1.18f))),
+                            Color.argb(145, r, g, b),
+                            Color.argb(88, r, g, b),
+                            Color.argb(36, r, g, b),
+                            Color.argb(10, r, g, b),
+                            0x0007090E
+                    },
+                    new float[]{0f, 0.24f, 0.48f, 0.70f, 0.88f, 1f},
+                    Shader.TileMode.CLAMP
+            ));
+
+            // 3. Fusão perfeita para preto OLED puro na base antes das fileiras
+            edgeVignettePaint.setShader(new android.graphics.LinearGradient(
+                    0f, h * 0.48f, 0f, h,
+                    new int[]{0x0007090E, 0x6607090E, 0xCC07090E, 0xFF07090E},
+                    new float[]{0f, 0.42f, 0.78f, 1f},
+                    Shader.TileMode.CLAMP
+            ));
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            canvas.drawColor(0xFF07090E);
+            canvas.drawRect(0f, 0f, w, h, topWashPaint);
+            canvas.drawRect(0f, 0f, w, h, coreAuraPaint);
+            canvas.drawRect(0f, 0f, w, h, edgeVignettePaint);
+        }
+    }
+
     private void applyAmbientColor(int topColor) {
         if (homeAmbientBg == null) return;
-        int midColor = Color.argb(210, Color.red(topColor) / 2, Color.green(topColor) / 2, Color.blue(topColor) / 2);
-        homeAmbientBg.setBackground(ditheredGrad(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{topColor, midColor, Color.parseColor("#07090E")}));
+        homeAmbientBg.setGlowColor(topColor, true);
     }
 
     private int extractAmbientColor(Bitmap bmp) {
         try {
-            if (bmp == null || bmp.isRecycled()) return Color.parseColor("#182534");
+            if (bmp == null || bmp.isRecycled()) return Color.parseColor("#1B2D45");
             int w = bmp.getWidth(), h = bmp.getHeight();
-            if (w <= 0 || h <= 0) return Color.parseColor("#182534");
-            long rSum = 0, gSum = 0, bSum = 0;
-            int cnt = 0;
-            int stepX = Math.max(1, w / 8);
-            int stepY = Math.max(1, h / 8);
-            for (int y = stepY / 2; y < h; y += stepY) {
+            if (w <= 0 || h <= 0) return Color.parseColor("#1B2D45");
+            // Amostragem ponderada por saturação na metade superior/central do pôster (cor vibrante e limpa!)
+            double rSum = 0, gSum = 0, bSum = 0, wSum = 0;
+            float[] hsv = new float[3];
+            int stepX = Math.max(1, w / 12);
+            int stepY = Math.max(1, h / 12);
+            int maxY = (int) (h * 0.72f);
+            for (int y = stepY / 2; y < maxY; y += stepY) {
                 for (int x = stepX / 2; x < w; x += stepX) {
                     int px = bmp.getPixel(x, y);
-                    rSum += Color.red(px);
-                    gSum += Color.green(px);
-                    bSum += Color.blue(px);
-                    cnt++;
+                    int r = Color.red(px), g = Color.green(px), b = Color.blue(px);
+                    Color.RGBToHSV(r, g, b, hsv);
+                    // Ignora pixels quase pretos ou estourados brancos; valoriza tons ricos do pôster
+                    if (hsv[2] < 0.12f || (hsv[2] > 0.94f && hsv[1] < 0.12f)) continue;
+                    double weight = 0.35 + (hsv[1] * 2.4);
+                    rSum += r * weight;
+                    gSum += g * weight;
+                    bSum += b * weight;
+                    wSum += weight;
                 }
             }
-            if (cnt == 0) return Color.parseColor("#182534");
-            int r = (int) Math.min(92, Math.max(16, (rSum / cnt) * 0.58));
-            int g = (int) Math.min(92, Math.max(18, (gSum / cnt) * 0.58));
-            int b = (int) Math.min(108, Math.max(24, (bSum / cnt) * 0.62));
-            return Color.rgb(r, g, b);
+            if (wSum <= 0.01) return Color.parseColor("#1B2D45");
+            int avgR = (int) Math.min(255, Math.max(0, rSum / wSum));
+            int avgG = (int) Math.min(255, Math.max(0, gSum / wSum));
+            int avgB = (int) Math.min(255, Math.max(0, bSum / wSum));
+            // Calibração cinematográfica HSV: saturação viva e luminância equilibrada para OLED
+            Color.RGBToHSV(avgR, avgG, avgB, hsv);
+            hsv[1] = Math.min(0.72f, Math.max(0.28f, hsv[1] * 1.18f));
+            hsv[2] = Math.min(0.42f, Math.max(0.24f, hsv[2] * 0.62f));
+            return Color.HSVToColor(hsv);
         } catch (Exception ignored) {
-            return Color.parseColor("#182534");
+            return Color.parseColor("#1B2D45");
         }
     }
 
