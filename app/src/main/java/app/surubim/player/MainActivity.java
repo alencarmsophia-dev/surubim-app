@@ -229,6 +229,58 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private int cachedTopInset = 0, cachedBottomInset = 0;
     private boolean lastKidsUiState = false;
     private final java.util.List<FrameLayout> topProfileBtns = new java.util.ArrayList<>();
+    private final java.util.List<FrameLayout> topSportsBtns = new java.util.ArrayList<>();
+
+    private FrameLayout makeTopSportsBtn() {
+        FrameLayout btn = new FrameLayout(this);
+        btn.setContentDescription("Central de Esportes");
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(R.drawable.ic_nav_sports_modern);
+        ic.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        btn.addView(ic, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+
+        View liveDot = new View(this);
+        liveDot.setTag("sports_live_dot");
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(Color.parseColor("#EF4444"));
+        dotBg.setStroke(dp(1), Color.BLACK);
+        liveDot.setBackground(dotBg);
+        liveDot.setVisibility(View.GONE);
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(7), dp(7), Gravity.TOP | Gravity.END);
+        dlp.setMargins(0, dp(7), dp(7), 0);
+        btn.addView(liveDot, dlp);
+
+        btn.setOnTouchListener((view, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                view.animate().scaleX(0.90f).scaleY(0.90f).setDuration(85).start();
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
+            }
+            return false;
+        });
+        btn.setOnClickListener(v -> {
+            if (ProfileManager.isKidsMode(this)) {
+                applyKidsUiState();
+                return;
+            }
+            openSportsHub(0);
+        });
+        btn.setVisibility(ProfileManager.isKidsMode(this) ? View.GONE : View.VISIBLE);
+        topSportsBtns.add(btn);
+        return btn;
+    }
+
+    private void refreshTopSportsBadges() {
+        boolean kids = ProfileManager.isKidsMode(this);
+        int liveCnt = kids ? 0 : SportsGuideHelper.getCachedLiveCount();
+        for (FrameLayout btn : topSportsBtns) {
+            btn.setVisibility(kids ? View.GONE : View.VISIBLE);
+            View dot = btn.findViewWithTag("sports_live_dot");
+            if (dot != null) dot.setVisibility(liveCnt > 0 ? View.VISIBLE : View.GONE);
+        }
+    }
 
     private FrameLayout makeTopProfileBtn() {
         FrameLayout btn = new FrameLayout(this);
@@ -267,6 +319,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void applyKidsUiState() {
         boolean kids = ProfileManager.isKidsMode(this);
+        refreshTopSportsBadges();
+        if (!kids) {
+            SportsGuideHelper.prewarmAsync(getApplicationContext());
+            handler.postDelayed(this::refreshTopSportsBadges, 2500);
+        }
         if (kids != lastKidsUiState) {
             lastKidsUiState = kids;
             loadedExpType = -1;
@@ -622,6 +679,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tvBrandTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvBrandTitle.setPadding(dp(10), 0, 0, 0);
         homeTopBar.addView(tvBrandTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        FrameLayout spBtn = makeTopSportsBtn();
+        LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        splp.rightMargin = dp(4);
+        homeTopBar.addView(spBtn, splp);
 
         FrameLayout dlBtn = new FrameLayout(this);
         dlBtn.setOnClickListener(v -> selectTab(4));
@@ -2439,6 +2501,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tvExpTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvExpTitle.setPadding(dp(10), 0, 0, 0);
         exploreTopHdr.addView(tvExpTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        FrameLayout expSpBtn = makeTopSportsBtn();
+        LinearLayout.LayoutParams esplp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        esplp.rightMargin = dp(4);
+        exploreTopHdr.addView(expSpBtn, esplp);
 
         FrameLayout dBtn = new FrameLayout(this);
         dBtn.setOnClickListener(v -> selectTab(4));
