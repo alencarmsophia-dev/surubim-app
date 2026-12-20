@@ -427,33 +427,31 @@ public class PlayerActivity extends AppCompatActivity {
         centerControls.setVisibility(View.GONE);
 
         if (currentType != 0) {
-            ImageButton btnRew = makeCinemaTransport(R.drawable.ic_rew_10, 54, 12, false, v -> {
+            ImageButton btnRew = makeCinemaTransport(R.drawable.ic_rew_10, 56, 8, false, v -> {
                 seekRel(-10000L);
                 showSeekFeedback("-10s", false);
                 resetHudTimer();
             });
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(54), dp(54));
-            rlp.rightMargin = dp(44);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(56), dp(56));
+            rlp.rightMargin = dp(48);
             centerControls.addView(btnRew, rlp);
-        }
 
-        btnPlayPause = makeCinemaTransport(R.drawable.ic_pause_large, 70, 18, true, v -> {
-            if (player != null) {
-                if (player.isPlaying()) player.pause(); else player.play();
-                updatePlayIcon();
-                resetHudTimer();
-            }
-        });
-        centerControls.addView(btnPlayPause, new LinearLayout.LayoutParams(dp(70), dp(70)));
+            btnPlayPause = makeCinemaTransport(R.drawable.ic_pause_large, 68, 8, true, v -> {
+                if (player != null) {
+                    if (player.isPlaying()) player.pause(); else player.play();
+                    updatePlayIcon();
+                    resetHudTimer();
+                }
+            });
+            centerControls.addView(btnPlayPause, new LinearLayout.LayoutParams(dp(68), dp(68)));
 
-        if (currentType != 0) {
-            ImageButton btnFwd = makeCinemaTransport(R.drawable.ic_fwd_10, 54, 12, false, v -> {
+            ImageButton btnFwd = makeCinemaTransport(R.drawable.ic_fwd_10, 56, 8, false, v -> {
                 seekRel(10000L);
                 showSeekFeedback("+10s", true);
                 resetHudTimer();
             });
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(54), dp(54));
-            flp.leftMargin = dp(44);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(56), dp(56));
+            flp.leftMargin = dp(48);
             centerControls.addView(btnFwd, flp);
         }
 
@@ -760,16 +758,11 @@ public class PlayerActivity extends AppCompatActivity {
         int pad = dp(padDp);
         b.setPadding(pad, pad, pad, pad);
 
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        if (primary) {
-            circle.setColor(Color.parseColor("#99000000"));
-            circle.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
-        } else {
-            circle.setColor(Color.parseColor("#55000000"));
-        }
+        GradientDrawable rippleMask = new GradientDrawable();
+        rippleMask.setShape(GradientDrawable.OVAL);
+        rippleMask.setColor(Color.WHITE);
         b.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(Color.parseColor("#38FFFFFF")), circle, null));
+                ColorStateList.valueOf(Color.parseColor("#24FFFFFF")), null, rippleMask));
 
         b.setOnTouchListener((v, ev) -> {
             if (ev.getAction() == MotionEvent.ACTION_DOWN) {
@@ -938,18 +931,19 @@ public class PlayerActivity extends AppCompatActivity {
         // Motor ultra-leve estilo TV Pro / Netflix:
         // - Início quase instantâneo (550ms-1100ms) e retomada pós-seek ultrarrápida (750ms-1500ms)
         // - Pré-aquecimento contínuo de 45s a 90s à frente + 30s de back-buffer em RAM (-10s em 0ms!)
+        // Estratégia anti-oscilação: colchão real de pré-carregamento no Ao Vivo (3s-4.2s) e VOD (1.6s-2.6s)
         int minB, maxB, playB, rebufB, backB;
         if (currentType == 0) {
-            minB = bp == 2 ? 18000 : (bp == 1 ? 14000 : 10000);
-            maxB = bp == 2 ? 40000 : (bp == 1 ? 32000 : 25000);
-            playB = bp == 2 ? 1600 : (bp == 1 ? 1100 : 750);
-            rebufB = bp == 2 ? 2600 : (bp == 1 ? 1800 : 1200);
+            minB = bp == 2 ? 30000 : (bp == 1 ? 24000 : 20000);
+            maxB = bp == 2 ? 55000 : (bp == 1 ? 45000 : 38000);
+            playB = bp == 2 ? 4200 : (bp == 1 ? 3500 : 3000);
+            rebufB = bp == 2 ? 6000 : (bp == 1 ? 5000 : 4200);
             backB = 0;
         } else {
-            minB = bp == 2 ? 45000 : (bp == 1 ? 35000 : 30000);
-            maxB = bp == 2 ? 110000 : (bp == 1 ? 90000 : 75000);
-            playB = bp == 2 ? 1100 : (bp == 1 ? 800 : 550);
-            rebufB = bp == 2 ? 1500 : (bp == 1 ? 1050 : 750);
+            minB = bp == 2 ? 50000 : (bp == 1 ? 40000 : 35000);
+            maxB = bp == 2 ? 120000 : (bp == 1 ? 95000 : 80000);
+            playB = bp == 2 ? 2600 : (bp == 1 ? 2000 : 1600);
+            rebufB = bp == 2 ? 4200 : (bp == 1 ? 3400 : 2600);
             backB = 30000;
         }
 
@@ -961,13 +955,13 @@ public class PlayerActivity extends AppCompatActivity {
 
         DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(8000)
-                .setReadTimeoutMs(14000)
+                .setConnectTimeoutMs(10000)
+                .setReadTimeoutMs(18000)
                 .setKeepPostFor302Redirects(true)
                 .setUserAgent("Mozilla/5.0 (Linux; Android) Surubim/2.9");
 
         DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, hf))
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6));
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(8));
 
         DefaultRenderersFactory rf = new DefaultRenderersFactory(this)
                 .setEnableDecoderFallback(true);
@@ -1062,7 +1056,7 @@ public class PlayerActivity extends AppCompatActivity {
             handler.postDelayed(() -> {
                 if (player == null || isFinishing() || isDestroyed()) return;
                 player.stop();
-                player.setMediaItem(MediaItem.fromUri(ProfileManager.rewriteUrl(PlayerActivity.this, currentUrl)));
+                player.setMediaItem(buildCinemaMediaItem(currentUrl));
                 player.prepare();
                 if (currentType != 0 && lastGoodPos > 3000) {
                     player.setSeekParameters(SeekParameters.CLOSEST_SYNC);
@@ -1098,7 +1092,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         if (scrubPreview != null) scrubPreview.setMediaSource(url);
         player.setSeekParameters(SeekParameters.CLOSEST_SYNC);
-        player.setMediaItem(MediaItem.fromUri(ProfileManager.rewriteUrl(PlayerActivity.this, url)));
+        player.setMediaItem(buildCinemaMediaItem(url));
         player.prepare();
         if (currentType != 0) {
             if (startFromZero) {
@@ -1207,5 +1201,20 @@ public class PlayerActivity extends AppCompatActivity {
         }
         @Override
         public int getItemCount() { return liveChannels == null ? 0 : liveChannels.size(); }
+    }
+
+    private MediaItem buildCinemaMediaItem(String rawUrl) {
+        String resolved = ProfileManager.rewriteUrl(PlayerActivity.this, rawUrl);
+        MediaItem.Builder mb = new MediaItem.Builder().setUri(resolved);
+        if (currentType == 0) {
+            mb.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(6000L)
+                    .setMinOffsetMs(3500L)
+                    .setMaxOffsetMs(15000L)
+                    .setMinPlaybackSpeed(0.97f)
+                    .setMaxPlaybackSpeed(1.03f)
+                    .build());
+        }
+        return mb.build();
     }
 }
