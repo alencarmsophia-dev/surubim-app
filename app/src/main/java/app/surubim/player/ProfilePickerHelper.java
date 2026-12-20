@@ -63,7 +63,7 @@ import java.util.Map;
 public class ProfilePickerHelper {
 
     private static final String PREF_BANNERS = "surubim_profile_banners";
-    private static final String KEY_URLS = "urls_hd_v7_portrait_json";
+    private static final String KEY_URLS = "urls_hd_v8_slides_json";
     private static final String KEY_TS = "urls_ts";
     private static final long BANNER_TTL_MS = 12L * 60L * 60L * 1000L;
     private static final String[] TMDB_KEYS = {
@@ -72,9 +72,25 @@ public class ProfilePickerHelper {
             "b95bdc9e0ea55b5e22569d1caf0a47c9"
     };
 
+    private interface BmpConsumer { void accept(Bitmap b); }
+    private interface SlideConsumer { void accept(HeroSlide s); }
+
+    private static final class HeroSlide {
+        final String url;
+        final String title;
+        final String subtitle;
+        HeroSlide(String url, String title, String subtitle) {
+            this.url = url;
+            this.title = title != null ? title : "";
+            this.subtitle = subtitle != null ? subtitle : "Em alta no SURUBIM · Assista agora";
+        }
+    }
+
     private static volatile List<String> cachedUrlsMem = new ArrayList<>();
+    private static volatile List<HeroSlide> cachedSlidesMem = new ArrayList<>();
     private static volatile Bitmap preloadedFirstBmp = null;
     private static volatile String preloadedFirstUrl = null;
+    private static volatile HeroSlide preloadedFirstSlide = null;
     private static volatile boolean warmupStarted = false;
     private static volatile boolean warmupDone = false;
     private static final List<Runnable> readyWaiters = new ArrayList<>();
@@ -312,21 +328,38 @@ public class ProfilePickerHelper {
 
     private static List<String> readCachedBanners(Context ctx) {
         List<String> out = new ArrayList<>();
+        List<HeroSlide> slides = new ArrayList<>();
         try {
             SharedPreferences sp = ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE);
             String raw = sp.getString(KEY_URLS, "");
             if (raw == null || !raw.startsWith("[")) return out;
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length() && out.size() < 10; i++) {
-                String u = arr.optString(i, "");
-                if (!u.isEmpty()) out.add(u);
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) {
+                    String u = o.optString("u", "");
+                    String t = o.optString("t", "");
+                    String sub = o.optString("s", "Em alta no SURUBIM · Assista agora");
+                    if (!u.isEmpty()) {
+                        out.add(u);
+                        slides.add(new HeroSlide(u, t, sub));
+                    }
+                } else {
+                    String u = arr.optString(i, "");
+                    if (!u.isEmpty()) {
+                        out.add(u);
+                        slides.add(new HeroSlide(u, "", "Em alta no SURUBIM · Assista agora"));
+                    }
+                }
             }
+            if (!slides.isEmpty()) cachedSlidesMem = slides;
         } catch (Exception ignored) {}
         return out;
     }
 
     private static List<String> fetchBannersFromTmdb(Context ctx) {
         List<String> fetched = new ArrayList<>();
+        List<HeroSlide> fetchedSlides = new ArrayList<>();
         String todayStr = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
         for (String key : TMDB_KEYS) {
             for (int page = 1; page <= 2 && fetched.size() < 10; page++) {
@@ -369,7 +402,16 @@ public class ProfilePickerHelper {
                                 } else if (bp != null && !bp.isEmpty() && !"null".equals(bp)) {
                                     fullUrl = "https://image.tmdb.org/t/p/w1280" + bp;
                                 }
-                                if (fullUrl != null && !fetched.contains(fullUrl)) fetched.add(fullUrl);
+                                if (fullUrl != null && !fetched.contains(fullUrl)) {
+                                    fetched.add(fullUrl);
+                                    String title = "tv".equals(mt)
+                                            ? item.optString("name", item.optString("original_name", ""))
+                                            : item.optString("title", item.optString("original_title", ""));
+                                    String sub = "tv".equals(mt)
+                                            ? "Série em alta · Assista agora"
+                                            : "Filme em alta · Assista agora";
+                                    fetchedSlides.add(new HeroSlide(fullUrl, title, sub));
+                                }
                             }
                         }
                     } else {
@@ -383,17 +425,144 @@ public class ProfilePickerHelper {
             }
             if (!fetched.isEmpty()) break;
         }
-        if (!fetched.isEmpty() && ctx != null) {
-            try {
-                JSONArray arr = new JSONArray();
-                for (String u : fetched) arr.put(u);
-                ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE).edit()
-                        .putString(KEY_URLS, arr.toString())
-                        .putLong(KEY_TS, System.currentTimeMillis())
-                        .apply();
-            } catch (Exception ignored) {}
+        if (!fetched.isEmpty()) {
+            cachedSlidesMem = new ArrayList<>(fetchedSlides);
+            if (ctx != null) {
+                try {
+                    JSONArray arr = new JSONArray();
+                    for (HeroSlide hs : fetchedSlides) {
+                        JSONObject o = new JSONObject();
+                        o.put("u", hs.url);
+                        o.put("t", hs.title);
+                        o.put("s", hs.subtitle);
+                        arr.put(o);
+                    }
+                    ctx.getSharedPreferences(PREF_BANNERS, Context.MODE_PRIVATE).edit()
+                            .putString(KEY_URLS, arr.toString())
+                            .putLong(KEY_TS, System.currentTimeMillis())
+                            .apply();
+                } catch (Exception ignored) {}
+            }
         }
         return fetched;
+    }
+
+    private static HeroSlide findSlideForUrl(String url) {
+        if (url != null) {
+            for (HeroSlide hs : cachedSlidesMem) {
+                if (url.equals(hs.url)) return hs;
+            }
+        }
+        return new HeroSlide(url != null ? url : "", "", "Em alta no SURUBIM · Assista agora");
+    }
+
+    /** Extrai cor escura atmosférica da metade inferior do pôster em < 1 ms (zero biblioteca externa). */
+    private static int extractAmbientBaseColor(Bitmap bmp) {
+        if (bmp == null || bmp.isRecycled()) return Color.parseColor("#11131A");
+        try {
+            int w = bmp.getWidth(), h = bmp.getHeight();
+            if (w <= 4 || h <= 4) return Color.parseColor("#11131A");
+            long rSum = 0, gSum = 0, bSum = 0;
+            int cnt = 0;
+            int yStart = (int) (h * 0.45f);
+            int yEnd = (int) (h * 0.92f);
+            int stepX = Math.max(1, w / 8);
+            int stepY = Math.max(1, (yEnd - yStart) / 6);
+            for (int y = yStart; y < yEnd; y += stepY) {
+                for (int x = stepX / 2; x < w; x += stepX) {
+                    int px = bmp.getPixel(x, y);
+                    rSum += Color.red(px);
+                    gSum += Color.green(px);
+                    bSum += Color.blue(px);
+                    cnt++;
+                }
+            }
+            if (cnt <= 0) return Color.parseColor("#11131A");
+            int r = (int) (rSum / cnt);
+            int g = (int) (gSum / cnt);
+            int b = (int) (bSum / cnt);
+            // Escurece suavemente preservando a matiz cinematográfica do pôster (tom profundo elegante)
+            int dr = Math.min(44, Math.max(12, (int) (r * 0.22f) + 8));
+            int dg = Math.min(44, Math.max(12, (int) (g * 0.22f) + 8));
+            int db = Math.min(50, Math.max(16, (int) (b * 0.24f) + 10));
+            return Color.rgb(dr, dg, db);
+        } catch (Throwable ignored) {
+            return Color.parseColor("#11131A");
+        }
+    }
+
+    private static int lightenColor(int base, int add) {
+        return Color.rgb(
+                Math.min(255, Color.red(base) + add),
+                Math.min(255, Color.green(base) + add),
+                Math.min(255, Color.blue(base) + add));
+    }
+
+    /**
+     * Dock inferior com curvatura convexa suave (arco arquitetônico) + filete especular 1dp no contorno superior.
+     * Desenhado nativamente em Canvas (60 fps, zero bitmap em RAM).
+     */
+    private static final class CurvedProfileDockView extends View {
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path fillPath = new Path();
+        private final Path rimPath = new Path();
+        private int dockColor = Color.parseColor("#1B1D26");
+        private int bottomColor = Color.parseColor("#12141B");
+        private final float archRisePx;
+
+        CurvedProfileDockView(Context ctx) {
+            super(ctx);
+            this.archRisePx = dp(ctx, 26);
+            rimPaint.setStyle(Paint.Style.STROKE);
+            rimPaint.setStrokeWidth(Math.max(1f, ctx.getResources().getDisplayMetrics().density));
+        }
+
+        void setDockColors(int topCol, int botCol) {
+            this.dockColor = topCol;
+            this.bottomColor = botCol;
+            updateShaders(getWidth(), getHeight());
+            invalidate();
+        }
+
+        private void updateShaders(int w, int h) {
+            if (w <= 0 || h <= 0) return;
+            fillPaint.setShader(new LinearGradient(
+                    0f, 0f, 0f, h,
+                    new int[]{ dockColor, bottomColor },
+                    new float[]{ 0f, 1f },
+                    Shader.TileMode.CLAMP));
+            rimPaint.setShader(new LinearGradient(
+                    0f, 0f, w, 0f,
+                    new int[]{ 0x05FFFFFF, 0x24FFFFFF, 0x24FFFFFF, 0x05FFFFFF },
+                    new float[]{ 0f, 0.28f, 0.72f, 1f },
+                    Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (w <= 0 || h <= 0) return;
+            updateShaders(w, h);
+            float yEdge = archRisePx;
+            float yCtrl = -archRisePx * 0.42f;
+            fillPath.reset();
+            fillPath.moveTo(0f, yEdge);
+            fillPath.quadTo(w * 0.5f, yCtrl, w, yEdge);
+            fillPath.lineTo(w, h);
+            fillPath.lineTo(0f, h);
+            fillPath.close();
+
+            rimPath.reset();
+            rimPath.moveTo(0f, yEdge);
+            rimPath.quadTo(w * 0.5f, yCtrl, w, yEdge);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            canvas.drawPath(fillPath, fillPaint);
+            canvas.drawPath(rimPath, rimPaint);
+        }
     }
 
     private static Bitmap downloadBackdropRgb565(String urlStr) {
@@ -458,7 +627,7 @@ public class ProfilePickerHelper {
         final FrameLayout root = new FrameLayout(act);
         root.setBackgroundColor(Color.parseColor("#000000"));
 
-        // ==================== CAMADA 1: BANNER SUPERIOR (56% RETRATO) FADE PURO PARA #000000 ====================
+        // ==================== CAMADA 1: PALCO CINEMA (74% RETRATO) + AMBIENT TINT ====================
         final android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
         final int screenW = dm.widthPixels;
         final int screenH = dm.heightPixels;
@@ -466,7 +635,10 @@ public class ProfilePickerHelper {
         final boolean isLandscape = screenW > screenH;
         final boolean isCompact = !isLandscape && screenWDp < 350f;
         final boolean isTablet = Math.min(screenW, screenH) / Math.max(1f, dm.density) >= 560f;
-        final int bannerH = isLandscape ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(dp(act, 280), Math.round(screenH * 0.56f));
+        final int bannerH = isLandscape ? ViewGroup.LayoutParams.MATCH_PARENT : Math.max(dp(act, 360), Math.round(screenH * 0.74f));
+
+        final int[] currentAmbient = { Color.parseColor("#13151D") };
+        root.setBackgroundColor(currentAmbient[0]);
 
         final FrameLayout bannerStage = new FrameLayout(act);
         bannerStage.setClickable(false);
@@ -484,76 +656,127 @@ public class ProfilePickerHelper {
         bannerStage.addView(imgB, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Vinheta superior sutil para legibilidade da status bar
+        // Vinheta superior sutil para legibilidade da barra de status
         final View topBlend = new View(act);
         GradientDrawable topGd = new GradientDrawable(
                 isLandscape ? GradientDrawable.Orientation.LEFT_RIGHT : GradientDrawable.Orientation.TOP_BOTTOM,
                 isLandscape
-                        ? new int[]{ Color.parseColor("#FF000000"), Color.parseColor("#CC000000"), Color.parseColor("#38000000"), Color.parseColor("#00000000") }
-                        : new int[]{ Color.parseColor("#AA000000"), Color.parseColor("#33000000"), Color.parseColor("#00000000") }
+                        ? new int[]{ 0xE60D0F16, 0xA00D0F16, 0x260D0F16, 0x000D0F16 }
+                        : new int[]{ 0x99080A10, 0x2E080A10, 0x00080A10 }
         );
         topGd.setDither(true);
         topBlend.setBackground(topGd);
         if (isLandscape) {
             bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                    Math.round(screenW * 0.58f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
+                    Math.round(screenW * 0.56f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
         } else {
             bannerStage.addView(topBlend, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 92), Gravity.TOP));
+                    ViewGroup.LayoutParams.MATCH_PARENT, getStatusBarHeight(act) + dp(act, 68), Gravity.TOP));
         }
 
-        // Dissolve inferior suave para OLED #000000 puro (sem corte seco)
+        // Fusão atmosférica inferior tingida pela cor do pôster (zero buraco preto morto!)
         final View botBlend = new View(act);
-        GradientDrawable botGd = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{
-                        Color.parseColor("#00000000"),
-                        Color.parseColor("#55000000"),
-                        Color.parseColor("#C8000000"),
-                        Color.parseColor("#F5000000"),
-                        Color.parseColor("#FF000000")
-                }
-        );
-        botGd.setDither(true);
-        botBlend.setBackground(botGd);
-        int botH = isLandscape ? Math.round(screenH * 0.36f) : Math.round(bannerH * 0.52f);
+        final Runnable[] updateAmbientScrim = new Runnable[1];
+        updateAmbientScrim[0] = () -> {
+            int amb = currentAmbient[0];
+            int c0 = Color.argb(0, Color.red(amb), Color.green(amb), Color.blue(amb));
+            int c1 = Color.argb(95, Color.red(amb), Color.green(amb), Color.blue(amb));
+            int c2 = Color.argb(205, Color.red(amb), Color.green(amb), Color.blue(amb));
+            int c3 = Color.argb(246, Color.red(amb), Color.green(amb), Color.blue(amb));
+            int c4 = Color.argb(255, Color.red(amb), Color.green(amb), Color.blue(amb));
+            GradientDrawable gd = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{ c0, c1, c2, c3, c4 });
+            gd.setDither(true);
+            botBlend.setBackground(gd);
+            root.setBackgroundColor(amb);
+        };
+        int botH = isLandscape ? Math.round(screenH * 0.44f) : Math.round(bannerH * 0.56f);
         bannerStage.addView(botBlend, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, botH, Gravity.BOTTOM));
 
         root.addView(bannerStage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, bannerH, Gravity.TOP));
 
-        // Marca SURUBIM minimalista no topo
-        TextView brand = new TextView(act);
-        brand.setText("SURUBIM");
-        brand.setTextColor(Color.parseColor("#E8BC66"));
-        brand.setTextSize(13.5f);
-        brand.setLetterSpacing(0.32f);
-        brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        brand.setShadowLayer(10f, 0f, 2f, Color.parseColor("#CC000000"));
-        FrameLayout.LayoutParams brandLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        brandLp.topMargin = getStatusBarHeight(act) + dp(act, 14);
-        root.addView(brand, brandLp);
+        // ==================== CAMADA 2: CONJUNTO INFERIOR ESCULPIDO (TÍTULO + ARCO CURVO + GRADE) ====================
+        final FrameLayout lowerStage = new FrameLayout(act);
+        lowerStage.setClipChildren(false);
+        lowerStage.setClipToPadding(false);
+        root.addView(lowerStage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
-        // ==================== CAMADA 2: SELETOR INFERIOR ESTILO NETFLIX (GRADE 3 COLUNAS + TILE EDITAR) ====================
+        // Arco curvo convexo que sobe suavemente atrás da 1ª fileira de avatares
+        final CurvedProfileDockView curvedDock = new CurvedProfileDockView(act);
+        final FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(act, isLandscape ? 190 : 210), Gravity.BOTTOM);
+        lowerStage.addView(curvedDock, dockLp);
+
         final LinearLayout content = new LinearLayout(act);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+        content.setClipChildren(false);
+        content.setClipToPadding(false);
         int sidePad = dp(act, isCompact ? 16 : 24);
         int botNavPad = dp(act, isLandscape ? 20 : 34);
-        content.setPadding(sidePad, dp(act, 12), sidePad, botNavPad);
+        content.setPadding(sidePad, dp(act, 6), sidePad, botNavPad);
         content.setAlpha(0f);
-        root.addView(content, new FrameLayout.LayoutParams(
+        lowerStage.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+
+        // Bloco editorial do destaque (Marca SURUBIM dourada + Título + Tagline) preenchendo o meio com elegância
+        final LinearLayout heroMetaBox = new LinearLayout(act);
+        heroMetaBox.setOrientation(LinearLayout.VERTICAL);
+        heroMetaBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        heroMetaBox.setPadding(dp(act, 12), 0, dp(act, 12), dp(act, isLandscape ? 14 : 24));
+
+        final TextView brand = new TextView(act);
+        brand.setText("SURUBIM");
+        brand.setTextColor(Color.parseColor("#E8BC66"));
+        brand.setTextSize(11f);
+        brand.setLetterSpacing(0.32f);
+        brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        brand.setShadowLayer(8f, 0f, 2f, Color.parseColor("#CC000000"));
+        heroMetaBox.addView(brand, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final TextView tvHeroTitle = new TextView(act);
+        tvHeroTitle.setText("");
+        tvHeroTitle.setTextColor(Color.WHITE);
+        tvHeroTitle.setTextSize(isLandscape ? 22f : 25f);
+        tvHeroTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvHeroTitle.setGravity(Gravity.CENTER);
+        tvHeroTitle.setMaxLines(2);
+        tvHeroTitle.setEllipsize(TextUtils.TruncateAt.END);
+        tvHeroTitle.setShadowLayer(14f, 0f, 3f, Color.parseColor("#DD000000"));
+        LinearLayout.LayoutParams htLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        htLp.topMargin = dp(act, 3);
+        heroMetaBox.addView(tvHeroTitle, htLp);
+
+        final TextView tvHeroSub = new TextView(act);
+        tvHeroSub.setText("Em alta no SURUBIM · Assista agora");
+        tvHeroSub.setTextColor(Color.parseColor("#E8ECF2"));
+        tvHeroSub.setTextSize(13.5f);
+        tvHeroSub.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tvHeroSub.setGravity(Gravity.CENTER);
+        tvHeroSub.setMaxLines(1);
+        tvHeroSub.setEllipsize(TextUtils.TruncateAt.END);
+        tvHeroSub.setShadowLayer(10f, 0f, 2f, Color.parseColor("#CC000000"));
+        LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hsLp.topMargin = dp(act, 6);
+        heroMetaBox.addView(tvHeroSub, hsLp);
+
+        content.addView(heroMetaBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final TextView heading = new TextView(act);
         heading.setText("Escolha o seu perfil");
-        heading.setTextColor(Color.parseColor("#FFFFFF"));
-        heading.setTextSize(16.5f);
-        heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        heading.setTextColor(Color.parseColor("#C8CDD6"));
+        heading.setTextSize(15f);
+        heading.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         heading.setGravity(Gravity.CENTER);
-        heading.setPadding(0, 0, 0, dp(act, 18));
+        heading.setPadding(0, 0, 0, dp(act, 16));
         content.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -564,6 +787,55 @@ public class ProfilePickerHelper {
         gridContainer.setClipToPadding(false);
         content.addView(gridContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Ajusta automaticamente a altura do arco curvo para que a crista passe exatamente atrás dos avatares
+        gridContainer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+            int gridH = b - t;
+            if (gridH > 0) {
+                int desiredDockH = gridH + botNavPad + dp(act, 14);
+                if (dockLp.height != desiredDockH) {
+                    dockLp.height = desiredDockH;
+                    curvedDock.setLayoutParams(dockLp);
+                }
+            }
+        });
+
+        updateAmbientScrim[0].run();
+        curvedDock.setDockColors(lightenColor(currentAmbient[0], 14), currentAmbient[0]);
+
+        final android.animation.ValueAnimator[] ambientAnimRef = { null };
+        final BmpConsumer applyAmbientFromBitmap = bmp -> {
+            int nextAmb = extractAmbientBaseColor(bmp);
+            int prevAmb = currentAmbient[0];
+            if (ambientAnimRef[0] != null) ambientAnimRef[0].cancel();
+            android.animation.ValueAnimator va = android.animation.ValueAnimator.ofObject(
+                    new android.animation.ArgbEvaluator(), prevAmb, nextAmb);
+            va.setDuration(1100L);
+            va.addUpdateListener(anim -> {
+                int col = (Integer) anim.getAnimatedValue();
+                currentAmbient[0] = col;
+                updateAmbientScrim[0].run();
+                curvedDock.setDockColors(lightenColor(col, 14), col);
+            });
+            ambientAnimRef[0] = va;
+            va.start();
+        };
+
+        final SlideConsumer applyHeroText = slide -> {
+            if (slide == null) return;
+            heroMetaBox.animate().alpha(0f).translationY(dp(act, 4)).setDuration(220L).withEndAction(() -> {
+                if (slide.title != null && !slide.title.isEmpty()) {
+                    tvHeroTitle.setText(slide.title);
+                    tvHeroTitle.setVisibility(View.VISIBLE);
+                } else {
+                    tvHeroTitle.setVisibility(View.GONE);
+                }
+                tvHeroSub.setText(slide.subtitle != null && !slide.subtitle.isEmpty()
+                        ? slide.subtitle : "Em alta no SURUBIM · Assista agora");
+                heroMetaBox.setTranslationY(dp(act, -4));
+                heroMetaBox.animate().alpha(1f).translationY(0f).setDuration(360L).start();
+            }).start();
+        };
 
         final boolean[] editMode = { false };
         final boolean[] launching = { false };
@@ -704,7 +976,7 @@ public class ProfilePickerHelper {
 
                             zoomVeil.animate().alpha(1f).setDuration(260L).setInterpolator(easeOut).start();
                             content.animate().alpha(0f).setDuration(200L).start();
-                            brand.animate().alpha(0f).setDuration(180L).start();
+                            curvedDock.animate().alpha(0f).setDuration(200L).start();
 
                             flyAvatar.animate()
                                     .translationX(targetX)
@@ -749,7 +1021,8 @@ public class ProfilePickerHelper {
 
                         FrameLayout tileBox = new FrameLayout(act);
                         GradientDrawable tileBg = new GradientDrawable();
-                        tileBg.setColor(Color.parseColor("#2C2C2E"));
+                        tileBg.setColor(Color.parseColor("#38FFFFFF"));
+                        tileBg.setStroke(dp(act, 1), Color.parseColor("#18FFFFFF"));
                         tileBg.setCornerRadius(dp(act, 10));
                         tileBox.setBackground(tileBg);
 
@@ -834,10 +1107,12 @@ public class ProfilePickerHelper {
                     topBlend.bringToFront();
                     botBlend.bringToFront();
 
-                    ObjectAnimator fadeIn = ObjectAnimator.ofFloat(inView, "alpha", 0f, 0.78f);
-                    fadeIn.setDuration(1900L);
+                    applyAmbientFromBitmap.accept(bmp);
+                    applyHeroText.accept(findSlideForUrl(nextUrl));
+                    ObjectAnimator fadeIn = ObjectAnimator.ofFloat(inView, "alpha", 0f, 0.92f);
+                    fadeIn.setDuration(1600L);
                     fadeIn.start();
-                    inView.animate().scaleX(1.05f).scaleY(1.05f).setDuration(9500L).start();
+                    inView.animate().scaleX(1.045f).scaleY(1.045f).setDuration(9500L).start();
 
                     ObjectAnimator fadeOut = ObjectAnimator.ofFloat(outView, "alpha", outView.getAlpha(), 0f);
                     fadeOut.setDuration(1900L);
@@ -854,13 +1129,25 @@ public class ProfilePickerHelper {
             imgA.animate().cancel();
             imgB.animate().cancel();
             content.animate().cancel();
+            if (ambientAnimRef[0] != null) ambientAnimRef[0].cancel();
         });
 
         // Pinta o 1º banner já pré-carregado ANTES de dlg.show() (zero flash preto!)
         if (preloadedFirstBmp != null && !preloadedFirstBmp.isRecycled()) {
             imgA.setImageBitmap(preloadedFirstBmp);
-            imgA.setAlpha(0.78f);
+            imgA.setAlpha(0.92f);
             useA[0] = false;
+            currentAmbient[0] = extractAmbientBaseColor(preloadedFirstBmp);
+            updateAmbientScrim[0].run();
+            curvedDock.setDockColors(lightenColor(currentAmbient[0], 14), currentAmbient[0]);
+            HeroSlide firstSlide = findSlideForUrl(preloadedFirstUrl);
+            if (firstSlide.title != null && !firstSlide.title.isEmpty()) {
+                tvHeroTitle.setText(firstSlide.title);
+                tvHeroTitle.setVisibility(View.VISIBLE);
+            } else {
+                tvHeroTitle.setVisibility(View.GONE);
+            }
+            tvHeroSub.setText(firstSlide.subtitle);
             if (preloadedFirstUrl != null) {
                 for (int i = 0; i < bannerUrls.size(); i++) {
                     if (bannerUrls.get(i).equals(preloadedFirstUrl)) {
