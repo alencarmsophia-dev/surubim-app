@@ -94,9 +94,12 @@ public class SportsHubActivity extends AppCompatActivity {
     private SportsGuideHelper.League selectedLeague = null;
 
     private SportsGuideHelper.GuideData currentData = null;
+    private List<SportsGuideHelper.Match> weekMatches = Collections.emptyList();
     private volatile List<SportsChannelMatcher.IndexedChannel> indexedChannels = Collections.emptyList();
     private volatile boolean channelsReady = false;
     private boolean isLoadingData = true;
+    private boolean isLoadingWeek = false;
+    private boolean weekRequested = false;
     private boolean showOfflineBanner = false;
     private boolean guideVisible = false;
     private long lastPlayTapElapsed = 0L;
@@ -135,6 +138,7 @@ public class SportsHubActivity extends AppCompatActivity {
 
         loadLiveChannelsIndexAsync();
         fetchSportsData(false);
+        fetchWeekAgendaData(false);
     }
 
     @Override
@@ -689,7 +693,10 @@ public class SportsHubActivity extends AppCompatActivity {
     }
 
     private void fetchSportsData(boolean force) {
-        if (force) startRefreshSpin();
+        if (force) {
+            startRefreshSpin();
+            fetchWeekAgendaData(true);
+        }
         if (currentData == null) {
             isLoadingData = true;
             renderSkeletonShimmer();
@@ -716,6 +723,22 @@ public class SportsHubActivity extends AppCompatActivity {
                 stopRefreshSpin();
                 long sec = Math.max(1, (remainingMs + 999) / 1000);
                 Toast.makeText(SportsHubActivity.this, "Agenda atualizada agora · aguarde " + sec + "s", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+
+    private void fetchWeekAgendaData(boolean force) {
+        weekRequested = true;
+        isLoadingWeek = true;
+        SportsGuideHelper.fetchUpcoming7DaysAsync(this, force, (matches, fromCache, loadingMore) -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (matches != null && !matches.isEmpty()) {
+                weekMatches = matches;
+            }
+            isLoadingWeek = loadingMore;
+            if (activeTab == 1) {
+                renderCurrentTab(!fromCache);
             }
         });
     }
@@ -911,6 +934,10 @@ public class SportsHubActivity extends AppCompatActivity {
             filtered.add(m);
         }
 
+        if (isLoadingWeek && filtered.isEmpty()) {
+            renderSkeletonShimmer();
+            return;
+        }
         if (filtered.isEmpty()) {
             renderEmptyState(
                     "Nenhum jogo futuro encontrado nos próximos 7 dias",
@@ -918,6 +945,19 @@ public class SportsHubActivity extends AppCompatActivity {
                     false
             );
             return;
+        }
+        if (isLoadingWeek) {
+            TextView tvSync = new TextView(this);
+            tvSync.setText("Sincronizando próximos dias da semana...");
+            tvSync.setTextColor(C_GOLD);
+            tvSync.setTextSize(11.5f);
+            tvSync.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tvSync.setGravity(Gravity.CENTER);
+            tvSync.setBackground(roundBg(Color.parseColor("#1AE5B853"), 10, Color.parseColor("#33E5B853"), 1));
+            tvSync.setPadding(dp(12), dp(7), dp(12), dp(7));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.bottomMargin = dp(10);
+            contentBox.addView(tvSync, slp);
         }
 
         // Agrupa por dia ordenado cronologicamente
@@ -964,7 +1004,7 @@ public class SportsHubActivity extends AppCompatActivity {
             dayHdrRow.setPadding(dp(2), dp(6), dp(2), dp(8));
 
             TextView tvDay = new TextView(this);
-            tvDay.setText(e.getKey().toUpperCase(Locale.ROOT));
+            tvDay.setText(friendlyDayHeader(e.getKey()).toUpperCase(Locale.ROOT));
             tvDay.setTextColor(C_GOLD);
             tvDay.setTextSize(11.5f);
             tvDay.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -1016,18 +1056,26 @@ public class SportsHubActivity extends AppCompatActivity {
     }
 
     private List<SportsGuideHelper.Match> collectAllUpcoming7Days() {
-        if (currentData == null) return Collections.emptyList();
         List<SportsGuideHelper.Match> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
 
-        for (SportsGuideHelper.Match m : currentData.matches) {
-            if (m == null || SportsGuideHelper.isEnded(m)) continue;
-            String k = dedupKey(m);
-            if (seen.add(k)) out.add(m);
+        if (currentData != null) {
+            for (SportsGuideHelper.Match m : currentData.matches) {
+                if (m == null || SportsGuideHelper.isEnded(m)) continue;
+                String k = dedupKey(m);
+                if (seen.add(k)) out.add(m);
+            }
+            for (SportsGuideHelper.League lg : currentData.leagues) {
+                if (lg == null || lg.upcoming == null) continue;
+                for (SportsGuideHelper.Match m : lg.upcoming) {
+                    if (m == null || SportsGuideHelper.isEnded(m)) continue;
+                    String k = dedupKey(m);
+                    if (seen.add(k)) out.add(m);
+                }
+            }
         }
-        for (SportsGuideHelper.League lg : currentData.leagues) {
-            if (lg == null || lg.upcoming == null) continue;
-            for (SportsGuideHelper.Match m : lg.upcoming) {
+        if (weekMatches != null) {
+            for (SportsGuideHelper.Match m : weekMatches) {
                 if (m == null || SportsGuideHelper.isEnded(m)) continue;
                 String k = dedupKey(m);
                 if (seen.add(k)) out.add(m);
@@ -1035,8 +1083,8 @@ public class SportsHubActivity extends AppCompatActivity {
         }
 
         Collections.sort(out, (a, b) -> {
-            int da = dateSortKey(a.dateBrt);
-            int db = dateSortKey(b.dateBrt);
+            int da = a.sortDate > 0 ? a.sortDate : dateSortKey(a.dateBrt);
+            int db = b.sortDate > 0 ? b.sortDate : dateSortKey(b.dateBrt);
             if (da != db) return Integer.compare(da, db);
             int la = SportsGuideHelper.isLive(a) ? 0 : 1;
             int lb = SportsGuideHelper.isLive(b) ? 0 : 1;
@@ -1055,9 +1103,17 @@ public class SportsHubActivity extends AppCompatActivity {
     private static int dateSortKey(String dateBrt) {
         if (dateBrt == null || dateBrt.trim().isEmpty()) return 99999999;
         String s = dateBrt.trim().toLowerCase(Locale.ROOT);
-        if (s.contains("hoje")) return 0;
-        if (s.contains("amanha") || s.contains("amanhã")) return 1;
-        // Procura padrão DD/MM ou YYYY-MM-DD
+        java.util.TimeZone brt = java.util.TimeZone.getTimeZone("America/Sao_Paulo");
+        java.util.Calendar now = java.util.Calendar.getInstance(brt);
+        int curYear = now.get(java.util.Calendar.YEAR);
+        int curMonth = now.get(java.util.Calendar.MONTH) + 1;
+        if (s.contains("hoje")) {
+            return curYear * 10000 + curMonth * 100 + now.get(java.util.Calendar.DAY_OF_MONTH);
+        }
+        if (s.contains("amanha") || s.contains("amanhã")) {
+            now.add(java.util.Calendar.DAY_OF_YEAR, 1);
+            return now.get(java.util.Calendar.YEAR) * 10000 + (now.get(java.util.Calendar.MONTH) + 1) * 100 + now.get(java.util.Calendar.DAY_OF_MONTH);
+        }
         java.util.regex.Matcher iso = java.util.regex.Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})").matcher(s);
         if (iso.find()) {
             return Integer.parseInt(iso.group(1)) * 10000 + Integer.parseInt(iso.group(2)) * 100 + Integer.parseInt(iso.group(3));
@@ -1066,16 +1122,67 @@ public class SportsHubActivity extends AppCompatActivity {
         if (br.find()) {
             int dd = Integer.parseInt(br.group(1));
             int mm = Integer.parseInt(br.group(2));
-            return 20260000 + mm * 100 + dd;
+            int yr = (curMonth == 12 && mm == 1) ? (curYear + 1) : curYear;
+            return yr * 10000 + mm * 100 + dd;
         }
         return 99999998;
     }
 
+    private static String friendlyDayHeader(String ddMm) {
+        if (ddMm == null || ddMm.trim().isEmpty()) return "Próximos jogos";
+        java.util.regex.Matcher br = java.util.regex.Pattern.compile("^(\\d{1,2})/(\\d{1,2})$").matcher(ddMm.trim());
+        if (!br.find()) return ddMm.trim();
+        try {
+            int dd = Integer.parseInt(br.group(1));
+            int mm = Integer.parseInt(br.group(2));
+            java.util.TimeZone brt = java.util.TimeZone.getTimeZone("America/Sao_Paulo");
+            java.util.Calendar now = java.util.Calendar.getInstance(brt);
+            int curYr = now.get(java.util.Calendar.YEAR);
+            int curMo = now.get(java.util.Calendar.MONTH) + 1;
+            int curDay = now.get(java.util.Calendar.DAY_OF_MONTH);
+            if (dd == curDay && mm == curMo) return "Hoje · " + ddMm.trim();
+            java.util.Calendar tom = (java.util.Calendar) now.clone();
+            tom.add(java.util.Calendar.DAY_OF_YEAR, 1);
+            if (dd == tom.get(java.util.Calendar.DAY_OF_MONTH) && mm == (tom.get(java.util.Calendar.MONTH) + 1)) {
+                return "Amanhã · " + ddMm.trim();
+            }
+            java.util.Calendar target = java.util.Calendar.getInstance(brt);
+            int yr = (curMo == 12 && mm == 1) ? (curYr + 1) : curYr;
+            target.set(yr, mm - 1, dd);
+            String[] wdays = {"", "Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"};
+            int dow = target.get(java.util.Calendar.DAY_OF_WEEK);
+            String w = (dow >= 1 && dow <= 7) ? wdays[dow] : "";
+            return w.isEmpty() ? ddMm.trim() : (w + " · " + ddMm.trim());
+        } catch (Exception ignored) {
+            return ddMm.trim();
+        }
+    }
+
     private static String shortDayLabel(String raw) {
         if (raw == null || raw.trim().isEmpty()) return "Em breve";
+        java.util.regex.Matcher br = java.util.regex.Pattern.compile("^(\\d{1,2})/(\\d{1,2})$").matcher(raw.trim());
+        if (br.find()) {
+            try {
+                int dd = Integer.parseInt(br.group(1));
+                int mm = Integer.parseInt(br.group(2));
+                java.util.TimeZone brt = java.util.TimeZone.getTimeZone("America/Sao_Paulo");
+                java.util.Calendar now = java.util.Calendar.getInstance(brt);
+                int curYr = now.get(java.util.Calendar.YEAR);
+                int curMo = now.get(java.util.Calendar.MONTH) + 1;
+                if (dd == now.get(java.util.Calendar.DAY_OF_MONTH) && mm == curMo) return "Hoje";
+                java.util.Calendar tom = (java.util.Calendar) now.clone();
+                tom.add(java.util.Calendar.DAY_OF_YEAR, 1);
+                if (dd == tom.get(java.util.Calendar.DAY_OF_MONTH) && mm == (tom.get(java.util.Calendar.MONTH) + 1)) return "Amanhã";
+                java.util.Calendar target = java.util.Calendar.getInstance(brt);
+                int yr = (curMo == 12 && mm == 1) ? (curYr + 1) : curYr;
+                target.set(yr, mm - 1, dd);
+                String[] wshort = {"", "Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"};
+                int dow = target.get(java.util.Calendar.DAY_OF_WEEK);
+                return (dow >= 1 && dow <= 7 ? wshort[dow] + " " : "") + raw.trim();
+            } catch (Exception ignored) {}
+        }
         String s = raw.trim();
-        if (s.length() <= 12) return s;
-        return s.substring(0, 12);
+        return s.length() <= 12 ? s : s.substring(0, 12);
     }
 
     private View buildMatchCard(final SportsGuideHelper.Match m, boolean isAgendaMode) {

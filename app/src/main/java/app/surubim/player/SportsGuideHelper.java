@@ -18,7 +18,19 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Organizador de categorias Ao Vivo + Central de Esportes v3:
@@ -53,6 +65,9 @@ public class SportsGuideHelper {
     private static final String PREFS_NAME = "surubim_sports_guide_v9";
     private static final String KEY_JSON = "last_good_json";
     private static final String KEY_WALL_MS = "last_good_wall_ms";
+    private static final long WEEK_TTL_MS = 1_800_000L; // 30 minutos
+    private static final String KEY_WEEK_JSON = "week_7d_json_v12";
+    private static final String KEY_WEEK_WALL_MS = "week_7d_wall_ms_v12";
 
     public static String bucketForGroup(String rawGroup) {
         String s = rawGroup == null ? "" : rawGroup.toLowerCase(Locale.ROOT);
@@ -110,6 +125,7 @@ public class SportsGuideHelper {
         public String timeBrt;
         public String venue;
         public String sport = "futebol";
+        public int sortDate = 0; // YYYYMMDD em horário de Brasília
         public List<String> channels = new ArrayList<>();
 
         public String channelsText() {
@@ -393,6 +409,427 @@ public class SportsGuideHelper {
             final GuideData res = out != null ? out : (cachedData != null ? cachedData : new GuideData());
             MAIN.post(() -> cb.onLoaded(res));
         });
+    }
+
+
+    public interface WeekCallback {
+        void onLoaded(List<Match> matches, boolean fromCache, boolean loadingMore);
+    }
+
+    private static final AtomicBoolean WEEK_IN_FLIGHT = new AtomicBoolean(false);
+    private static volatile List<Match> cachedWeekMatches = null;
+    private static volatile long cachedWeekAtMs = 0L;
+
+    public static List<Match> getCachedWeekOrDisk(Context ctx) {
+        if (cachedWeekMatches != null && !cachedWeekMatches.isEmpty()) return cachedWeekMatches;
+        if (ctx == null) return null;
+        try {
+            SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String raw = sp.getString(KEY_WEEK_JSON, "");
+            long ts = sp.getLong(KEY_WEEK_WALL_MS, 0L);
+            if (raw != null && raw.length() > 10) {
+                List<Match> parsed = parseWeekCacheJson(raw);
+                if (parsed != null && !parsed.isEmpty()) {
+                    cachedWeekMatches = parsed;
+                    cachedWeekAtMs = ts;
+                    return parsed;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    public static void fetchUpcoming7DaysAsync(Context ctx, final boolean force, final WeekCallback cb) {
+        final Context appCtx = ctx != null ? ctx.getApplicationContext() : null;
+        if (appCtx != null && ProfileManager.isKidsMode(appCtx)) return;
+
+        final List<Match> existing = getCachedWeekOrDisk(appCtx);
+        final long nowWall = System.currentTimeMillis();
+        final boolean stale = (existing == null || existing.isEmpty())
+                || (cachedWeekAtMs <= 0L)
+                || ((nowWall - cachedWeekAtMs) >= WEEK_TTL_MS);
+
+        if (existing != null && !existing.isEmpty() && cb != null) {
+            MAIN.post(() -> cb.onLoaded(existing, true, force || stale));
+        }
+
+        if (!force && !stale) return;
+        if (!WEEK_IN_FLIGHT.compareAndSet(false, true)) return;
+
+        AppExecutors.io(() -> {
+            List<Match> collected = Collections.synchronizedList(new ArrayList<>());
+            ExecutorService pool = Executors.newFixedThreadPool(3);
+            try {
+                TimeZone brt = TimeZone.getTimeZone("America/Sao_Paulo");
+                Calendar cal = Calendar.getInstance(brt);
+                SimpleDateFormat apiFmt = new SimpleDateFormat("yyyyMMdd", Locale.US);
+                apiFmt.setTimeZone(brt);
+                final int todayYmd = Integer.parseInt(apiFmt.format(cal.getTime()));
+
+                List<String> targetDays = new ArrayList<>();
+                for (int d = 1; d <= 6; d++) {
+                    Calendar cDay = (Calendar) cal.clone();
+                    cDay.add(Calendar.DAY_OF_YEAR, d);
+                    targetDays.add(apiFmt.format(cDay.getTime()));
+                }
+
+                // 6 dias x 2 modalidades principais (Futebol global + NBA) + 1 chamada UFC
+                CountDownLatch latch = new CountDownLatch(targetDays.size() * 2 + 1);
+                for (final String ymd : targetDays) {
+                    pool.execute(() -> {
+                        try {
+                            List<Match> list = fetchEspnDay("soccer/all", ymd, "futebol", todayYmd);
+                            collected.addAll(list);
+                        } catch (Exception ignored) {
+                        } finally {
+                            latch.countDown();
+                        }
+                    });
+                    pool.execute(() -> {
+                        try {
+                            List<Match> list = fetchEspnDay("basketball/nba", ymd, "basquete", todayYmd);
+                            collected.addAll(list);
+                        } catch (Exception ignored) {
+                        } finally {
+                            latch.countDown();
+                        }
+                    });
+                }
+                pool.execute(() -> {
+                    try {
+                        List<Match> list = fetchEspnDay("mma/ufc", "", "lutas", todayYmd);
+                        collected.addAll(list);
+                    } catch (Exception ignored) {
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+
+                latch.await(16, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+            } finally {
+                pool.shutdownNow();
+                WEEK_IN_FLIGHT.set(false);
+            }
+
+            // Deduplica e ordena cronologicamente
+            List<Match> clean = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            synchronized (collected) {
+                for (Match m : collected) {
+                    if (m == null || isEnded(m)) continue;
+                    String k = m.sortDate + "|" + normCaptionKey(m.home) + "|" + normCaptionKey(m.away);
+                    if (seen.add(k)) clean.add(m);
+                }
+            }
+            Collections.sort(clean, (a, b) -> {
+                if (a.sortDate != b.sortDate) return Integer.compare(a.sortDate, b.sortDate);
+                String ta = a.timeBrt != null ? a.timeBrt : "99:99";
+                String tb = b.timeBrt != null ? b.timeBrt : "99:99";
+                return ta.compareTo(tb);
+            });
+
+            if (!clean.isEmpty()) {
+                long ts = System.currentTimeMillis();
+                cachedWeekMatches = clean;
+                cachedWeekAtMs = ts;
+                if (appCtx != null) {
+                    try {
+                        String serialized = serializeWeekCacheJson(clean);
+                        if (serialized.length() < 400_000) {
+                            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                    .edit()
+                                    .putString(KEY_WEEK_JSON, serialized)
+                                    .putLong(KEY_WEEK_WALL_MS, ts)
+                                    .apply();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+
+            final List<Match> finalOut = !clean.isEmpty() ? clean : (existing != null ? existing : new ArrayList<>());
+            if (cb != null) {
+                MAIN.post(() -> cb.onLoaded(finalOut, clean.isEmpty(), false));
+            }
+        });
+    }
+
+    private static List<Match> fetchEspnDay(String sportPath, String ymd, String sportKey, int todayYmd) {
+        List<Match> out = new ArrayList<>();
+        String urlStr = "https://site.api.espn.com/apis/site/v2/sports/" + sportPath + "/scoreboard"
+                + (ymd != null && !ymd.isEmpty() ? ("?dates=" + ymd) : "");
+        String raw = httpGetGzipWithRetry(urlStr, 2);
+        if (raw == null || raw.length() < 20) return out;
+
+        try {
+            JSONObject root = new JSONObject(raw);
+            JSONArray events = root.optJSONArray("events");
+            if (events == null) return out;
+
+            TimeZone utc = TimeZone.getTimeZone("UTC");
+            TimeZone brt = TimeZone.getTimeZone("America/Sao_Paulo");
+            SimpleDateFormat isoNoSec = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm'Z'", Locale.US);
+            isoNoSec.setTimeZone(utc);
+            SimpleDateFormat isoSec = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            isoSec.setTimeZone(utc);
+            SimpleDateFormat outDate = new SimpleDateFormat("dd/MM", Locale.US);
+            outDate.setTimeZone(brt);
+            SimpleDateFormat outTime = new SimpleDateFormat("HH:mm", Locale.US);
+            outTime.setTimeZone(brt);
+            SimpleDateFormat outYmd = new SimpleDateFormat("yyyyMMdd", Locale.US);
+            outYmd.setTimeZone(brt);
+
+            int maxYmd = addDaysYmd(todayYmd, 7);
+
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject ev = events.optJSONObject(i);
+                if (ev == null) continue;
+
+                JSONObject stObj = ev.optJSONObject("status");
+                JSONObject stType = stObj != null ? stObj.optJSONObject("type") : null;
+                String state = stType != null ? stType.optString("state", "pre").toLowerCase(Locale.ROOT) : "pre";
+                if ("post".equals(state)) continue; // Nunca mostrar encerrados
+
+                JSONArray compsArr = ev.optJSONArray("competitions");
+                if (compsArr == null || compsArr.length() == 0) continue;
+                JSONObject comp = compsArr.optJSONObject(0);
+                if (comp == null) continue;
+                JSONArray competitors = comp.optJSONArray("competitors");
+                if (competitors == null || competitors.length() < 2) continue;
+
+                JSONObject homeC = null, awayC = null;
+                for (int k = 0; k < competitors.length(); k++) {
+                    JSONObject c = competitors.optJSONObject(k);
+                    if (c == null) continue;
+                    String ha = c.optString("homeAway", "");
+                    if ("home".equalsIgnoreCase(ha)) homeC = c;
+                    else if ("away".equalsIgnoreCase(ha)) awayC = c;
+                }
+                if (homeC == null || awayC == null) {
+                    homeC = competitors.optJSONObject(0);
+                    awayC = competitors.optJSONObject(1);
+                }
+                if (homeC == null || awayC == null) continue;
+
+                String homeName = extractCompetitorName(homeC);
+                String awayName = extractCompetitorName(awayC);
+                if (homeName.isEmpty() || awayName.isEmpty()) continue;
+
+                String rawDate = ev.optString("date", "");
+                Date parsedDt = null;
+                try {
+                    parsedDt = isoNoSec.parse(rawDate);
+                } catch (Exception e1) {
+                    try { parsedDt = isoSec.parse(rawDate); } catch (Exception ignored) {}
+                }
+                if (parsedDt == null) continue;
+
+                int evYmd = Integer.parseInt(outYmd.format(parsedDt));
+                if (evYmd < todayYmd || evYmd > maxYmd) continue;
+
+                Match m = new Match();
+                m.sport = sportKey;
+                m.status = "in".equals(state) ? "live" : "pre";
+                m.clock = stObj != null ? stObj.optString("displayClock", "") : "";
+                m.home = homeName;
+                m.away = awayName;
+                m.homeLogo = extractCompetitorLogo(homeC);
+                m.awayLogo = extractCompetitorLogo(awayC);
+                m.homeScore = normalizeScore(homeC, "score");
+                m.awayScore = normalizeScore(awayC, "score");
+                m.dateBrt = outDate.format(parsedDt);
+                m.timeBrt = outTime.format(parsedDt);
+                m.sortDate = evYmd;
+
+                JSONObject venueObj = comp.optJSONObject("venue");
+                m.venue = venueObj != null ? venueObj.optString("fullName", "") : "";
+
+                JSONObject seasonObj = ev.optJSONObject("season");
+                String slug = seasonObj != null ? seasonObj.optString("slug", "") : "";
+                String lgName = resolveBrazilianLeagueName(slug, sportKey);
+                m.league = lgName;
+                m.leagueFull = lgName;
+                if ("basquete".equals(sportKey)) {
+                    m.leagueLogo = "https://a.espncdn.com/i/teamlogos/leagues/500/nba.png";
+                } else if ("lutas".equals(sportKey)) {
+                    m.leagueLogo = "https://a.espncdn.com/i/teamlogos/leagues/500/ufc.png";
+                }
+
+                m.channels.addAll(resolveBrazilianChannelsForSlug(slug, sportKey));
+                out.add(m);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private static int addDaysYmd(int baseYmd, int days) {
+        try {
+            TimeZone brt = TimeZone.getTimeZone("America/Sao_Paulo");
+            SimpleDateFormat f = new SimpleDateFormat("yyyyMMdd", Locale.US);
+            f.setTimeZone(brt);
+            Date d = f.parse(String.valueOf(baseYmd));
+            Calendar c = Calendar.getInstance(brt);
+            c.setTime(d);
+            c.add(Calendar.DAY_OF_YEAR, days);
+            return Integer.parseInt(f.format(c.getTime()));
+        } catch (Exception e) {
+            return baseYmd + days;
+        }
+    }
+
+    private static String extractCompetitorName(JSONObject c) {
+        JSONObject team = c.optJSONObject("team");
+        if (team != null) {
+            String s = team.optString("shortDisplayName", "").trim();
+            if (!s.isEmpty()) return s;
+            s = team.optString("displayName", "").trim();
+            if (!s.isEmpty()) return s;
+        }
+        JSONObject ath = c.optJSONObject("athlete");
+        if (ath != null) {
+            String s = ath.optString("shortName", "").trim();
+            if (!s.isEmpty()) return s;
+            return ath.optString("displayName", "").trim();
+        }
+        return "";
+    }
+
+    private static String extractCompetitorLogo(JSONObject c) {
+        JSONObject team = c.optJSONObject("team");
+        if (team != null) {
+            String logo = team.optString("logo", "").trim();
+            if (!logo.isEmpty()) return logo;
+        }
+        return "";
+    }
+
+    private static String resolveBrazilianLeagueName(String slug, String sportKey) {
+        if ("basquete".equals(sportKey)) return "NBA";
+        if ("lutas".equals(sportKey)) return "UFC";
+        String s = slug == null ? "" : slug.toLowerCase(Locale.ROOT);
+        if (s.contains("premier-league")) return "Premier League";
+        if (s.contains("laliga") || s.contains("la-liga")) return "La Liga";
+        if (s.contains("serie-a") && (s.contains("ital") || !s.contains("braz"))) return "Serie A (Itália)";
+        if (s.contains("bundesliga")) return "Bundesliga";
+        if (s.contains("ligue-1")) return "Ligue 1";
+        if (s.contains("champions-league")) return "Champions League";
+        if (s.contains("europa-league")) return "Europa League";
+        if (s.contains("conference-league")) return "Conference League";
+        if (s.contains("libertadores")) return "Copa Libertadores";
+        if (s.contains("sudamericana")) return "Sul-Americana";
+        if (s.contains("copa-do-brasil")) return "Copa do Brasil";
+        if (s.contains("brasileir") || s.contains("brazil")) return "Brasileirão";
+        if (s.contains("saudi-pro")) return "Liga Saudita";
+        if (s.contains("eredivisie")) return "Eredivisie";
+        if (s.contains("primeira-liga") || s.contains("portug")) return "Liga Portugal";
+        if (s.contains("fa-cup")) return "FA Cup";
+        if (s.contains("carabao") || s.contains("efl-cup")) return "Copa da Liga Inglesa";
+        if (s.contains("copa-del-rey")) return "Copa do Rei";
+        if (s.contains("mls")) return "MLS";
+        if (s.contains("liga-mx")) return "Liga MX";
+        if (s.isEmpty() || "regular-season".equals(s)) return "Futebol Internacional";
+        String cleaned = s.replaceAll("^\d{4}(-\d{2})?-", "").replace("-", " ").trim();
+        if (cleaned.isEmpty()) return "Futebol Internacional";
+        String[] parts = cleaned.split("\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(Character.toUpperCase(p.charAt(0))).append(p.length() > 1 ? p.substring(1) : "");
+        }
+        return sb.toString();
+    }
+
+    private static List<String> resolveBrazilianChannelsForSlug(String slug, String sportKey) {
+        if ("basquete".equals(sportKey)) return Arrays.asList("NBA League Pass", "ESPN", "Prime Video");
+        if ("lutas".equals(sportKey)) return Arrays.asList("UFC Fight Pass", "Combate");
+        String s = slug == null ? "" : slug.toLowerCase(Locale.ROOT);
+        if (s.contains("premier-league") || s.contains("laliga") || s.contains("la-liga") || s.contains("serie-a") || s.contains("fa-cup") || s.contains("carabao")) {
+            return Arrays.asList("ESPN", "Disney+");
+        }
+        if (s.contains("champions-league")) return Arrays.asList("TNT", "Max", "SBT");
+        if (s.contains("europa-league") || s.contains("ligue-1") || s.contains("bundesliga")) return Arrays.asList("CazéTV", "SporTV");
+        if (s.contains("libertadores") || s.contains("sudamericana")) return Arrays.asList("ESPN", "Paramount+", "Globo");
+        if (s.contains("brasileir") || s.contains("copa-do-brasil")) return Arrays.asList("Premiere", "SporTV", "Globo");
+        if (s.contains("saudi-pro")) return Arrays.asList("BandSports", "GOAT");
+        return Arrays.asList("ESPN", "SporTV", "Premiere");
+    }
+
+    private static String httpGetGzipWithRetry(String urlStr, int attempts) {
+        for (int a = 0; a < attempts; a++) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(urlStr).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(10000);
+                c.setRequestProperty("Accept-Encoding", "gzip");
+                c.setRequestProperty("Connection", "close");
+                if (c.getResponseCode() == 200) {
+                    java.io.InputStream in = c.getInputStream();
+                    if ("gzip".equalsIgnoreCase(c.getContentEncoding())) {
+                        in = new GZIPInputStream(in);
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                    return sb.toString();
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        return null;
+    }
+
+    private static String serializeWeekCacheJson(List<Match> list) {
+        JSONArray arr = new JSONArray();
+        try {
+            for (Match m : list) {
+                JSONObject o = new JSONObject();
+                o.put("league", m.league);
+                o.put("league_full", m.leagueFull);
+                o.put("league_logo", m.leagueLogo);
+                o.put("home", m.home);
+                o.put("away", m.away);
+                o.put("home_logo", m.homeLogo);
+                o.put("away_logo", m.awayLogo);
+                o.put("status", m.status);
+                o.put("date_brt", m.dateBrt);
+                o.put("time_brt", m.timeBrt);
+                o.put("venue", m.venue);
+                o.put("sport", m.sport);
+                o.put("sort_date", m.sortDate);
+                JSONArray chs = new JSONArray();
+                for (String cn : m.channels) chs.put(cn);
+                o.put("channels", chs);
+                arr.put(o);
+            }
+        } catch (Exception ignored) {
+        }
+        return arr.toString();
+    }
+
+    private static List<Match> parseWeekCacheJson(String raw) {
+        List<Match> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                Match m = parseMatch(o);
+                if (m != null) {
+                    m.sortDate = o.optInt("sort_date", 0);
+                    out.add(m);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
     }
 
     private static GuideData parseGuideJson(String raw) {
