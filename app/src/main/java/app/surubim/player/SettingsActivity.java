@@ -205,61 +205,29 @@ public class SettingsActivity extends AppCompatActivity {
 
         renderHubProfiles();
 
-        // Botões nativos "Editar perfil" + "Gerenciar perfis"
-        LinearLayout profActions = new LinearLayout(this);
-        profActions.setOrientation(LinearLayout.HORIZONTAL);
-        profActions.setGravity(Gravity.CENTER);
-
-        TextView btnEditNow = new TextView(this);
-        btnEditNow.setText("Editar perfil");
-        btnEditNow.setTextColor(Color.parseColor("#05070C"));
-        btnEditNow.setTextSize(13.5f);
-        btnEditNow.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        btnEditNow.setGravity(Gravity.CENTER);
-        btnEditNow.setPadding(dp(22), dp(11), dp(22), dp(11));
-        GradientDrawable editPillBg = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{Color.parseColor("#F6D98E"), Color.parseColor("#D9A441")}
-        );
-        editPillBg.setCornerRadius(dp(12));
-        btnEditNow.setBackground(editPillBg);
-        btnEditNow.setOnClickListener(v -> {
-            ProfileManager.Profile ap = ProfileManager.getActiveDisplayProfile(this);
-            ProfileEditActivity.launch(this, ap != null ? ap.id : "p1", () -> {
-                if (!isFinishing() && !isDestroyed()) renderHubProfiles();
-            });
-        });
-        profActions.addView(btnEditNow);
-
-        if (ProfileManager.hasDualProfiles(this)) {
-            TextView btnManage = new TextView(this);
-            btnManage.setText("Gerenciar perfis");
-            btnManage.setTextColor(Color.WHITE);
-            btnManage.setTextSize(13.5f);
-            btnManage.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            btnManage.setGravity(Gravity.CENTER);
-            btnManage.setPadding(dp(20), dp(11), dp(20), dp(11));
-            GradientDrawable pillBg = new GradientDrawable();
-            pillBg.setColor(Color.parseColor("#1D1F26"));
-            pillBg.setCornerRadius(dp(12));
-            btnManage.setBackground(pillBg);
-            btnManage.setOnClickListener(v -> ProfilePickerHelper.showPickerDialog(this, () -> {
-                if (!isFinishing() && !isDestroyed()) {
-                    renderHubProfiles();
-                }
-            }));
-            LinearLayout.LayoutParams mgLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mgLp.leftMargin = dp(10);
-            profActions.addView(btnManage, mgLp);
-        }
-
+        // Botão único centralizado "Gerenciar perfis" (abre a tela inicial de perfis direto em modo edição)
+        TextView btnManage = new TextView(this);
+        btnManage.setText("Gerenciar perfis");
+        btnManage.setTextColor(Color.WHITE);
+        btnManage.setTextSize(14f);
+        btnManage.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnManage.setGravity(Gravity.CENTER);
+        btnManage.setPadding(dp(26), dp(12), dp(26), dp(12));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(Color.parseColor("#24262E"));
+        pillBg.setCornerRadius(dp(10));
+        btnManage.setBackground(pillBg);
+        btnManage.setOnClickListener(v -> ProfilePickerHelper.showPickerDialog(this, true, () -> {
+            if (!isFinishing() && !isDestroyed()) {
+                renderHubProfiles();
+            }
+        }));
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mlp.gravity = Gravity.CENTER_HORIZONTAL;
         mlp.topMargin = dp(18);
         mlp.bottomMargin = dp(28);
-        col.addView(profActions, mlp);
+        col.addView(btnManage, mlp);
 
         // Lista nativa limpa full-bleed (sem caixas pesadas com bordas)
         addHairlineDivider(col, 0);

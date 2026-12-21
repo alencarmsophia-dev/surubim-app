@@ -940,9 +940,13 @@ public class ProfilePickerHelper {
     }
 
     public static void showPickerDialog(final Activity act, final Runnable onSelected) {
+        showPickerDialog(act, false, onSelected);
+    }
+
+    public static void showPickerDialog(final Activity act, final boolean startInEditMode, final Runnable onSelected) {
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
         final List<ProfileManager.Profile> profiles = ProfileManager.getProfiles(act);
-        if (profiles.size() < 2) {
+        if (profiles.isEmpty() || (!startInEditMode && profiles.size() < 2)) {
             if (onSelected != null) onSelected.run();
             return;
         }
@@ -1135,7 +1139,7 @@ public class ProfilePickerHelper {
             va.start();
         };
 
-        final boolean[] editMode = { false };
+        final boolean[] editMode = { startInEditMode };
         final boolean[] launching = { false };
         final int avDp = isTablet ? 100 : (isCompact ? 74 : (isLandscape ? 80 : 84));
         final int gapDp = isTablet ? 24 : (isCompact ? 14 : 18);
@@ -1351,6 +1355,10 @@ public class ProfilePickerHelper {
                         });
 
                         editTile.setOnClickListener(v -> {
+                            if (startInEditMode && editMode[0]) {
+                                try { dlg.dismiss(); } catch (Exception ignored) {}
+                                return;
+                            }
                             editMode[0] = !editMode[0];
                             renderRef[0].run();
                         });
@@ -1457,6 +1465,9 @@ public class ProfilePickerHelper {
             content.animate().cancel();
             curvedDock.animate().cancel();
             if (ambientAnimRef[0] != null) ambientAnimRef[0].cancel();
+            if (startInEditMode && !launching[0] && onSelected != null) {
+                onSelected.run();
+            }
         });
 
         // Pinta pôster + logo oficial PNG + cor ambiente JUNTOS antes de dlg.show() (zero pop-in!)
