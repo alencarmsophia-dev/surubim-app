@@ -1,12 +1,10 @@
 package app.surubim.player;
 
-import android.animation.ObjectAnimator;
-import android.animation.ValueAnimator;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
@@ -56,144 +54,109 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * SURUBIM Mobile - Central de Canais ao Vivo (Cinema OLED v2).
- * Arquitetura enxuta focada em busca instantânea, artes editoriais exclusivas
- * (BBB 27 + 6 Universos ao Vivo), EPG real e blindagem total do Perfil Kids.
+ * SURUBIM Mobile - Central de Canais ao Vivo (Cinema OLED v3).
+ * - Hero full-bleed ponta-a-ponta com crossfade suave e foto real do BBB 27
+ * - Zero poluição de bolhas redondas no topo
+ * - Deduplicação inteligente de afiliadas (1 Globo SP, 1 SBT, 1 Record, 1 Band)
+ * - Emblema tipográfico garantido sob o logo HTTP (nunca mais quadrado preto vazio)
+ * - Fileiras reais por conteúdo (BBB 27, TV Aberta, Jogos & Lutas, Filmes na TV, Infantil, Notícias & Docs)
+ * - Busca prática instantânea com histórico, favoritos e afiliadas completas
  */
 public class LiveTvHubActivity extends AppCompatActivity {
 
-    // Paleta Cinema OLED SURUBIM
     private static final int C_BG          = Color.parseColor("#000000");
-    private static final int C_SURFACE     = Color.parseColor("#0D0E13");
-    private static final int C_CARD        = Color.parseColor("#12131A");
-    private static final int C_STROKE      = Color.parseColor("#1EFFFFFF");
+    private static final int C_SURFACE     = Color.parseColor("#101116");
+    private static final int C_CARD        = Color.parseColor("#14161D");
+    private static final int C_STROKE      = Color.parseColor("#18FFFFFF");
     private static final int C_GOLD        = Color.parseColor("#E5B853");
-    private static final int C_GOLD_SOFT   = Color.parseColor("#28E5B853");
-    private static final int C_GOLD_STROKE = Color.parseColor("#66E5B853");
     private static final int C_WHITE       = Color.WHITE;
-    private static final int C_MUTED       = Color.parseColor("#A1ABC0");
-    private static final int C_DIM         = Color.parseColor("#6B7489");
+    private static final int C_MUTED       = Color.parseColor("#9AA3B5");
+    private static final int C_DIM         = Color.parseColor("#636B7E");
     private static final int C_LIVE        = Color.parseColor("#EF4444");
-    private static final int C_LIVE_BG     = Color.parseColor("#2AEF4444");
-    private static final int C_LIVE_STROKE = Color.parseColor("#66EF4444");
 
     private static final String PREF_LIVE_HUB = "surubim_live_hub_prefs";
     private static final String KEY_BBB27_REMIND = "bbb27_remind_enabled";
-    private static final long HERO_AUTO_MS = 7000L;
-
-    private static final String[] QUICK_SEARCH_CHIPS = new String[] {
-            "Globo", "SporTV", "Premiere", "ESPN", "HBO", "Telecine", "CNN", "Discovery", "Kids"
-    };
+    private static final long HERO_AUTO_MS = 7500L;
 
     private static final class HeroSlide {
         final boolean isBbb27;
-        final String badge;
+        final String kicker;
         final String title;
         final String subtitle;
-        final String categoryKey;
-        final int artworkRes;
+        final int photoRes;
+        final int fallbackColor;
         final ChannelGrouper.GroupedChannel channel;
 
-        HeroSlide(boolean isBbb27, String badge, String title, String subtitle,
-                  String categoryKey, int artworkRes, ChannelGrouper.GroupedChannel channel) {
+        HeroSlide(boolean isBbb27, String kicker, String title, String subtitle,
+                  int photoRes, int fallbackColor, ChannelGrouper.GroupedChannel channel) {
             this.isBbb27 = isBbb27;
-            this.badge = badge;
+            this.kicker = kicker;
             this.title = title;
             this.subtitle = subtitle;
-            this.categoryKey = categoryKey;
-            this.artworkRes = artworkRes;
+            this.photoRes = photoRes;
+            this.fallbackColor = fallbackColor;
             this.channel = channel;
         }
     }
 
     private static final class BbbCamSpec {
-        final String code;
         final String title;
         final String subtitle;
-        final int artworkRes;
+        final int photoRes;
 
-        BbbCamSpec(String code, String title, String subtitle, int artworkRes) {
-            this.code = code;
+        BbbCamSpec(String title, String subtitle, int photoRes) {
             this.title = title;
             this.subtitle = subtitle;
-            this.artworkRes = artworkRes;
-        }
-    }
-
-    private static final class UniverseSpec {
-        final String key;
-        final String title;
-        final String subtitle;
-        final int artworkRes;
-        final int accentColor;
-
-        UniverseSpec(String key, String title, String subtitle, int artworkRes, int accentColor) {
-            this.key = key;
-            this.title = title;
-            this.subtitle = subtitle;
-            this.artworkRes = artworkRes;
-            this.accentColor = accentColor;
+            this.photoRes = photoRes;
         }
     }
 
     private static final BbbCamSpec[] BBB27_CAMS = new BbbCamSpec[] {
-            new BbbCamSpec("CAM 01", "Casa Principal", "Sinal 24h · Sala e convivência", R.drawable.art_bbb27_sala),
-            new BbbCamSpec("CAM 02", "Quarto do Líder", "Bastidores, alianças e estratégias", R.drawable.art_bbb27_lider),
-            new BbbCamSpec("CAM 03", "Festa & Piscina", "Área externa e shows ao vivo", R.drawable.art_bbb27_festa),
-            new BbbCamSpec("CAM 04", "Confessionário", "Paredão, votos e Raio-X", R.drawable.art_bbb27_confessionario)
+            new BbbCamSpec("Sala Principal · 24h", "Convivência da casa ao vivo", R.drawable.art_real_bbb_sala),
+            new BbbCamSpec("Quarto do Líder", "Estratégias e bastidores", R.drawable.art_real_bbb_lider),
+            new BbbCamSpec("Casa & Área Externa", "Piscina, jardim e festas", R.drawable.art_real_bbb_fachada)
     };
 
-    private static final UniverseSpec[] UNIVERSES = new UniverseSpec[] {
-            new UniverseSpec("esportes", "Esportes ao Vivo", "Futebol, lutas e torneios", R.drawable.art_live_esportes, Color.parseColor("#22C55E")),
-            new UniverseSpec("cinema", "Cinema & Séries", "HBO, Telecine e sucessos", R.drawable.art_live_cinema, Color.parseColor("#E5B853")),
-            new UniverseSpec("aberta", "TV Aberta", "Globo, SBT, Record e Band", R.drawable.art_live_tv_aberta, Color.parseColor("#38BDF8")),
-            new UniverseSpec("noticias", "Notícias 24h", "Jornalismo ao vivo", R.drawable.art_live_noticias, Color.parseColor("#EF4444")),
-            new UniverseSpec("docs", "Documentários", "Ciência, história e natureza", R.drawable.art_live_docs, Color.parseColor("#14B8A6")),
-            new UniverseSpec("infantil", "Infantil & Família", "Desenhos e animações", R.drawable.art_live_kids, Color.parseColor("#A855F7"))
-    };
-
-    // Estado & UI
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile boolean isDestroyedFlag = false;
     private float density = 1f;
 
+    // Views raiz
     private ScrollView mainScroll;
     private LinearLayout contentContainer;
-    private LinearLayout searchResultsContainer;
+    private LinearLayout searchOverlay;
     private EditText searchInput;
     private TextView searchClearBtn;
-    private TextView topCountPill;
+    private LinearLayout searchResultsList;
     private ProgressBar loadingSpinner;
-    private LinearLayout quickChipsRow;
-    private String activeQuickChip = "";
 
-    // Hero Views
-    private FrameLayout heroCardRoot;
-    private ImageView heroBackdropIv;
-    private View heroLogoWrap;
-    private ImageView heroLogoIv;
-    private TextView heroLogoFallback;
-    private TextView heroBadgeTv;
+    // Hero Full-Bleed com crossfade suave
+    private FrameLayout heroContainer;
+    private ImageView heroBgBack;
+    private ImageView heroBgFront;
+    private LinearLayout heroTextBlock;
+    private TextView heroKickerTv;
     private TextView heroTitleTv;
     private TextView heroSubTv;
     private TextView heroPrimaryBtn;
     private TextView heroSecondaryBtn;
     private LinearLayout heroDotsRow;
+
     private final List<HeroSlide> heroSlides = new ArrayList<>();
     private int currentHeroIdx = 0;
+    private int currentHeroRes = 0;
     private float heroTouchStartX = 0f;
     private float heroTouchStartY = 0f;
-    private ObjectAnimator liveDotPulse;
 
     private final Runnable heroAutoTick = new Runnable() {
         @Override
         public void run() {
             if (isDestroyedFlag || heroSlides.size() <= 1) return;
-            if (searchInput != null && !TextUtils.isEmpty(searchInput.getText())) {
+            if (searchOverlay != null && searchOverlay.getVisibility() == View.VISIBLE) {
                 mainHandler.postDelayed(this, HERO_AUTO_MS);
                 return;
             }
-            bindHeroSlide((currentHeroIdx + 1) % heroSlides.size());
+            bindHeroSlide((currentHeroIdx + 1) % heroSlides.size(), true);
             mainHandler.postDelayed(this, HERO_AUTO_MS);
         }
     };
@@ -230,7 +193,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
             if (isDestroyedFlag) return;
             mainHandler.post(() -> {
                 if (!isDestroyedFlag && !allGrouped.isEmpty()) {
-                    rebuildHeroAndContent();
+                    rebuildHeroAndRails();
                 }
             });
         });
@@ -256,11 +219,16 @@ public class LiveTvHubActivity extends AppCompatActivity {
     protected void onDestroy() {
         isDestroyedFlag = true;
         mainHandler.removeCallbacksAndMessages(null);
-        if (liveDotPulse != null) {
-            liveDotPulse.cancel();
-            liveDotPulse = null;
-        }
         super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (searchOverlay != null && searchOverlay.getVisibility() == View.VISIBLE) {
+            closeSearchOverlay();
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void startHeroTicker() {
@@ -302,7 +270,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
     private Drawable rippleCard(int fill, int radiusDp, int strokeColor, int strokeDp) {
         GradientDrawable content = roundBg(fill, radiusDp, strokeColor, strokeDp);
         if (Build.VERSION.SDK_INT >= 21) {
-            return new RippleDrawable(ColorStateList.valueOf(Color.parseColor("#2AFFFFFF")), content, null);
+            return new RippleDrawable(ColorStateList.valueOf(Color.parseColor("#26FFFFFF")), content, null);
         }
         return content;
     }
@@ -326,396 +294,301 @@ public class LiveTvHubActivity extends AppCompatActivity {
         });
     }
 
+    // =========================================================================
+    // UI RAIZ (Sem poluição de bolhas, Hero full-bleed + Busca instantânea)
+    // =========================================================================
+
     private void buildRootUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(C_BG);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 1. Cabeçalho limpo
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(14), dp(10), dp(14), dp(8));
-        topBar.setBackgroundColor(C_BG);
-
-        ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(R.drawable.ic_back);
-        backBtn.setColorFilter(C_WHITE, PorterDuff.Mode.SRC_IN);
-        backBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        backBtn.setBackground(rippleCard(Color.TRANSPARENT, 20, 0, 0));
-        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        backBtn.setLayoutParams(backLp);
-        backBtn.setOnClickListener(v -> finish());
-        topBar.addView(backBtn);
-
-        ImageView brandLogo = new ImageView(this);
-        brandLogo.setImageResource(R.drawable.logo_mark);
-        brandLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(24), dp(24));
-        logoLp.setMargins(dp(4), 0, dp(8), 0);
-        brandLogo.setLayoutParams(logoLp);
-        topBar.addView(brandLogo);
-
-        TextView titleTv = new TextView(this);
-        titleTv.setText("Ao Vivo");
-        titleTv.setTextColor(C_WHITE);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        titleTv.setTypeface(null, Typeface.BOLD);
-        topBar.addView(titleTv);
-
-        // Pill ao vivo discreta
-        LinearLayout livePill = new LinearLayout(this);
-        livePill.setOrientation(LinearLayout.HORIZONTAL);
-        livePill.setGravity(Gravity.CENTER_VERTICAL);
-        livePill.setPadding(dp(9), dp(4), dp(9), dp(4));
-        livePill.setBackground(roundBg(C_LIVE_BG, 20, C_LIVE_STROKE, 1));
-        LinearLayout.LayoutParams lpPill = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lpPill.setMargins(dp(10), 0, 0, 0);
-        livePill.setLayoutParams(lpPill);
-
-        View pulseDot = new View(this);
-        pulseDot.setBackground(roundBg(C_LIVE, 6, 0, 0));
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
-        dotLp.setMargins(0, 0, dp(6), 0);
-        pulseDot.setLayoutParams(dotLp);
-        livePill.addView(pulseDot);
-
-        liveDotPulse = ObjectAnimator.ofFloat(pulseDot, "alpha", 1f, 0.25f, 1f);
-        liveDotPulse.setDuration(1400);
-        liveDotPulse.setRepeatCount(ValueAnimator.INFINITE);
-        liveDotPulse.start();
-
-        topCountPill = new TextView(this);
-        topCountPill.setText("AO VIVO");
-        topCountPill.setTextColor(Color.parseColor("#FCA5A5"));
-        topCountPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        topCountPill.setTypeface(null, Typeface.BOLD);
-        livePill.addView(topCountPill);
-        topBar.addView(livePill);
-
-        View spacer = new View(this);
-        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
-        topBar.addView(spacer);
-
-        // Atalho discreto para Central de Esportes no topo
-        TextView sportsQuickBtn = new TextView(this);
-        sportsQuickBtn.setText("Esportes ›");
-        sportsQuickBtn.setTextColor(C_GOLD);
-        sportsQuickBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        sportsQuickBtn.setTypeface(null, Typeface.BOLD);
-        sportsQuickBtn.setPadding(dp(11), dp(6), dp(11), dp(6));
-        sportsQuickBtn.setBackground(rippleCard(C_GOLD_SOFT, 18, C_GOLD_STROKE, 1));
-        sportsQuickBtn.setOnClickListener(v -> startActivity(new Intent(this, SportsHubActivity.class)));
-        topBar.addView(sportsQuickBtn);
-
-        root.addView(topBar);
-
-        // 2. Barra de Busca Premium SEMPRE VISÍVEL (foco principal do usuário)
-        LinearLayout searchDock = new LinearLayout(this);
-        searchDock.setOrientation(LinearLayout.VERTICAL);
-        searchDock.setBackgroundColor(C_BG);
-        searchDock.setPadding(dp(16), dp(4), dp(16), dp(8));
-
-        LinearLayout searchBox = new LinearLayout(this);
-        searchBox.setOrientation(LinearLayout.HORIZONTAL);
-        searchBox.setGravity(Gravity.CENTER_VERTICAL);
-        searchBox.setPadding(dp(14), dp(4), dp(10), dp(4));
-        searchBox.setBackground(roundBg(C_CARD, 24, Color.parseColor("#2BFFFFFF"), 1));
-        searchBox.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
-
-        ImageView icSearch = new ImageView(this);
-        icSearch.setImageResource(R.drawable.ic_search);
-        icSearch.setColorFilter(C_GOLD, PorterDuff.Mode.SRC_IN);
-        icSearch.setLayoutParams(new LinearLayout.LayoutParams(dp(18), dp(18)));
-        searchBox.addView(icSearch);
-
-        searchInput = new EditText(this);
-        searchInput.setHint("Pesquisar canal, jogo ou programa...");
-        searchInput.setHintTextColor(C_DIM);
-        searchInput.setTextColor(C_WHITE);
-        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        searchInput.setSingleLine(true);
-        searchInput.setBackground(null);
-        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchInput.setPadding(dp(10), dp(6), dp(8), dp(6));
-        searchInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        searchInput.setOnFocusChangeListener((v, hasFocus) ->
-                searchBox.setBackground(roundBg(C_CARD, 24,
-                        hasFocus ? C_GOLD_STROKE : Color.parseColor("#2BFFFFFF"), 1)));
-        searchInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
-                String q = s == null ? "" : s.toString();
-                searchClearBtn.setVisibility(TextUtils.isEmpty(q) ? View.GONE : View.VISIBLE);
-                if (!q.equalsIgnoreCase(activeQuickChip)) {
-                    activeQuickChip = "";
-                    refreshQuickChipsStyle();
-                }
-                renderSearchQuery(q);
-            }
-            @Override public void afterTextChanged(Editable s) {}
-        });
-        searchBox.addView(searchInput);
-
-        searchClearBtn = new TextView(this);
-        searchClearBtn.setText("✕");
-        searchClearBtn.setTextColor(C_MUTED);
-        searchClearBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        searchClearBtn.setPadding(dp(10), dp(6), dp(8), dp(6));
-        searchClearBtn.setVisibility(View.GONE);
-        searchClearBtn.setOnClickListener(v -> {
-            activeQuickChip = "";
-            searchInput.setText("");
-            searchInput.clearFocus();
-            hideKeyboard();
-            refreshQuickChipsStyle();
-        });
-        searchBox.addView(searchClearBtn);
-        searchDock.addView(searchBox);
-
-        // Chips de busca rápida 1-toque
-        HorizontalScrollView chipsHs = new HorizontalScrollView(this);
-        chipsHs.setHorizontalScrollBarEnabled(false);
-        chipsHs.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        LinearLayout.LayoutParams chipsHsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chipsHsLp.topMargin = dp(10);
-        chipsHs.setLayoutParams(chipsHsLp);
-
-        quickChipsRow = new LinearLayout(this);
-        quickChipsRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (String term : QUICK_SEARCH_CHIPS) {
-            TextView chip = new TextView(this);
-            chip.setTag(term);
-            chip.setText(term);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            chip.setTypeface(null, Typeface.BOLD);
-            chip.setPadding(dp(13), dp(6), dp(13), dp(6));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            clp.setMargins(0, 0, dp(8), 0);
-            chip.setLayoutParams(clp);
-            chip.setOnClickListener(v -> {
-                if (term.equalsIgnoreCase(activeQuickChip)) {
-                    activeQuickChip = "";
-                    searchInput.setText("");
-                } else {
-                    activeQuickChip = term;
-                    searchInput.setText(term);
-                    searchInput.setSelection(term.length());
-                    hideKeyboard();
-                }
-                refreshQuickChipsStyle();
-            });
-            quickChipsRow.addView(chip);
-        }
-        refreshQuickChipsStyle();
-        chipsHs.addView(quickChipsRow);
-        searchDock.addView(chipsHs);
-        root.addView(searchDock);
-
-        // 3. Scroll principal
+        // 1. Scroll principal (Hero sangra até o topo sob a barra transparente)
         mainScroll = new ScrollView(this);
         mainScroll.setFillViewport(true);
         mainScroll.setVerticalScrollBarEnabled(false);
         mainScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        mainScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        FrameLayout scrollStack = new FrameLayout(this);
-        scrollStack.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mainScroll.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         contentContainer = new LinearLayout(this);
         contentContainer.setOrientation(LinearLayout.VERTICAL);
-        contentContainer.setPadding(0, dp(4), 0, dp(36));
-        contentContainer.setLayoutParams(new FrameLayout.LayoutParams(
+        contentContainer.setPadding(0, 0, 0, dp(40));
+        contentContainer.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        contentContainer.addView(buildHeroSection());
+        contentContainer.addView(buildFullBleedHero());
 
         loadingSpinner = new ProgressBar(this);
         loadingSpinner.setIndeterminate(true);
         if (Build.VERSION.SDK_INT >= 21) {
             loadingSpinner.setIndeterminateTintList(ColorStateList.valueOf(C_GOLD));
         }
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(dp(32), dp(32));
         spLp.gravity = Gravity.CENTER_HORIZONTAL;
         spLp.topMargin = dp(24);
         loadingSpinner.setLayoutParams(spLp);
         contentContainer.addView(loadingSpinner);
 
-        scrollStack.addView(contentContainer);
-
-        searchResultsContainer = new LinearLayout(this);
-        searchResultsContainer.setOrientation(LinearLayout.VERTICAL);
-        searchResultsContainer.setPadding(dp(16), dp(6), dp(16), dp(36));
-        searchResultsContainer.setVisibility(View.GONE);
-        scrollStack.addView(searchResultsContainer);
-
-        mainScroll.addView(scrollStack);
+        mainScroll.addView(contentContainer);
         root.addView(mainScroll);
+
+        // 2. Barra superior minimalista flutuante (apenas Voltar + Ao Vivo + Buscar)
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(12), dp(10), dp(14), dp(14));
+        topBar.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
+                Color.parseColor("#CC000000"), Color.parseColor("#00000000")
+        }));
+        topBar.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        ImageView backBtn = new ImageView(this);
+        backBtn.setImageResource(R.drawable.ic_back);
+        backBtn.setColorFilter(C_WHITE, PorterDuff.Mode.SRC_IN);
+        backBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        backBtn.setBackground(rippleCard(Color.TRANSPARENT, 20, 0, 0));
+        backBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        backBtn.setOnClickListener(v -> finish());
+        topBar.addView(backBtn);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText("Ao Vivo");
+        titleTv.setTextColor(C_WHITE);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        titleTv.setTypeface(null, Typeface.BOLD);
+        titleTv.setShadowLayer(6f, 0f, 1f, Color.BLACK);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.leftMargin = dp(6);
+        titleTv.setLayoutParams(tLp);
+        topBar.addView(titleTv);
+
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        topBar.addView(spacer);
+
+        // Botão prático de busca no topo (1 toque abre busca com teclado + histórico)
+        LinearLayout searchTrigger = new LinearLayout(this);
+        searchTrigger.setOrientation(LinearLayout.HORIZONTAL);
+        searchTrigger.setGravity(Gravity.CENTER_VERTICAL);
+        searchTrigger.setPadding(dp(12), dp(7), dp(14), dp(7));
+        searchTrigger.setBackground(rippleCard(Color.parseColor("#990C0D12"), 20, Color.parseColor("#2AFFFFFF"), 1));
+        searchTrigger.setOnClickListener(v -> openSearchOverlay());
+
+        ImageView icS = new ImageView(this);
+        icS.setImageResource(R.drawable.ic_search);
+        icS.setColorFilter(C_WHITE, PorterDuff.Mode.SRC_IN);
+        icS.setLayoutParams(new LinearLayout.LayoutParams(dp(16), dp(16)));
+        searchTrigger.addView(icS);
+
+        TextView sLbl = new TextView(this);
+        sLbl.setText("Buscar canal");
+        sLbl.setTextColor(Color.parseColor("#E2E8F0"));
+        sLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sLbl.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slLp.leftMargin = dp(7);
+        sLbl.setLayoutParams(slLp);
+        searchTrigger.addView(sLbl);
+
+        topBar.addView(searchTrigger);
+        root.addView(topBar);
+
+        // 3. Overlay de Busca Tela Cheia (prático, instantâneo, com recentes e favoritos)
+        searchOverlay = buildSearchOverlay();
+        searchOverlay.setVisibility(View.GONE);
+        root.addView(searchOverlay);
 
         setContentView(root);
     }
 
-    private void refreshQuickChipsStyle() {
-        if (quickChipsRow == null) return;
-        for (int i = 0; i < quickChipsRow.getChildCount(); i++) {
-            View child = quickChipsRow.getChildAt(i);
-            if (!(child instanceof TextView)) continue;
-            TextView tv = (TextView) child;
-            String tag = String.valueOf(tv.getTag());
-            boolean sel = !TextUtils.isEmpty(activeQuickChip) && tag.equalsIgnoreCase(activeQuickChip);
-            tv.setTextColor(sel ? Color.BLACK : Color.parseColor("#D5DCE8"));
-            tv.setBackground(rippleCard(
-                    sel ? C_GOLD : C_SURFACE,
-                    18,
-                    sel ? C_GOLD : C_STROKE,
-                    1));
-        }
+    private LinearLayout buildSearchOverlay() {
+        LinearLayout ov = new LinearLayout(this);
+        ov.setOrientation(LinearLayout.VERTICAL);
+        ov.setBackgroundColor(C_BG);
+        ov.setClickable(true);
+        ov.setFocusable(true);
+        ov.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), dp(10), dp(14), dp(10));
+
+        ImageView back = new ImageView(this);
+        back.setImageResource(R.drawable.ic_back);
+        back.setColorFilter(C_WHITE, PorterDuff.Mode.SRC_IN);
+        back.setPadding(dp(8), dp(8), dp(8), dp(8));
+        back.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        back.setOnClickListener(v -> closeSearchOverlay());
+        bar.addView(back);
+
+        LinearLayout field = new LinearLayout(this);
+        field.setOrientation(LinearLayout.HORIZONTAL);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setPadding(dp(14), 0, dp(8), 0);
+        field.setBackground(roundBg(C_CARD, 12, Color.parseColor("#28FFFFFF"), 1));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        flp.leftMargin = dp(4);
+        field.setLayoutParams(flp);
+
+        searchInput = new EditText(this);
+        searchInput.setHint("Nome do canal, jogo ou programa...");
+        searchInput.setHintTextColor(C_DIM);
+        searchInput.setTextColor(C_WHITE);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        searchInput.setSingleLine(true);
+        searchInput.setBackground(null);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                String q = s == null ? "" : s.toString();
+                searchClearBtn.setVisibility(TextUtils.isEmpty(q) ? View.GONE : View.VISIBLE);
+                renderSearchContent(q);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        field.addView(searchInput);
+
+        searchClearBtn = new TextView(this);
+        searchClearBtn.setText("✕");
+        searchClearBtn.setTextColor(C_MUTED);
+        searchClearBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        searchClearBtn.setPadding(dp(10), dp(8), dp(8), dp(8));
+        searchClearBtn.setVisibility(View.GONE);
+        searchClearBtn.setOnClickListener(v -> searchInput.setText(""));
+        field.addView(searchClearBtn);
+
+        bar.addView(field);
+        ov.addView(bar);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        searchResultsList = new LinearLayout(this);
+        searchResultsList.setOrientation(LinearLayout.VERTICAL);
+        searchResultsList.setPadding(dp(16), dp(6), dp(16), dp(36));
+        sv.addView(searchResultsList);
+        ov.addView(sv);
+
+        return ov;
     }
 
-    private void hideKeyboard() {
-        if (searchInput == null) return;
+    private void openSearchOverlay() {
+        searchOverlay.setAlpha(0f);
+        searchOverlay.setVisibility(View.VISIBLE);
+        searchOverlay.animate().alpha(1f).setDuration(180).start();
+        renderSearchContent(searchInput.getText() == null ? "" : searchInput.getText().toString());
+        searchInput.requestFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        if (imm != null) imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private void closeSearchOverlay() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && searchInput != null) {
+            imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        }
+        searchOverlay.setVisibility(View.GONE);
     }
 
     // =========================================================================
-    // HERO CINEMA EDITORIAL (Com arte real BBB 27 + artes de estúdio por universo)
+    // HERO FULL-BLEED SUAVE (Ponta-a-ponta, crossfade real, foto real BBB 27)
     // =========================================================================
 
-    private View buildHeroSection() {
+    private View buildFullBleedHero() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(dp(16), dp(4), dp(16), dp(6));
 
-        heroCardRoot = new FrameLayout(this);
-        heroCardRoot.setBackground(roundBg(C_CARD, 22, Color.parseColor("#2AFFFFFF"), 1));
-        if (Build.VERSION.SDK_INT >= 21) {
-            heroCardRoot.setClipToOutline(true);
-        }
-        int heroH = dp(390);
-        heroCardRoot.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, heroH));
+        heroContainer = new FrameLayout(this);
+        heroContainer.setBackgroundColor(C_BG);
+        heroContainer.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
 
-        // 1. Arte de fundo cinematográfica (real WebP)
-        heroBackdropIv = new ImageView(this);
-        heroBackdropIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        heroBackdropIv.setImageResource(R.drawable.art_hero_bbb27);
-        heroBackdropIv.setLayoutParams(new FrameLayout.LayoutParams(
+        // Camada traseira + frontal para crossfade suave real (sem travar nem piscar)
+        heroBgBack = new ImageView(this);
+        heroBgBack.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroBgBack.setImageResource(R.drawable.art_real_bbb_piscina);
+        heroBgBack.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        heroCardRoot.addView(heroBackdropIv);
+        heroContainer.addView(heroBgBack);
 
-        // 2. Scrim cinema suave (topo leve + base OLED profunda para leitura perfeita)
-        View topScrim = new View(this);
-        topScrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
-                Color.parseColor("#99000000"), Color.parseColor("#00000000")
-        }));
-        topScrim.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(96), Gravity.TOP));
-        heroCardRoot.addView(topScrim);
+        heroBgFront = new ImageView(this);
+        heroBgFront.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroBgFront.setImageResource(R.drawable.art_real_bbb_piscina);
+        heroBgFront.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        heroContainer.addView(heroBgFront);
+        currentHeroRes = R.drawable.art_real_bbb_piscina;
 
+        // Scrim cinematográfico contínuo que funde perfeitamente no preto OLED #000000
         View bottomScrim = new View(this);
         bottomScrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
-                Color.parseColor("#00000000"),
-                Color.parseColor("#6606070B"),
-                Color.parseColor("#E606070B"),
-                Color.parseColor("#FF06070B")
+                Color.parseColor("#18000000"),
+                Color.parseColor("#33000000"),
+                Color.parseColor("#B8000000"),
+                Color.parseColor("#F5000000"),
+                Color.parseColor("#FF000000")
         }));
         bottomScrim.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(245), Gravity.BOTTOM));
-        heroCardRoot.addView(bottomScrim);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(290), Gravity.BOTTOM));
+        heroContainer.addView(bottomScrim);
 
-        // 3. Marca S no canto superior esquerdo
-        ImageView heroS = new ImageView(this);
-        heroS.setImageResource(R.drawable.logo_mark);
-        heroS.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams hsLp = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.START);
-        hsLp.setMargins(dp(16), dp(15), 0, 0);
-        heroS.setLayoutParams(hsLp);
-        heroCardRoot.addView(heroS);
-
-        // 4. Selo no canto superior direito
-        heroBadgeTv = new TextView(this);
-        heroBadgeTv.setText("EXCLUSIVO · EM BREVE");
-        heroBadgeTv.setTextColor(C_GOLD);
-        heroBadgeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        heroBadgeTv.setTypeface(null, Typeface.BOLD);
-        heroBadgeTv.setPadding(dp(11), dp(5), dp(11), dp(5));
-        heroBadgeTv.setBackground(roundBg(Color.parseColor("#B30B0C12"), 18, C_GOLD_STROKE, 1));
-        FrameLayout.LayoutParams hbLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        hbLp.setMargins(0, dp(14), dp(14), 0);
-        heroBadgeTv.setLayoutParams(hbLp);
-        heroCardRoot.addView(heroBadgeTv);
-
-        // 5. Cápsula do logo do canal (só aparece em slides de canais reais; oculta no BBB 27 para a arte brilhar)
-        FrameLayout logoBox = new FrameLayout(this);
-        logoBox.setBackground(roundBg(Color.parseColor("#CC11131A"), 18, Color.parseColor("#38FFFFFF"), 1));
-        logoBox.setPadding(dp(10), dp(10), dp(10), dp(10));
-        FrameLayout.LayoutParams lbLp = new FrameLayout.LayoutParams(dp(64), dp(64), Gravity.TOP | Gravity.START);
-        lbLp.setMargins(dp(16), dp(56), 0, 0);
-        logoBox.setLayoutParams(lbLp);
-        logoBox.setVisibility(View.GONE);
-        heroLogoWrap = logoBox;
-
-        heroLogoIv = new ImageView(this);
-        heroLogoIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        heroLogoIv.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        logoBox.addView(heroLogoIv);
-
-        heroLogoFallback = new TextView(this);
-        heroLogoFallback.setGravity(Gravity.CENTER);
-        heroLogoFallback.setTextColor(C_GOLD);
-        heroLogoFallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        heroLogoFallback.setTypeface(null, Typeface.BOLD);
-        heroLogoFallback.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        logoBox.addView(heroLogoFallback);
-        heroCardRoot.addView(logoBox);
-
-        // 6. Bloco editorial na base
-        LinearLayout infoCol = new LinearLayout(this);
-        infoCol.setOrientation(LinearLayout.VERTICAL);
-        infoCol.setPadding(dp(18), 0, dp(18), dp(18));
-        infoCol.setLayoutParams(new FrameLayout.LayoutParams(
+        // Bloco tipográfico limpo na base (zero bolhas redondas!)
+        heroTextBlock = new LinearLayout(this);
+        heroTextBlock.setOrientation(LinearLayout.VERTICAL);
+        heroTextBlock.setPadding(dp(18), 0, dp(18), dp(14));
+        heroTextBlock.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        heroKickerTv = new TextView(this);
+        heroKickerTv.setText("EXCLUSIVO  ·  EM BREVE");
+        heroKickerTv.setTextColor(C_GOLD);
+        heroKickerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        heroKickerTv.setTypeface(null, Typeface.BOLD);
+        heroKickerTv.setLetterSpacing(0.12f);
+        heroTextBlock.addView(heroKickerTv);
 
         heroTitleTv = new TextView(this);
         heroTitleTv.setText("BBB 27");
         heroTitleTv.setTextColor(C_WHITE);
-        heroTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        heroTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
         heroTitleTv.setTypeface(null, Typeface.BOLD);
         heroTitleTv.setMaxLines(1);
         heroTitleTv.setEllipsize(TextUtils.TruncateAt.END);
-        heroTitleTv.setShadowLayer(8f, 0f, 2f, Color.BLACK);
-        infoCol.addView(heroTitleTv);
+        heroTitleTv.setShadowLayer(10f, 0f, 2f, Color.BLACK);
+        LinearLayout.LayoutParams htLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        htLp.topMargin = dp(2);
+        heroTitleTv.setLayoutParams(htLp);
+        heroTextBlock.addView(heroTitleTv);
 
         heroSubTv = new TextView(this);
         heroSubTv.setText("A casa mais vigiada · Câmeras 24h exclusivas");
-        heroSubTv.setTextColor(Color.parseColor("#D5DCE8"));
+        heroSubTv.setTextColor(Color.parseColor("#CBD5E1"));
         heroSubTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         heroSubTv.setMaxLines(1);
         heroSubTv.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(3);
-        subLp.bottomMargin = dp(14);
-        heroSubTv.setLayoutParams(subLp);
-        infoCol.addView(heroSubTv);
+        hsLp.topMargin = dp(3);
+        hsLp.bottomMargin = dp(16);
+        heroSubTv.setLayoutParams(hsLp);
+        heroTextBlock.addView(heroSubTv);
 
-        // Botões lado a lado elegantes (compacto, não ocupa metade do card)
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Linha de ação enxuta e elegante
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
 
         heroPrimaryBtn = new TextView(this);
         heroPrimaryBtn.setText("Lembrar estreia");
@@ -723,32 +596,35 @@ public class LiveTvHubActivity extends AppCompatActivity {
         heroPrimaryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         heroPrimaryBtn.setTypeface(null, Typeface.BOLD);
         heroPrimaryBtn.setGravity(Gravity.CENTER);
-        heroPrimaryBtn.setBackground(rippleCard(C_GOLD, 12, 0, 0));
-        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, dp(44), 1.15f);
-        pLp.rightMargin = dp(8);
+        heroPrimaryBtn.setPadding(dp(22), 0, dp(22), 0);
+        heroPrimaryBtn.setBackground(rippleCard(C_GOLD, 10, 0, 0));
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
+        pLp.rightMargin = dp(12);
         heroPrimaryBtn.setLayoutParams(pLp);
         heroPrimaryBtn.setOnClickListener(v -> onHeroPrimaryClick());
         attachPressScale(heroPrimaryBtn, 0.97f);
-        btnRow.addView(heroPrimaryBtn);
+        actions.addView(heroPrimaryBtn);
 
         heroSecondaryBtn = new TextView(this);
-        heroSecondaryBtn.setText("Câmeras 24h");
+        heroSecondaryBtn.setText("Ver câmeras");
         heroSecondaryBtn.setTextColor(C_WHITE);
         heroSecondaryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         heroSecondaryBtn.setTypeface(null, Typeface.BOLD);
         heroSecondaryBtn.setGravity(Gravity.CENTER);
-        heroSecondaryBtn.setBackground(rippleCard(Color.parseColor("#B3161822"), 12, Color.parseColor("#38FFFFFF"), 1));
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(44), 0.85f);
-        heroSecondaryBtn.setLayoutParams(sLp);
+        heroSecondaryBtn.setPadding(dp(16), 0, dp(16), 0);
+        heroSecondaryBtn.setBackground(rippleCard(Color.parseColor("#33FFFFFF"), 10, 0, 0));
+        heroSecondaryBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
         heroSecondaryBtn.setOnClickListener(v -> onHeroSecondaryClick());
         attachPressScale(heroSecondaryBtn, 0.97f);
-        btnRow.addView(heroSecondaryBtn);
+        actions.addView(heroSecondaryBtn);
 
-        infoCol.addView(btnRow);
-        heroCardRoot.addView(infoCol);
+        heroTextBlock.addView(actions);
+        heroContainer.addView(heroTextBlock);
 
-        // Swipe horizontal no Hero
-        heroCardRoot.setOnTouchListener((v, ev) -> {
+        // Swipe suave no Hero
+        heroContainer.setOnTouchListener((v, ev) -> {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     heroTouchStartX = ev.getX();
@@ -761,7 +637,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
                         int next = dx < 0
                                 ? (currentHeroIdx + 1) % heroSlides.size()
                                 : (currentHeroIdx - 1 + heroSlides.size()) % heroSlides.size();
-                        bindHeroSlide(next);
+                        bindHeroSlide(next, true);
                         startHeroTicker();
                         return true;
                     }
@@ -771,22 +647,20 @@ public class LiveTvHubActivity extends AppCompatActivity {
             }
         });
 
-        wrap.addView(heroCardRoot);
+        wrap.addView(heroContainer);
 
+        // Indicadores finos minimalistas
         heroDotsRow = new LinearLayout(this);
         heroDotsRow.setOrientation(LinearLayout.HORIZONTAL);
-        heroDotsRow.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dotsLp.topMargin = dp(10);
-        heroDotsRow.setLayoutParams(dotsLp);
+        heroDotsRow.setGravity(Gravity.CENTER_VERTICAL);
+        heroDotsRow.setPadding(dp(18), dp(2), dp(18), dp(8));
         wrap.addView(heroDotsRow);
 
         return wrap;
     }
 
     // =========================================================================
-    // CARREGAMENTO ASSÍNCRONO E CLASSIFICAÇÃO RIGOROSA (SEM BUG RELIGIOSO)
+    // CARREGAMENTO + DEDUPLICAÇÃO INTELIGENTE DE AFILIADAS REGIONAIS
     // =========================================================================
 
     private void loadLiveCatalogAsync() {
@@ -809,7 +683,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
             }
 
             List<CatalogDb.Item> recents = new ArrayList<>();
-            for (CatalogDb.Item it : db.getLiveRecent(12)) {
+            for (CatalogDb.Item it : db.getLiveRecent(10)) {
                 if (it != null && !AdultContentFilter.isAdultItem(it)) recents.add(it);
             }
             List<CatalogDb.Item> favs = new ArrayList<>();
@@ -818,7 +692,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
             }
 
             List<ChannelGrouper.GroupedChannel> bbbFound = findRealBbbChannels(grouped);
-            Map<String, List<ChannelGrouper.GroupedChannel>> map = categorizeChannels(grouped);
+            Map<String, List<ChannelGrouper.GroupedChannel>> map = categorizeAndDedupe(grouped);
 
             mainHandler.post(() -> {
                 if (isDestroyedFlag) return;
@@ -831,13 +705,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
                 buckets.putAll(map);
 
                 if (loadingSpinner != null) loadingSpinner.setVisibility(View.GONE);
-                if (topCountPill != null) {
-                    topCountPill.setText(allGrouped.size() + " CANAIS");
-                }
-                if (searchInput != null) {
-                    searchInput.setHint("Pesquisar entre " + allGrouped.size() + " canais ao vivo...");
-                }
-                rebuildHeroAndContent();
+                rebuildHeroAndRails();
                 startHeroTicker();
             });
         });
@@ -858,18 +726,61 @@ public class LiveTvHubActivity extends AppCompatActivity {
         return n.toLowerCase(Locale.ROOT).trim();
     }
 
-    private static boolean hasValidLogo(String logo) {
-        if (TextUtils.isEmpty(logo)) return false;
-        String l = logo.trim().toLowerCase(Locale.ROOT);
-        return l.startsWith("http://") || l.startsWith("https://");
+    private static boolean containsAny(String hay, String... needles) {
+        if (TextUtils.isEmpty(hay)) return false;
+        for (String nd : needles) {
+            if (hay.contains(nd)) return true;
+        }
+        return false;
     }
 
-    private static boolean isReligiousOrLocalNoise(String n, String g) {
+    private static boolean isReligiousOrNoise(String n, String g) {
         return containsAny(n, "igreja", "universal do reino", "tv aparecida", "cancao nova",
                 "novo tempo", "rede vida", "rit tv", "evangelizar", "gospel", "boas novas",
                 "pai eterno", "seculo 21", "rede familia", "tv verdade", "tv mundial",
                 "tv camara", "tv senado", "tv justica", "polishop", "shoptime")
-                || containsAny(g, "religios", "gospel", "igreja", "radio", "24h");
+                || containsAny(g, "religios", "gospel", "igreja", "radio");
+    }
+
+    /**
+     * Identifica se o canal pertence a uma grande rede aberta com múltiplas afiliadas regionais
+     * (ex.: Globo SP / Globo Bahia / Globo RJ / EPTV / RBS / TV Bahia -> todas colapsam em "globo").
+     */
+    private static String affiliateNetworkKey(String displayName) {
+        String n = norm(displayName);
+        if (n.contains("globonews") || n.contains("globoplay") || n.contains("gloob")) return null;
+        if (n.contains("globo") || n.contains("eptv") || n.contains("rbs tv") || n.contains("rpc ")
+                || n.contains("nsc tv") || n.contains("tv bahia") || n.contains("tv anhanguera")
+                || n.contains("verdes mares") || n.contains("tv mirante") || n.contains("tv liberal")
+                || n.contains("inter tv") || n.contains("tv vanguarda") || n.contains("tv tribuna")) {
+            return "net_globo";
+        }
+        if (n.startsWith("sbt") || n.contains(" sbt")) return "net_sbt";
+        if (n.contains("record news")) return null;
+        if (n.startsWith("record") || n.contains("tv record")) return "net_record";
+        if (n.contains("bandnews") || n.contains("bandsports")) return null;
+        if (n.equals("band") || n.startsWith("band ") || n.contains("tv band")) return "net_band";
+        if (n.contains("redetv")) return "net_redetv";
+        if (n.contains("tv cultura") || n.equals("cultura")) return "net_cultura";
+        return null;
+    }
+
+    /**
+     * Pontuação para escolher a melhor matriz nacional (prioriza São Paulo / sinal principal).
+     */
+    private static int affiliatePriority(ChannelGrouper.GroupedChannel gc) {
+        String n = norm(gc.displayName);
+        int score = 0;
+        if (containsAny(n, " sp", "sao paulo", "paulista", "nacional")) score += 200;
+        else if (containsAny(n, " rj", "rio de janeiro")) score += 120;
+        else if (n.equals("globo") || n.equals("sbt") || n.equals("record") || n.equals("band") || n.equals("redetv")) score += 160;
+        if (gc.qualLabels != null && gc.qualLabels.length > 0) {
+            String q = norm(gc.qualLabels[0]);
+            if (q.contains("4k") || q.contains("fhd")) score += 40;
+            else if (q.contains("hd")) score += 20;
+        }
+        if (EpgHelper.getNowInfo(gc.displayName) != null) score += 25;
+        return score;
     }
 
     private List<ChannelGrouper.GroupedChannel> findRealBbbChannels(List<ChannelGrouper.GroupedChannel> all) {
@@ -885,183 +796,214 @@ public class LiveTvHubActivity extends AppCompatActivity {
         return out;
     }
 
-    private Map<String, List<ChannelGrouper.GroupedChannel>> categorizeChannels(List<ChannelGrouper.GroupedChannel> all) {
+    private Map<String, List<ChannelGrouper.GroupedChannel>> categorizeAndDedupe(List<ChannelGrouper.GroupedChannel> all) {
         Map<String, List<ChannelGrouper.GroupedChannel>> map = new LinkedHashMap<>();
+        map.put("aberta", new ArrayList<>());
         map.put("esportes", new ArrayList<>());
         map.put("cinema", new ArrayList<>());
-        map.put("aberta", new ArrayList<>());
+        map.put("infantil", new ArrayList<>());
         map.put("noticias", new ArrayList<>());
         map.put("docs", new ArrayList<>());
-        map.put("infantil", new ArrayList<>());
+
+        // Melhor representante único por rede aberta (1 Globo SP, 1 SBT SP, 1 Record SP, 1 Band SP...)
+        Map<String, ChannelGrouper.GroupedChannel> bestAffiliate = new LinkedHashMap<>();
 
         for (ChannelGrouper.GroupedChannel gc : all) {
             String n = norm(gc.displayName);
             String g = norm(gcGroup(gc));
             if (n.contains("bbb") || g.contains("bbb")) continue;
 
+            String affKey = affiliateNetworkKey(gc.displayName);
+            if (affKey != null) {
+                ChannelGrouper.GroupedChannel prev = bestAffiliate.get(affKey);
+                if (prev == null || affiliatePriority(gc) > affiliatePriority(prev)) {
+                    bestAffiliate.put(affKey, gc);
+                }
+                continue;
+            }
+
             if (containsAny(g, "esport", "sport", "futebol", "premiere", "combate", "dazn", "nba", "nfl", "ufc", "ppv")
-                    || containsAny(n, "sportv", "espn", "premiere", "combate", "caze", "bandsports",
-                    "nosso futebol", "paramount+", "tnt sports", "fox sports", "goat", "sport ")) {
+                    || containsAny(n, "sportv", "espn", "premiere", "combate", "ufc", "caze", "bandsports",
+                    "nosso futebol", "tnt sports", "fox sports", "goat")) {
                 map.get("esportes").add(gc);
             } else if (containsAny(g, "noticia", "news", "jornal")
-                    || containsAny(n, "globonews", "cnn", "jovem pan", "bandnews", "record news", "bbc news", "bloomberg", "cnbc")) {
+                    || containsAny(n, "globonews", "cnn", "jovem pan", "bandnews", "record news", "bbc news", "bloomberg")) {
                 map.get("noticias").add(gc);
             } else if (containsAny(g, "infantil", "kids", "desenho", "crianca")
                     || containsAny(n, "cartoon", "discovery kids", "gloob", "disney", "nickelodeon", "nick jr", "tooncast", "dreamworks", "baby tv")) {
                 map.get("infantil").add(gc);
             } else if (containsAny(g, "document", "conhecimento", "ciencia", "natureza", "historia")
-                    || containsAny(n, "discovery", "national geographic", "nat geo", "history", "animal planet", "h&h", "arte 1", "arte1", "curta", "smithsonian")) {
+                    || containsAny(n, "discovery", "national geographic", "nat geo", "history", "animal planet", "h&h", "arte 1", "arte1", "curta")) {
                 map.get("docs").add(gc);
-            } else if (!isReligiousOrLocalNoise(n, g) && (
+            } else if (!isReligiousOrNoise(n, g) && (
                     containsAny(g, "filme", "cinema", "serie", "telecine", "hbo", "paramount", "star")
                     || containsAny(n, "hbo", "telecine", "megapix", "cinemax", "tnt ", "tnt novelas",
                     "tnt series", "space", "warner", "axn", "sony channel", "sony movies", "star channel",
                     "fx ", "amc", "studio universal", "universal tv", "universal premiere", "usa network",
                     "syfy", "paramount network", "tc action", "tc premium", "tc pipoca", "tc fun", "tc touch", "tc cult"))) {
                 map.get("cinema").add(gc);
-            } else if (!isReligiousOrLocalNoise(n, g) && (
-                    containsAny(g, "aberta", "abertos", "globo", "sbt", "record", "band", "variedad", "entretenimento")
-                    || containsAny(n, "globo", "sbt", "record", "band ", "redetv", "cultura", "multishow", "gnt", "viva", "mtv", "comedy central"))) {
+            } else if (!isReligiousOrNoise(n, g) && containsAny(n, "multishow", "gnt", "viva", "mtv", "comedy central", "bis")) {
                 map.get("aberta").add(gc);
             }
         }
 
-        // Ordena cada universo priorizando canais com logo válido + EPG ativo
-        Comparator<ChannelGrouper.GroupedChannel> qualitySort = (a, b) -> {
+        // Adiciona os canais abertos principais deduplicados no topo da TV Aberta
+        List<ChannelGrouper.GroupedChannel> aberta = map.get("aberta");
+        int insertPos = 0;
+        for (String netKey : new String[] { "net_globo", "net_sbt", "net_record", "net_band", "net_redetv", "net_cultura" }) {
+            ChannelGrouper.GroupedChannel best = bestAffiliate.get(netKey);
+            if (best != null) {
+                aberta.add(insertPos++, best);
+            }
+        }
+
+        // Ordena as demais categorias por relevância + EPG ativo
+        Comparator<ChannelGrouper.GroupedChannel> rankSort = (a, b) -> {
             int sa = scoreChannel(a);
             int sb = scoreChannel(b);
             if (sb != sa) return Integer.compare(sb, sa);
             return a.displayName.compareToIgnoreCase(b.displayName);
         };
-        for (List<ChannelGrouper.GroupedChannel> lst : map.values()) {
-            Collections.sort(lst, qualitySort);
+        for (Map.Entry<String, List<ChannelGrouper.GroupedChannel>> e : map.entrySet()) {
+            if (!"aberta".equals(e.getKey())) {
+                Collections.sort(e.getValue(), rankSort);
+            }
         }
         return map;
     }
 
     private int scoreChannel(ChannelGrouper.GroupedChannel gc) {
         int s = 0;
-        if (hasValidLogo(gcLogo(gc))) s += 50;
-        if (EpgHelper.getNowInfo(gc.displayName) != null) s += 35;
+        if (EpgHelper.getNowInfo(gc.displayName) != null) s += 45;
         String n = norm(gc.displayName);
-        if (containsAny(n, "globo", "sportv", "premiere", "espn", "hbo", "telecine", "cnn", "globonews", "discovery", "tnt", "multishow", "sbt", "record")) {
-            s += 25;
+        if (containsAny(n, "sportv", "premiere", "espn", "caze", "combate", "hbo", "telecine",
+                "megapix", "tnt", "globonews", "cnn", "discovery", "cartoon", "gloob", "disney")) {
+            s += 35;
         }
-        if (gc.qualLabels != null && gc.qualLabels.length > 1) s += 5;
+        if (gc.qualLabels != null && gc.qualLabels.length > 1) s += 10;
         return s;
     }
 
-    private static boolean containsAny(String hay, String... needles) {
-        if (TextUtils.isEmpty(hay)) return false;
-        for (String nd : needles) {
-            if (hay.contains(nd)) return true;
-        }
-        return false;
-    }
-
     // =========================================================================
-    // RENDERIZAÇÃO DO HERO + CONTEÚDO ENXUTO E CURADO
+    // HERO & FILEIRAS CURADAS
     // =========================================================================
 
-    private void rebuildHeroAndContent() {
+    private void rebuildHeroAndRails() {
         buildHeroSlidesData();
         if (!heroSlides.isEmpty()) {
-            bindHeroSlide(Math.min(currentHeroIdx, heroSlides.size() - 1));
+            bindHeroSlide(Math.min(currentHeroIdx, heroSlides.size() - 1), false);
         }
-        renderCuratedSections();
+        renderAllRails();
     }
 
     private void buildHeroSlidesData() {
         heroSlides.clear();
 
-        // Slide 1: SEMPRE BBB 27 com arte exclusiva real
+        // Slide 1: BBB 27 com foto REAL da casa do BBB
         boolean unlocked = !realBbbChannels.isEmpty();
         heroSlides.add(new HeroSlide(
                 true,
-                unlocked ? "● AO VIVO · BBB 27" : "EXCLUSIVO · EM BREVE",
+                unlocked ? "AO VIVO  ·  BBB 27" : "EXCLUSIVO  ·  EM BREVE",
                 "BBB 27",
                 unlocked ? "Câmeras 24h liberadas · Acompanhe a casa agora"
                         : "A casa mais vigiada · Câmeras 24h exclusivas",
-                "bbb27",
-                R.drawable.art_hero_bbb27,
+                R.drawable.art_real_bbb_piscina,
+                Color.parseColor("#11131A"),
                 unlocked ? realBbbChannels.get(0) : null
         ));
 
-        // Slides 2 a 4: 1 destaque real premium de Esportes, Cinema e TV Aberta/Notícias
-        addHeroFromBucket("esportes", "● AO VIVO · ESPORTES", R.drawable.art_live_esportes);
-        addHeroFromBucket("cinema", "● AO VIVO · CINEMA & SÉRIES", R.drawable.art_live_cinema);
-        addHeroFromBucket("aberta", "● AO VIVO · TV ABERTA", R.drawable.art_live_tv_aberta);
-        if (heroSlides.size() < 4) {
-            addHeroFromBucket("noticias", "● AO VIVO · NOTÍCIAS 24H", R.drawable.art_live_noticias);
+        // Slide 2: Esportes ao Vivo (foto real do Maracanã lotado à noite)
+        List<ChannelGrouper.GroupedChannel> sports = buckets.get("esportes");
+        if (sports != null && !sports.isEmpty()) {
+            ChannelGrouper.GroupedChannel best = sports.get(0);
+            EpgHelper.NowInfo epg = EpgHelper.getNowInfo(best.displayName);
+            heroSlides.add(new HeroSlide(
+                    false,
+                    "AO VIVO  ·  ESPORTES",
+                    best.displayName,
+                    epg != null && !TextUtils.isEmpty(epg.title) ? "Agora: " + epg.title : "Transmissão esportiva ao vivo",
+                    R.drawable.art_real_maracana,
+                    Color.parseColor("#0C1A12"),
+                    best
+            ));
+        }
+
+        // Slide 3: Principal canal da TV Aberta (Globo SP deduplicada)
+        List<ChannelGrouper.GroupedChannel> open = buckets.get("aberta");
+        if (open != null && !open.isEmpty()) {
+            ChannelGrouper.GroupedChannel best = open.get(0);
+            EpgHelper.NowInfo epg = EpgHelper.getNowInfo(best.displayName);
+            heroSlides.add(new HeroSlide(
+                    false,
+                    "AO VIVO  ·  TV ABERTA",
+                    cleanChannelLabel(best.displayName),
+                    epg != null && !TextUtils.isEmpty(epg.title) ? "Agora: " + epg.title : "Sinal principal ao vivo",
+                    R.drawable.art_real_bbb_sala,
+                    Color.parseColor("#0D1522"),
+                    best
+            ));
         }
     }
 
-    private void addHeroFromBucket(String key, String badge, int artworkRes) {
-        List<ChannelGrouper.GroupedChannel> list = buckets.get(key);
-        if (list == null || list.isEmpty()) return;
-        ChannelGrouper.GroupedChannel best = list.get(0);
-        EpgHelper.NowInfo epg = EpgHelper.getNowInfo(best.displayName);
-        String sub = (epg != null && !TextUtils.isEmpty(epg.title))
-                ? "Agora: " + epg.title
-                : prettyUniverseName(key) + " · Transmissão ao vivo";
-        heroSlides.add(new HeroSlide(false, badge, best.displayName, sub, key, artworkRes, best));
-    }
-
-    private void bindHeroSlide(int idx) {
+    private void bindHeroSlide(int idx, boolean animate) {
         if (idx < 0 || idx >= heroSlides.size()) return;
         currentHeroIdx = idx;
         HeroSlide s = heroSlides.get(idx);
 
-        heroBackdropIv.setImageResource(s.artworkRes);
-        heroBadgeTv.setText(s.badge);
+        // Crossfade suave real entre a foto anterior e a nova
+        if (animate && currentHeroRes != s.photoRes) {
+            heroBgBack.setImageResource(currentHeroRes != 0 ? currentHeroRes : s.photoRes);
+            heroBgFront.animate().cancel();
+            heroBgFront.setAlpha(0f);
+            heroBgFront.setImageResource(s.photoRes);
+            heroBgFront.animate().alpha(1f).setDuration(460)
+                    .setInterpolator(new DecelerateInterpolator()).start();
+
+            heroTextBlock.animate().cancel();
+            heroTextBlock.setAlpha(0.35f);
+            heroTextBlock.setTranslationY(dp(6));
+            heroTextBlock.animate().alpha(1f).translationY(0f).setDuration(360)
+                    .setInterpolator(new DecelerateInterpolator()).start();
+        } else {
+            heroBgBack.setImageResource(s.photoRes);
+            heroBgFront.setAlpha(1f);
+            heroBgFront.setImageResource(s.photoRes);
+        }
+        currentHeroRes = s.photoRes;
+
+        heroKickerTv.setText(s.kicker);
+        heroKickerTv.setTextColor(s.isBbb27 && s.channel == null ? C_GOLD : Color.parseColor("#F87171"));
         heroTitleTv.setText(s.title);
         heroSubTv.setText(s.subtitle);
 
         if (s.isBbb27) {
-            heroLogoWrap.setVisibility(View.GONE);
-            boolean unlocked = s.channel != null;
-            heroBadgeTv.setTextColor(unlocked ? Color.parseColor("#FCA5A5") : C_GOLD);
-            heroBadgeTv.setBackground(roundBg(
-                    Color.parseColor("#CC0A0B10"), 18,
-                    unlocked ? C_LIVE_STROKE : C_GOLD_STROKE, 1));
-            if (unlocked) {
+            if (s.channel != null) {
                 heroPrimaryBtn.setText("▶ Assistir BBB 27");
             } else {
                 heroPrimaryBtn.setText(isBbbReminded() ? "✓ Lembrete ativo" : "Lembrar estreia");
             }
-            heroSecondaryBtn.setText("Câmeras 24h");
+            heroSecondaryBtn.setText("Ver câmeras");
         } else {
-            heroBadgeTv.setTextColor(Color.parseColor("#FCA5A5"));
-            heroBadgeTv.setBackground(roundBg(Color.parseColor("#CC0A0B10"), 18, C_LIVE_STROKE, 1));
-            heroPrimaryBtn.setText("▶ Assistir agora");
-            heroSecondaryBtn.setText("+ Favoritar");
-
-            if (s.channel != null && hasValidLogo(gcLogo(s.channel))) {
-                heroLogoWrap.setVisibility(View.VISIBLE);
-                heroLogoIv.setVisibility(View.VISIBLE);
-                heroLogoFallback.setVisibility(View.GONE);
-                ImageLoader.get(this).load(gcLogo(s.channel), heroLogoIv);
-            } else {
-                heroLogoWrap.setVisibility(View.GONE);
-            }
+            heroPrimaryBtn.setText("▶ Assistir");
+            heroSecondaryBtn.setText("+ Minha lista");
         }
 
-        // Indicadores (bolinhas)
+        // Indicadores finos limpos
         heroDotsRow.removeAllViews();
         for (int i = 0; i < heroSlides.size(); i++) {
             final int target = i;
-            View dot = new View(this);
+            View bar = new View(this);
             boolean active = (i == idx);
-            dot.setBackground(roundBg(active ? C_GOLD : Color.parseColor("#44FFFFFF"), 4, 0, 0));
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                    active ? dp(22) : dp(6), dp(5));
-            dlp.setMargins(dp(3), 0, dp(3), 0);
-            dot.setLayoutParams(dlp);
-            dot.setOnClickListener(v -> {
-                bindHeroSlide(target);
+            bar.setBackground(roundBg(active ? C_GOLD : Color.parseColor("#38FFFFFF"), 2, 0, 0));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    active ? dp(24) : dp(8), dp(3));
+            blp.rightMargin = dp(6);
+            bar.setLayoutParams(blp);
+            bar.setOnClickListener(v -> {
+                bindHeroSlide(target, true);
                 startHeroTicker();
             });
-            heroDotsRow.addView(dot);
+            heroDotsRow.addView(bar);
         }
     }
 
@@ -1074,10 +1016,10 @@ public class LiveTvHubActivity extends AppCompatActivity {
             } else {
                 boolean next = !isBbbReminded();
                 setBbbReminded(next);
-                bindHeroSlide(currentHeroIdx);
+                bindHeroSlide(currentHeroIdx, false);
                 Toast.makeText(this,
                         next ? "Lembrete ativado para a estreia do BBB 27."
-                                : "Lembrete do BBB 27 desativado.",
+                                : "Lembrete desativado.",
                         Toast.LENGTH_SHORT).show();
             }
             return;
@@ -1099,7 +1041,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
                 mainHandler.post(() -> {
                     if (isDestroyedFlag) return;
                     Toast.makeText(this,
-                            added ? "Adicionado aos favoritos ao vivo." : "Removido dos favoritos.",
+                            added ? "Salvo nos seus favoritos." : "Removido dos favoritos.",
                             Toast.LENGTH_SHORT).show();
                 });
             });
@@ -1114,61 +1056,71 @@ public class LiveTvHubActivity extends AppCompatActivity {
         getSharedPreferences(PREF_LIVE_HUB, MODE_PRIVATE).edit().putBoolean(KEY_BBB27_REMIND, on).apply();
     }
 
-    private void renderCuratedSections() {
+    private void renderAllRails() {
         while (contentContainer.getChildCount() > 1) {
             contentContainer.removeViewAt(1);
         }
 
-        // 1. BBB 27 · Câmeras 24h (4 câmeras com artes reais exclusivas)
+        // 1. Continuar na TV (só se houver histórico ou favoritos)
+        if (!recentItems.isEmpty() || !favItems.isEmpty()) {
+            contentContainer.addView(buildRecentRail());
+        }
+
+        // 2. BBB 27 · Câmeras 24h (fotos reais oficiais, sem excesso de pílulas)
         contentContainer.addView(buildBbb27Rail());
 
-        // 2. Continuar na TV (só aparece se houver recentes ou favoritos)
-        if (!recentItems.isEmpty() || !favItems.isEmpty()) {
-            contentContainer.addView(buildRecentAndFavRail());
+        // 3. TV Aberta (deduplicada: 1 Globo SP, 1 SBT, 1 Record, 1 Band...)
+        List<ChannelGrouper.GroupedChannel> aberta = buckets.get("aberta");
+        if (aberta != null && !aberta.isEmpty()) {
+            contentContainer.addView(buildLiveProgressRail("TV Aberta", aberta, null, null));
         }
 
-        // 3. Explorar por Universo (Grade visual 2 colunas com 6 artes cinematográficas)
-        contentContainer.addView(buildUniversesGrid());
-
-        // 4. Agora no Ar · Destaques (1 fileira curada apenas com os melhores canais com logo/EPG)
-        List<ChannelGrouper.GroupedChannel> featuredNow = buildCuratedNowPlayingList();
-        if (!featuredNow.isEmpty()) {
-            contentContainer.addView(buildNowPlayingRail(featuredNow));
+        // 4. Jogos & Lutas ao Vivo + atalho limpo para Central de Esportes
+        List<ChannelGrouper.GroupedChannel> esportes = buckets.get("esportes");
+        if (esportes != null && !esportes.isEmpty()) {
+            contentContainer.addView(buildLiveProgressRail(
+                    "Jogos & Lutas ao Vivo",
+                    esportes,
+                    "Central de Esportes ›",
+                    v -> startActivity(new Intent(this, SportsHubActivity.class))
+            ));
         }
 
-        // 5. Rodapé discreto para navegar nas categorias brutas se quiser
+        // 5. Filmes & Séries na TV (cards estilo pôster limpo 2:3)
+        List<ChannelGrouper.GroupedChannel> cinema = buckets.get("cinema");
+        if (cinema != null && !cinema.isEmpty()) {
+            contentContainer.addView(buildCinemaPosterRail("Filmes & Séries na TV", cinema));
+        }
+
+        // 6. Infantil & Desenhos
+        List<ChannelGrouper.GroupedChannel> infantil = buckets.get("infantil");
+        if (infantil != null && !infantil.isEmpty()) {
+            contentContainer.addView(buildCompactRail("Infantil & Desenhos", infantil));
+        }
+
+        // 7. Notícias 24h
+        List<ChannelGrouper.GroupedChannel> noticias = buckets.get("noticias");
+        if (noticias != null && !noticias.isEmpty()) {
+            contentContainer.addView(buildLiveProgressRail("Notícias 24h", noticias, null, null));
+        }
+
+        // 8. Documentários & Conhecimento
+        List<ChannelGrouper.GroupedChannel> docs = buckets.get("docs");
+        if (docs != null && !docs.isEmpty()) {
+            contentContainer.addView(buildCompactRail("Documentários", docs));
+        }
+
+        // 9. Rodapé discreto para ver todas as categorias brutas
         if (!rawCategories.isEmpty()) {
-            contentContainer.addView(buildAllRawCategoriesFooter());
+            contentContainer.addView(buildFooterAllCategories());
         }
     }
 
-    private List<ChannelGrouper.GroupedChannel> buildCuratedNowPlayingList() {
-        List<ChannelGrouper.GroupedChannel> out = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        String[] order = new String[] { "aberta", "esportes", "cinema", "noticias", "docs" };
-        // Pega os top 3 de cada universo que tenham logo válido ou EPG ativo
-        for (String key : order) {
-            List<ChannelGrouper.GroupedChannel> list = buckets.get(key);
-            if (list == null) continue;
-            int picked = 0;
-            for (ChannelGrouper.GroupedChannel gc : list) {
-                if (picked >= 3) break;
-                if (!hasValidLogo(gcLogo(gc)) && EpgHelper.getNowInfo(gc.displayName) == null) continue;
-                String k = norm(gc.displayName);
-                if (seen.add(k)) {
-                    out.add(gc);
-                    picked++;
-                }
-            }
-        }
-        return out;
-    }
-
-    private LinearLayout makeSectionHeader(String title, String badgeText, String actionText, View.OnClickListener actionClick) {
+    private LinearLayout makeRailHeader(String title, String actionText, View.OnClickListener actionClick) {
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(dp(16), dp(18), dp(16), dp(10));
+        hdr.setPadding(dp(18), dp(22), dp(18), dp(10));
 
         TextView tv = new TextView(this);
         tv.setText(title);
@@ -1176,21 +1128,6 @@ public class LiveTvHubActivity extends AppCompatActivity {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         tv.setTypeface(null, Typeface.BOLD);
         hdr.addView(tv);
-
-        if (!TextUtils.isEmpty(badgeText)) {
-            TextView badge = new TextView(this);
-            badge.setText(badgeText);
-            badge.setTextColor(C_GOLD);
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
-            badge.setTypeface(null, Typeface.BOLD);
-            badge.setPadding(dp(7), dp(3), dp(7), dp(3));
-            badge.setBackground(roundBg(C_GOLD_SOFT, 10, C_GOLD_STROKE, 1));
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            blp.leftMargin = dp(8);
-            badge.setLayoutParams(blp);
-            hdr.addView(badge);
-        }
 
         View sp = new View(this);
         sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
@@ -1202,7 +1139,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
             act.setTextColor(C_GOLD);
             act.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             act.setTypeface(null, Typeface.BOLD);
-            act.setPadding(dp(8), dp(4), dp(2), dp(4));
+            act.setPadding(dp(8), dp(4), 0, dp(4));
             act.setOnClickListener(actionClick);
             hdr.addView(act);
         }
@@ -1214,152 +1151,19 @@ public class LiveTvHubActivity extends AppCompatActivity {
         hs.setHorizontalScrollBarEnabled(false);
         hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
         rowOut.setOrientation(LinearLayout.HORIZONTAL);
-        rowOut.setPadding(dp(16), 0, dp(16), dp(4));
+        rowOut.setPadding(dp(18), 0, dp(18), dp(4));
         hs.addView(rowOut);
         return hs;
     }
 
     // =========================================================================
-    // SEÇÃO 1: BBB 27 · CÂMERAS 24H (Com 4 artes cinematográficas reais)
+    // FILEIRA: CONTINUAR NA TV
     // =========================================================================
 
-    private View buildBbb27Rail() {
+    private View buildRecentRail() {
         LinearLayout sec = new LinearLayout(this);
         sec.setOrientation(LinearLayout.VERTICAL);
-
-        boolean unlocked = !realBbbChannels.isEmpty();
-        sec.addView(makeSectionHeader(
-                "BBB 27 · Câmeras 24h",
-                unlocked ? "AO VIVO" : "EM BREVE",
-                "Sobre ›",
-                v -> showBbb27ComingSoonSheet(BBB27_CAMS[0])
-        ));
-
-        LinearLayout row = new LinearLayout(this);
-        for (int i = 0; i < BBB27_CAMS.length; i++) {
-            final BbbCamSpec cam = BBB27_CAMS[i];
-            final ChannelGrouper.GroupedChannel realCam = (i < realBbbChannels.size()) ? realBbbChannels.get(i) : null;
-
-            FrameLayout card = new FrameLayout(this);
-            card.setBackground(roundBg(C_CARD, 16, Color.parseColor("#2EFFFFFF"), 1));
-            if (Build.VERSION.SDK_INT >= 21) card.setClipToOutline(true);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(236), dp(136));
-            clp.rightMargin = dp(12);
-            card.setLayoutParams(clp);
-
-            // Arte real da câmera
-            ImageView artIv = new ImageView(this);
-            artIv.setImageResource(cam.artworkRes);
-            artIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            artIv.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            card.addView(artIv);
-
-            // Scrim elegante para leitura
-            View scrim = new View(this);
-            scrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
-                    Color.parseColor("#55000000"),
-                    Color.parseColor("#18000000"),
-                    Color.parseColor("#DF06070B")
-            }));
-            scrim.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            card.addView(scrim);
-
-            // Selo CAM 01
-            TextView codePill = new TextView(this);
-            codePill.setText(cam.code);
-            codePill.setTextColor(C_WHITE);
-            codePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-            codePill.setTypeface(null, Typeface.BOLD);
-            codePill.setPadding(dp(8), dp(3), dp(8), dp(3));
-            codePill.setBackground(roundBg(Color.parseColor("#B30B0C12"), 10, Color.parseColor("#35FFFFFF"), 1));
-            FrameLayout.LayoutParams cpLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-            cpLp.setMargins(dp(10), dp(10), 0, 0);
-            codePill.setLayoutParams(cpLp);
-            card.addView(codePill);
-
-            // Cadeado / Ao vivo
-            LinearLayout statePill = new LinearLayout(this);
-            statePill.setOrientation(LinearLayout.HORIZONTAL);
-            statePill.setGravity(Gravity.CENTER_VERTICAL);
-            statePill.setPadding(dp(8), dp(3), dp(8), dp(3));
-            statePill.setBackground(roundBg(
-                    Color.parseColor("#B30B0C12"), 10,
-                    realCam != null ? C_LIVE_STROKE : C_GOLD_STROKE, 1));
-            FrameLayout.LayoutParams stLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-            stLp.setMargins(0, dp(10), dp(10), 0);
-            statePill.setLayoutParams(stLp);
-
-            if (realCam == null) {
-                ImageView lockIv = new ImageView(this);
-                lockIv.setImageResource(R.drawable.ic_lock_minimal);
-                lockIv.setColorFilter(C_GOLD, PorterDuff.Mode.SRC_IN);
-                LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(dp(11), dp(11));
-                lLp.rightMargin = dp(4);
-                lockIv.setLayoutParams(lLp);
-                statePill.addView(lockIv);
-            }
-
-            TextView stTv = new TextView(this);
-            stTv.setText(realCam != null ? "● AO VIVO" : "Em breve");
-            stTv.setTextColor(realCam != null ? Color.parseColor("#FCA5A5") : C_GOLD);
-            stTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-            stTv.setTypeface(null, Typeface.BOLD);
-            statePill.addView(stTv);
-            card.addView(statePill);
-
-            // Título + descrição na base
-            LinearLayout bottom = new LinearLayout(this);
-            bottom.setOrientation(LinearLayout.VERTICAL);
-            bottom.setPadding(dp(12), 0, dp(12), dp(10));
-            bottom.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-            TextView tTv = new TextView(this);
-            tTv.setText(cam.title);
-            tTv.setTextColor(C_WHITE);
-            tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            tTv.setTypeface(null, Typeface.BOLD);
-            tTv.setMaxLines(1);
-            tTv.setEllipsize(TextUtils.TruncateAt.END);
-            bottom.addView(tTv);
-
-            TextView sTv = new TextView(this);
-            sTv.setText(cam.subtitle);
-            sTv.setTextColor(Color.parseColor("#CBD5E1"));
-            sTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            sTv.setMaxLines(1);
-            sTv.setEllipsize(TextUtils.TruncateAt.END);
-            bottom.addView(sTv);
-
-            card.addView(bottom);
-
-            card.setOnClickListener(v -> {
-                if (realCam != null) {
-                    playGroupedChannel(realCam);
-                } else {
-                    showBbb27ComingSoonSheet(cam);
-                }
-            });
-            attachPressScale(card, 0.96f);
-            row.addView(card);
-        }
-
-        sec.addView(makeHScrollRow(row));
-        return sec;
-    }
-
-    // =========================================================================
-    // SEÇÃO 2: CONTINUAR NA TV (Compacto, só aparece se houver histórico/favoritos)
-    // =========================================================================
-
-    private View buildRecentAndFavRail() {
-        LinearLayout sec = new LinearLayout(this);
-        sec.setOrientation(LinearLayout.VERTICAL);
-        sec.addView(makeSectionHeader("Continuar na TV", null, null, null));
+        sec.addView(makeRailHeader("Continuar na TV", null, null));
 
         List<CatalogDb.Item> merged = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -1378,12 +1182,12 @@ public class LiveTvHubActivity extends AppCompatActivity {
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
             card.setPadding(dp(10), dp(10), dp(14), dp(10));
-            card.setBackground(rippleCard(C_CARD, 14, C_STROKE, 1));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(198), dp(62));
+            card.setBackground(rippleCard(C_CARD, 12, C_STROKE, 1));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(206), dp(64));
             lp.rightMargin = dp(10);
             card.setLayoutParams(lp);
 
-            card.addView(makeLogoBadge(it.logo, it.name, 40, C_GOLD));
+            card.addView(makeNetworkEmblem(it.logo, it.name, 44));
 
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
@@ -1392,7 +1196,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
             col.setLayoutParams(clp);
 
             TextView name = new TextView(this);
-            name.setText(it.name);
+            name.setText(cleanChannelLabel(it.name));
             name.setTextColor(C_WHITE);
             name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             name.setTypeface(null, Typeface.BOLD);
@@ -1420,159 +1224,131 @@ public class LiveTvHubActivity extends AppCompatActivity {
     }
 
     // =========================================================================
-    // SEÇÃO 3: EXPLORAR POR UNIVERSO (Grade 2 colunas com 6 artes exclusivas)
+    // FILEIRA: BBB 27 · CÂMERAS 24H (Fotos reais da casa, visual editorial limpo)
     // =========================================================================
 
-    private View buildUniversesGrid() {
+    private View buildBbb27Rail() {
         LinearLayout sec = new LinearLayout(this);
         sec.setOrientation(LinearLayout.VERTICAL);
-        sec.addView(makeSectionHeader("Explorar por Universo", null, null, null));
+        sec.addView(makeRailHeader("BBB 27 · Câmeras 24h", "Sobre ›", v -> showBbb27ComingSoonSheet(BBB27_CAMS[0])));
 
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        grid.setPadding(dp(16), 0, dp(16), dp(4));
+        LinearLayout row = new LinearLayout(this);
+        for (int i = 0; i < BBB27_CAMS.length; i++) {
+            final BbbCamSpec cam = BBB27_CAMS[i];
+            final ChannelGrouper.GroupedChannel realCam = (i < realBbbChannels.size()) ? realBbbChannels.get(i) : null;
 
-        for (int i = 0; i < UNIVERSES.length; i += 2) {
-            LinearLayout pair = new LinearLayout(this);
-            pair.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            plp.bottomMargin = dp(10);
-            pair.setLayoutParams(plp);
+            FrameLayout card = new FrameLayout(this);
+            card.setBackground(roundBg(C_CARD, 14, C_STROKE, 1));
+            if (Build.VERSION.SDK_INT >= 21) card.setClipToOutline(true);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(248), dp(138));
+            clp.rightMargin = dp(12);
+            card.setLayoutParams(clp);
 
-            pair.addView(makeUniverseCard(UNIVERSES[i], true));
-            if (i + 1 < UNIVERSES.length) {
-                pair.addView(makeUniverseCard(UNIVERSES[i + 1], false));
-            } else {
-                View empty = new View(this);
-                empty.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
-                pair.addView(empty);
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(cam.photoRes);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            card.addView(iv);
+
+            View scrim = new View(this);
+            scrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
+                    Color.parseColor("#18000000"),
+                    Color.parseColor("#44000000"),
+                    Color.parseColor("#EB050609")
+            }));
+            scrim.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            card.addView(scrim);
+
+            // Base limpa (sem bolhas espalhadas nos 4 cantos!)
+            LinearLayout bottom = new LinearLayout(this);
+            bottom.setOrientation(LinearLayout.VERTICAL);
+            bottom.setPadding(dp(12), 0, dp(12), dp(10));
+            bottom.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+            LinearLayout stateRow = new LinearLayout(this);
+            stateRow.setOrientation(LinearLayout.HORIZONTAL);
+            stateRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            if (realCam == null) {
+                ImageView lock = new ImageView(this);
+                lock.setImageResource(R.drawable.ic_lock_minimal);
+                lock.setColorFilter(C_GOLD, PorterDuff.Mode.SRC_IN);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(11), dp(11));
+                llp.rightMargin = dp(4);
+                lock.setLayoutParams(llp);
+                stateRow.addView(lock);
             }
-            grid.addView(pair);
+
+            TextView st = new TextView(this);
+            st.setText(realCam != null ? "AO VIVO" : "EM BREVE");
+            st.setTextColor(realCam != null ? Color.parseColor("#F87171") : C_GOLD);
+            st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+            st.setTypeface(null, Typeface.BOLD);
+            st.setLetterSpacing(0.08f);
+            stateRow.addView(st);
+            bottom.addView(stateRow);
+
+            TextView title = new TextView(this);
+            title.setText(cam.title);
+            title.setTextColor(C_WHITE);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            title.setTypeface(null, Typeface.BOLD);
+            title.setMaxLines(1);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            bottom.addView(title);
+
+            TextView sub = new TextView(this);
+            sub.setText(cam.subtitle);
+            sub.setTextColor(Color.parseColor("#CBD5E1"));
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            sub.setMaxLines(1);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            bottom.addView(sub);
+
+            card.addView(bottom);
+
+            card.setOnClickListener(v -> {
+                if (realCam != null) playGroupedChannel(realCam);
+                else showBbb27ComingSoonSheet(cam);
+            });
+            attachPressScale(card, 0.97f);
+            row.addView(card);
         }
 
-        sec.addView(grid);
+        sec.addView(makeHScrollRow(row));
         return sec;
     }
 
-    private View makeUniverseCard(UniverseSpec spec, boolean isLeft) {
-        List<ChannelGrouper.GroupedChannel> list = buckets.get(spec.key);
-        int count = list == null ? 0 : list.size();
-
-        FrameLayout card = new FrameLayout(this);
-        card.setBackground(roundBg(C_CARD, 16, Color.parseColor("#28FFFFFF"), 1));
-        if (Build.VERSION.SDK_INT >= 21) card.setClipToOutline(true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(112), 1f);
-        if (isLeft) lp.rightMargin = dp(10);
-        card.setLayoutParams(lp);
-
-        // Arte exclusiva do universo
-        ImageView art = new ImageView(this);
-        art.setImageResource(spec.artworkRes);
-        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        art.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        card.addView(art);
-
-        // Scrim cinematográfico
-        View scrim = new View(this);
-        scrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
-                Color.parseColor("#33000000"),
-                Color.parseColor("#6605060A"),
-                Color.parseColor("#E805060A")
-        }));
-        scrim.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        card.addView(scrim);
-
-        // Contador discreto no topo direito
-        if (count > 0) {
-            TextView cnt = new TextView(this);
-            cnt.setText(String.valueOf(count));
-            cnt.setTextColor(C_WHITE);
-            cnt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-            cnt.setTypeface(null, Typeface.BOLD);
-            cnt.setPadding(dp(7), dp(2), dp(7), dp(2));
-            cnt.setBackground(roundBg(Color.parseColor("#99000000"), 10, Color.parseColor("#33FFFFFF"), 1));
-            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-            clp.setMargins(0, dp(9), dp(9), 0);
-            cnt.setLayoutParams(clp);
-            card.addView(cnt);
-        }
-
-        // Texto na base com linha de cor sutil
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setPadding(dp(12), 0, dp(12), dp(10));
-        bottom.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-        View accentBar = new View(this);
-        accentBar.setBackground(roundBg(spec.accentColor, 2, 0, 0));
-        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(dp(20), dp(3));
-        abLp.bottomMargin = dp(5);
-        accentBar.setLayoutParams(abLp);
-        bottom.addView(accentBar);
-
-        TextView title = new TextView(this);
-        title.setText(spec.title);
-        title.setTextColor(C_WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        title.setTypeface(null, Typeface.BOLD);
-        title.setMaxLines(1);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        bottom.addView(title);
-
-        TextView sub = new TextView(this);
-        sub.setText(spec.subtitle);
-        sub.setTextColor(Color.parseColor("#CBD5E1"));
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        sub.setMaxLines(1);
-        sub.setEllipsize(TextUtils.TruncateAt.END);
-        bottom.addView(sub);
-
-        card.addView(bottom);
-
-        card.setOnClickListener(v -> {
-            if ("esportes".equals(spec.key) && (list == null || list.isEmpty())) {
-                startActivity(new Intent(this, SportsHubActivity.class));
-            } else {
-                showCategorySheet(spec.title, list != null ? list : new ArrayList<>(), spec.artworkRes);
-            }
-        });
-        attachPressScale(card, 0.96f);
-        return card;
-    }
-
     // =========================================================================
-    // SEÇÃO 4: AGORA NO AR · DESTAQUES (1 única fileira curada, limpa e com EPG)
+    // FILEIRA WIDE COM EPG + PROGRESSO (TV Aberta, Jogos & Lutas, Notícias)
     // =========================================================================
 
-    private View buildNowPlayingRail(List<ChannelGrouper.GroupedChannel> list) {
+    private View buildLiveProgressRail(String title, List<ChannelGrouper.GroupedChannel> list,
+                                       String customAction, View.OnClickListener customClick) {
         LinearLayout sec = new LinearLayout(this);
         sec.setOrientation(LinearLayout.VERTICAL);
-        sec.addView(makeSectionHeader(
-                "Agora no Ar · Destaques",
-                "EPG",
-                "Ver todos ›",
-                v -> showCategorySheet("Todos os Canais ao Vivo", allGrouped, R.drawable.art_live_tv_aberta)
-        ));
+        String actionTxt = customAction != null ? customAction : "Ver todos ›";
+        View.OnClickListener click = customClick != null ? customClick
+                : v -> showCategorySheet(title, list);
+        sec.addView(makeRailHeader(title, actionTxt, click));
 
         LinearLayout row = new LinearLayout(this);
-        int limit = Math.min(12, list.size());
+        int limit = Math.min(14, list.size());
         for (int i = 0; i < limit; i++) {
-            row.addView(buildEpgChannelCard(list.get(i), dp(244)));
+            row.addView(buildEpgCard(list.get(i), dp(246)));
         }
         sec.addView(makeHScrollRow(row));
         return sec;
     }
 
-    private View buildEpgChannelCard(ChannelGrouper.GroupedChannel gc, int widthPx) {
+    private View buildEpgCard(ChannelGrouper.GroupedChannel gc, int widthPx) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(12), dp(12), dp(12), dp(12));
-        card.setBackground(rippleCard(C_CARD, 16, C_STROKE, 1));
+        card.setBackground(rippleCard(C_CARD, 14, C_STROKE, 1));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(10);
         card.setLayoutParams(lp);
@@ -1581,16 +1357,16 @@ public class LiveTvHubActivity extends AppCompatActivity {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
 
-        top.addView(makeLogoBadge(gcLogo(gc), gc.displayName, 44, C_GOLD));
+        top.addView(makeNetworkEmblem(gcLogo(gc), gc.displayName, 44));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        clp.leftMargin = dp(10);
+        clp.leftMargin = dp(11);
         col.setLayoutParams(clp);
 
         TextView name = new TextView(this);
-        name.setText(gc.displayName);
+        name.setText(cleanChannelLabel(gc.displayName));
         name.setTextColor(C_WHITE);
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         name.setTypeface(null, Typeface.BOLD);
@@ -1600,7 +1376,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         EpgHelper.NowInfo epg = EpgHelper.getNowInfo(gc.displayName);
         TextView nowTv = new TextView(this);
-        nowTv.setText(epg != null && !TextUtils.isEmpty(epg.title) ? epg.title : "Transmissão ao vivo");
+        nowTv.setText(epg != null && !TextUtils.isEmpty(epg.title) ? epg.title : "Ao vivo");
         nowTv.setTextColor(C_MUTED);
         nowTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         nowTv.setMaxLines(1);
@@ -1608,44 +1384,36 @@ public class LiveTvHubActivity extends AppCompatActivity {
         col.addView(nowTv);
 
         top.addView(col);
-
-        View dot = new View(this);
-        dot.setBackground(roundBg(C_LIVE, 4, 0, 0));
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(6), dp(6));
-        dlp.leftMargin = dp(6);
-        dot.setLayoutParams(dlp);
-        top.addView(dot);
-
         card.addView(top);
 
-        // Barra de progresso real do EPG
-        FrameLayout barTrack = new FrameLayout(this);
-        barTrack.setBackground(roundBg(Color.parseColor("#24FFFFFF"), 3, 0, 0));
-        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
-        btLp.topMargin = dp(10);
-        barTrack.setLayoutParams(btLp);
+        // Barra fina de progresso do programa
+        FrameLayout track = new FrameLayout(this);
+        track.setBackground(roundBg(Color.parseColor("#22FFFFFF"), 2, 0, 0));
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2));
+        tLp.topMargin = dp(10);
+        track.setLayoutParams(tLp);
 
-        int pct = (epg != null && epg.progressPct > 0) ? Math.min(100, epg.progressPct) : 30;
-        View barFill = new View(this);
-        barFill.setBackground(roundBg(C_GOLD, 3, 0, 0));
+        int pct = (epg != null && epg.progressPct > 0) ? Math.min(100, epg.progressPct) : 35;
+        View fill = new View(this);
+        fill.setBackground(roundBg(C_GOLD, 2, 0, 0));
         int fillW = Math.max(dp(12), (int) ((widthPx - dp(24)) * (pct / 100f)));
-        barFill.setLayoutParams(new FrameLayout.LayoutParams(fillW, ViewGroup.LayoutParams.MATCH_PARENT));
-        barTrack.addView(barFill);
-        card.addView(barTrack);
+        fill.setLayoutParams(new FrameLayout.LayoutParams(fillW, ViewGroup.LayoutParams.MATCH_PARENT));
+        track.addView(fill);
+        card.addView(track);
 
         if (epg != null && !TextUtils.isEmpty(epg.nextTitle)) {
-            TextView nextTv = new TextView(this);
-            nextTv.setText("A seguir: " + epg.nextTitle);
-            nextTv.setTextColor(C_DIM);
-            nextTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            nextTv.setMaxLines(1);
-            nextTv.setEllipsize(TextUtils.TruncateAt.END);
+            TextView next = new TextView(this);
+            next.setText("A seguir: " + epg.nextTitle);
+            next.setTextColor(C_DIM);
+            next.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            next.setMaxLines(1);
+            next.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nLp.topMargin = dp(6);
-            nextTv.setLayoutParams(nLp);
-            card.addView(nextTv);
+            nLp.topMargin = dp(5);
+            next.setLayoutParams(nLp);
+            card.addView(next);
         }
 
         card.setOnClickListener(v -> playGroupedChannel(gc));
@@ -1654,66 +1422,317 @@ public class LiveTvHubActivity extends AppCompatActivity {
     }
 
     // =========================================================================
-    // SEÇÃO 5: RODAPÉ DISCRETO PARA TODAS AS CATEGORIAS DA LISTA
+    // FILEIRA PÔSTER VERTICAL (Filmes & Séries na TV)
     // =========================================================================
 
-    private View buildAllRawCategoriesFooter() {
+    private View buildCinemaPosterRail(String title, List<ChannelGrouper.GroupedChannel> list) {
+        LinearLayout sec = new LinearLayout(this);
+        sec.setOrientation(LinearLayout.VERTICAL);
+        sec.addView(makeRailHeader(title, "Ver todos ›", v -> showCategorySheet(title, list)));
+
+        LinearLayout row = new LinearLayout(this);
+        int limit = Math.min(16, list.size());
+        for (int i = 0; i < limit; i++) {
+            final ChannelGrouper.GroupedChannel gc = list.get(i);
+            int brand = pickBrandColor(gc.displayName);
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable bg = ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
+                    adjustAlpha(brand, 0.42f), C_CARD
+            });
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(dp(1), C_STROKE);
+            card.setBackground(bg);
+            card.setPadding(dp(12), dp(14), dp(12), dp(12));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(136), dp(164));
+            lp.rightMargin = dp(10);
+            card.setLayoutParams(lp);
+
+            View emblem = makeNetworkEmblem(gcLogo(gc), gc.displayName, 54);
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(54), dp(54));
+            elp.gravity = Gravity.CENTER_HORIZONTAL;
+            elp.topMargin = dp(6);
+            elp.bottomMargin = dp(12);
+            emblem.setLayoutParams(elp);
+            card.addView(emblem);
+
+            View sp = new View(this);
+            sp.setLayoutParams(new LinearLayout.LayoutParams(1, 0, 1f));
+            card.addView(sp);
+
+            TextView name = new TextView(this);
+            name.setText(cleanChannelLabel(gc.displayName));
+            name.setTextColor(C_WHITE);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            name.setTypeface(null, Typeface.BOLD);
+            name.setGravity(Gravity.CENTER);
+            name.setMaxLines(1);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(name);
+
+            EpgHelper.NowInfo epg = EpgHelper.getNowInfo(gc.displayName);
+            TextView sub = new TextView(this);
+            sub.setText(epg != null && !TextUtils.isEmpty(epg.title) ? epg.title : "Filme ao vivo");
+            sub.setTextColor(C_MUTED);
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            sub.setGravity(Gravity.CENTER);
+            sub.setMaxLines(2);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = dp(2);
+            sub.setLayoutParams(slp);
+            card.addView(sub);
+
+            card.setOnClickListener(v -> playGroupedChannel(gc));
+            attachPressScale(card, 0.96f);
+            row.addView(card);
+        }
+
+        sec.addView(makeHScrollRow(row));
+        return sec;
+    }
+
+    // =========================================================================
+    // FILEIRA COMPACTA (Infantil & Documentários)
+    // =========================================================================
+
+    private View buildCompactRail(String title, List<ChannelGrouper.GroupedChannel> list) {
+        LinearLayout sec = new LinearLayout(this);
+        sec.setOrientation(LinearLayout.VERTICAL);
+        sec.addView(makeRailHeader(title, "Ver todos ›", v -> showCategorySheet(title, list)));
+
+        LinearLayout row = new LinearLayout(this);
+        int limit = Math.min(14, list.size());
+        for (int i = 0; i < limit; i++) {
+            final ChannelGrouper.GroupedChannel gc = list.get(i);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            card.setPadding(dp(10), dp(12), dp(10), dp(10));
+            card.setBackground(rippleCard(C_CARD, 14, C_STROKE, 1));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(124), dp(116));
+            lp.rightMargin = dp(10);
+            card.setLayoutParams(lp);
+
+            View emblem = makeNetworkEmblem(gcLogo(gc), gc.displayName, 46);
+            card.addView(emblem);
+
+            TextView name = new TextView(this);
+            name.setText(cleanChannelLabel(gc.displayName));
+            name.setTextColor(C_WHITE);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            name.setTypeface(null, Typeface.BOLD);
+            name.setGravity(Gravity.CENTER);
+            name.setMaxLines(1);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.topMargin = dp(8);
+            name.setLayoutParams(nlp);
+            card.addView(name);
+
+            EpgHelper.NowInfo epg = EpgHelper.getNowInfo(gc.displayName);
+            TextView sub = new TextView(this);
+            sub.setText(epg != null && !TextUtils.isEmpty(epg.title) ? epg.title : "Ao vivo");
+            sub.setTextColor(C_DIM);
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+            sub.setGravity(Gravity.CENTER);
+            sub.setMaxLines(1);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(sub);
+
+            card.setOnClickListener(v -> playGroupedChannel(gc));
+            attachPressScale(card, 0.96f);
+            row.addView(card);
+        }
+
+        sec.addView(makeHScrollRow(row));
+        return sec;
+    }
+
+    private View buildFooterAllCategories() {
         LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(dp(16), dp(18), dp(16), dp(8));
+        wrap.setOrientation(LinearLayout.HORIZONTAL);
+        wrap.setGravity(Gravity.CENTER_VERTICAL);
+        wrap.setPadding(dp(18), dp(24), dp(18), dp(8));
 
-        LinearLayout btn = new LinearLayout(this);
-        btn.setOrientation(LinearLayout.HORIZONTAL);
-        btn.setGravity(Gravity.CENTER_VERTICAL);
-        btn.setPadding(dp(16), dp(14), dp(16), dp(14));
-        btn.setBackground(rippleCard(C_SURFACE, 14, C_STROKE, 1));
-
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView t = new TextView(this);
-        t.setText("Todas as categorias da lista");
-        t.setTextColor(C_WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        t.setTypeface(null, Typeface.BOLD);
-        col.addView(t);
-
-        TextView s = new TextView(this);
-        s.setText(rawCategories.size() + " grupos · " + allGrouped.size() + " canais disponíveis");
-        s.setTextColor(C_MUTED);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        col.addView(s);
-
-        btn.addView(col);
-
-        TextView chev = new TextView(this);
-        chev.setText("Abrir ›");
-        chev.setTextColor(C_GOLD);
-        chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        chev.setTypeface(null, Typeface.BOLD);
-        btn.addView(chev);
-
-        btn.setOnClickListener(v -> showRawCategoriesDirectorySheet());
-        attachPressScale(btn, 0.98f);
+        TextView btn = new TextView(this);
+        btn.setText("Explorar todas as " + rawCategories.size() + " categorias da lista  ›");
+        btn.setTextColor(C_MUTED);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        btn.setTypeface(null, Typeface.BOLD);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(dp(16), dp(13), dp(16), dp(13));
+        btn.setBackground(rippleCard(C_SURFACE, 12, C_STROKE, 1));
+        btn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        btn.setOnClickListener(v -> showRawCategoriesSheet());
         wrap.addView(btn);
         return wrap;
     }
 
     // =========================================================================
-    // BUSCA INSTANTÂNEA (Principal fluxo do usuário)
+    // EMBLEMA DE EMISSORA GARANTIDO (NUNCA MAIS QUADRADO PRETO VAZIO!)
     // =========================================================================
 
-    private void renderSearchQuery(String raw) {
+    /**
+     * Renderiza sempre o emblema tipográfico colorido da rede por baixo e carrega
+     * o logo HTTP por cima via callback: se a URL falhar ou demorar, o emblema limpo
+     * da emissora permanece visível com 100% de nitidez.
+     */
+    private View makeNetworkEmblem(String logoUrl, String channelName, int sizeDp) {
+        FrameLayout box = new FrameLayout(this);
+        int brandColor = pickBrandColor(channelName);
+        GradientDrawable bg = ditheredGrad(GradientDrawable.Orientation.TL_BR, new int[] {
+                brandColor, Color.parseColor("#13151C")
+        });
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
+        box.setBackground(bg);
+        box.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+
+        // Camada 1 (sempre visível como fallback imediato): marca tipográfica curta da rede
+        TextView brandTv = new TextView(this);
+        brandTv.setText(shortBrandMark(channelName));
+        brandTv.setTextColor(C_WHITE);
+        brandTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp >= 50 ? 11 : 9.5f);
+        brandTv.setTypeface(null, Typeface.BOLD);
+        brandTv.setGravity(Gravity.CENTER);
+        brandTv.setPadding(dp(3), dp(2), dp(3), dp(2));
+        brandTv.setMaxLines(2);
+        brandTv.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        box.addView(brandTv);
+
+        // Camada 2: Logo real carregado via callback (só aparece se bmp != null!)
+        if (!TextUtils.isEmpty(logoUrl) && logoUrl.trim().startsWith("http")) {
+            final ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setPadding(dp(5), dp(5), dp(5), dp(5));
+            iv.setVisibility(View.INVISIBLE);
+            iv.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            box.addView(iv);
+
+            final String reqUrl = logoUrl.trim();
+            iv.setTag(reqUrl);
+            ImageLoader.get(this).loadHeroWithCallback(reqUrl, bmp -> {
+                if (isDestroyedFlag) return;
+                if (bmp != null && !bmp.isRecycled() && reqUrl.equals(iv.getTag())) {
+                    iv.setImageBitmap(bmp);
+                    iv.setAlpha(0f);
+                    iv.setVisibility(View.VISIBLE);
+                    iv.animate().alpha(1f).setDuration(180).start();
+                    brandTv.setVisibility(View.GONE);
+                    // Fundo neutro suave para logos PNG/JPG
+                    box.setBackground(roundBg(Color.parseColor("#1A1D26"), 10, Color.parseColor("#22FFFFFF"), 1));
+                }
+            });
+        }
+        return box;
+    }
+
+    private static int pickBrandColor(String raw) {
+        String n = norm(raw);
+        if (n.contains("globonews")) return Color.parseColor("#8B1A24");
+        if (n.contains("globo")) return Color.parseColor("#1D4ED8");
+        if (n.contains("sportv")) return Color.parseColor("#166534");
+        if (n.contains("premiere")) return Color.parseColor("#15803D");
+        if (n.contains("espn")) return Color.parseColor("#B91C1C");
+        if (n.contains("caze")) return Color.parseColor("#B45309");
+        if (n.contains("combate") || n.contains("ufc")) return Color.parseColor("#991B1B");
+        if (n.contains("hbo")) return Color.parseColor("#4C1D95");
+        if (n.contains("telecine") || n.contains("tc ")) return Color.parseColor("#9F1239");
+        if (n.contains("tnt")) return Color.parseColor("#6D28D9");
+        if (n.contains("cnn") || n.contains("jovem pan")) return Color.parseColor("#991B1B");
+        if (n.contains("sbt")) return Color.parseColor("#1E40AF");
+        if (n.contains("record")) return Color.parseColor("#0369A1");
+        if (n.contains("band")) return Color.parseColor("#0F766E");
+        if (n.contains("discovery") || n.contains("animal")) return Color.parseColor("#0F766E");
+        if (n.contains("nat geo") || n.contains("national")) return Color.parseColor("#A16207");
+        if (n.contains("cartoon") || n.contains("gloob") || n.contains("disney")) return Color.parseColor("#7E22CE");
+        int[] palette = new int[] {
+                Color.parseColor("#1E3A5F"), Color.parseColor("#3B1D5E"),
+                Color.parseColor("#1B4332"), Color.parseColor("#5C1922"),
+                Color.parseColor("#4A2511")
+        };
+        return palette[Math.abs(n.hashCode()) % palette.length];
+    }
+
+    private static String shortBrandMark(String raw) {
+        String n = norm(raw);
+        if (n.contains("globonews")) return "GNEWS";
+        if (n.contains("globo")) return "GLOBO";
+        if (n.contains("sportv")) return "SPORTV";
+        if (n.contains("premiere")) return "PREM";
+        if (n.contains("espn")) return "ESPN";
+        if (n.contains("caze")) return "CAZÉ";
+        if (n.contains("combate")) return "COMB";
+        if (n.contains("hbo")) return "HBO";
+        if (n.contains("telecine") || n.contains("tc ")) return "TC";
+        if (n.contains("megapix")) return "MPIX";
+        if (n.contains("tnt")) return "TNT";
+        if (n.contains("cnn")) return "CNN";
+        if (n.contains("jovem pan")) return "JP";
+        if (n.contains("sbt")) return "SBT";
+        if (n.contains("record")) return "REC";
+        if (n.contains("band")) return "BAND";
+        if (n.contains("discovery")) return "DISC";
+        if (n.contains("cartoon")) return "CN";
+        if (n.contains("gloob")) return "GLOOB";
+        if (n.contains("disney")) return "DISNEY";
+        String clean = (raw == null ? "TV" : raw).replaceAll("[^A-Za-z0-9 ]", " ").trim();
+        if (clean.length() <= 5) return clean.toUpperCase(Locale.ROOT);
+        String[] parts = clean.split("\\s+");
+        if (parts[0].length() <= 5) return parts[0].toUpperCase(Locale.ROOT);
+        return clean.substring(0, 4).toUpperCase(Locale.ROOT);
+    }
+
+    private static String cleanChannelLabel(String raw) {
+        if (TextUtils.isEmpty(raw)) return "Canal";
+        String c = raw.replaceAll("(?i)\\b(fhd|uhd|4k|hd|sd|h265|hevc)\\b", "").replaceAll("\\s+", " ").trim();
+        return c.isEmpty() ? raw : c;
+    }
+
+    private static int adjustAlpha(int color, float factor) {
+        int alpha = Math.round(255 * factor);
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    // =========================================================================
+    // BUSCA INTELIGENTE (Histórico + Favoritos + Todas as afiliadas e EPG)
+    // =========================================================================
+
+    private void renderSearchContent(String raw) {
+        searchResultsList.removeAllViews();
         String q = norm(raw);
+
         if (TextUtils.isEmpty(q)) {
-            searchResultsContainer.setVisibility(View.GONE);
-            contentContainer.setVisibility(View.VISIBLE);
+            if (!recentItems.isEmpty()) {
+                addSearchSectionTitle("Assistidos recentemente");
+                for (int i = 0; i < Math.min(6, recentItems.size()); i++) {
+                    searchResultsList.addView(makeRawItemSearchRow(recentItems.get(i)));
+                }
+            }
+            if (!favItems.isEmpty()) {
+                addSearchSectionTitle("Seus favoritos");
+                for (int i = 0; i < Math.min(8, favItems.size()); i++) {
+                    searchResultsList.addView(makeRawItemSearchRow(favItems.get(i)));
+                }
+            }
+            if (recentItems.isEmpty() && favItems.isEmpty()) {
+                TextView hint = new TextView(this);
+                hint.setText("Digite o nome de qualquer canal, jogo ou programa.\nEx.: Globo, SporTV, Premiere, HBO, Telecine, CNN...");
+                hint.setTextColor(C_MUTED);
+                hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                hint.setLineSpacing(0f, 1.3f);
+                hint.setPadding(dp(4), dp(18), dp(4), dp(18));
+                searchResultsList.addView(hint);
+            }
             return;
         }
-        contentContainer.setVisibility(View.GONE);
-        searchResultsContainer.setVisibility(View.VISIBLE);
-        searchResultsContainer.removeAllViews();
 
         List<ChannelGrouper.GroupedChannel> matches = new ArrayList<>();
         for (ChannelGrouper.GroupedChannel gc : allGrouped) {
@@ -1721,398 +1740,91 @@ public class LiveTvHubActivity extends AppCompatActivity {
                 matches.add(gc);
             } else {
                 EpgHelper.NowInfo epg = EpgHelper.getNowInfo(gc.displayName);
-                if (epg != null && norm(epg.title).contains(q)) {
-                    matches.add(gc);
-                }
+                if (epg != null && norm(epg.title).contains(q)) matches.add(gc);
             }
             if (matches.size() >= 80) break;
         }
 
-        // Ordena resultados com match exato/início + logo válido no topo
         Collections.sort(matches, (a, b) -> {
-            boolean aStarts = norm(a.displayName).startsWith(q);
-            boolean bStarts = norm(b.displayName).startsWith(q);
-            if (aStarts != bStarts) return aStarts ? -1 : 1;
+            boolean as = norm(a.displayName).startsWith(q);
+            boolean bs = norm(b.displayName).startsWith(q);
+            if (as != bs) return as ? -1 : 1;
             return Integer.compare(scoreChannel(b), scoreChannel(a));
         });
 
-        TextView hdr = new TextView(this);
-        hdr.setText(matches.isEmpty()
-                ? "Nenhum canal encontrado para \"" + raw.trim() + "\""
-                : matches.size() + (matches.size() == 1 ? " canal encontrado" : " canais encontrados"));
-        hdr.setTextColor(C_MUTED);
-        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        hdr.setPadding(dp(2), dp(2), dp(2), dp(12));
-        searchResultsContainer.addView(hdr);
+        addSearchSectionTitle(matches.isEmpty()
+                ? "Nenhum resultado para \"" + raw.trim() + "\""
+                : matches.size() + (matches.size() == 1 ? " canal" : " canais"));
 
         for (ChannelGrouper.GroupedChannel gc : matches) {
-            searchResultsContainer.addView(makeChannelListRow(gc, null));
+            searchResultsList.addView(makeChannelListRow(gc, null));
         }
     }
 
-    // =========================================================================
-    // MODAIS OLED (BBB 27 Em breve, Universo e Diretório de Categorias)
-    // =========================================================================
-
-    private void showBbb27ComingSoonSheet(BbbCamSpec cam) {
-        Dialog dlg = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
-        Window w = dlg.getWindow();
-        if (w != null) {
-            w.setGravity(Gravity.BOTTOM);
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setDimAmount(0.78f);
-        }
-
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackground(roundBg(Color.parseColor("#0F1016"), 24, Color.parseColor("#2CFFFFFF"), 1));
-        sheet.setPadding(dp(20), dp(12), dp(20), dp(24));
-
-        View handle = new View(this);
-        handle.setBackground(roundBg(Color.parseColor("#44FFFFFF"), 3, 0, 0));
-        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(42), dp(4));
-        hLp.gravity = Gravity.CENTER_HORIZONTAL;
-        hLp.bottomMargin = dp(14);
-        handle.setLayoutParams(hLp);
-        sheet.addView(handle);
-
-        // Banner real da câmera no topo do modal
-        FrameLayout banner = new FrameLayout(this);
-        banner.setBackground(roundBg(C_CARD, 16, C_GOLD_STROKE, 1));
-        if (Build.VERSION.SDK_INT >= 21) banner.setClipToOutline(true);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(148));
-        bLp.bottomMargin = dp(14);
-        banner.setLayoutParams(bLp);
-
-        ImageView art = new ImageView(this);
-        art.setImageResource(cam != null ? cam.artworkRes : R.drawable.art_hero_bbb27);
-        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        art.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        banner.addView(art);
-
-        View scrim = new View(this);
-        scrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
-                Color.parseColor("#33000000"), Color.parseColor("#CC06070B")
-        }));
-        scrim.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        banner.addView(scrim);
-
-        TextView pill = new TextView(this);
-        pill.setText((cam != null ? cam.code + " · " : "") + "EM BREVE");
-        pill.setTextColor(C_GOLD);
-        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        pill.setTypeface(null, Typeface.BOLD);
-        pill.setPadding(dp(10), dp(4), dp(10), dp(4));
-        pill.setBackground(roundBg(Color.parseColor("#CC0A0B10"), 12, C_GOLD_STROKE, 1));
-        FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
-        pLp.setMargins(dp(12), 0, 0, dp(12));
-        pill.setLayoutParams(pLp);
-        banner.addView(pill);
-
-        sheet.addView(banner);
-
-        TextView title = new TextView(this);
-        title.setText(cam != null ? "BBB 27 · " + cam.title : "BBB 27 · Câmeras 24h");
-        title.setTextColor(C_WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        title.setTypeface(null, Typeface.BOLD);
-        sheet.addView(title);
-
-        TextView desc = new TextView(this);
-        desc.setText("As câmeras ao vivo 24h do BBB 27 serão liberadas automaticamente aqui assim que a temporada estrear. Nenhuma atualização manual será necessária.");
-        desc.setTextColor(C_MUTED);
-        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        desc.setLineSpacing(0f, 1.25f);
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dLp.topMargin = dp(8);
-        dLp.bottomMargin = dp(18);
-        desc.setLayoutParams(dLp);
-        sheet.addView(desc);
-
-        TextView remindBtn = new TextView(this);
-        remindBtn.setText(isBbbReminded() ? "✓ Lembrete de estreia ativado" : "Avisar quando liberar");
-        remindBtn.setTextColor(Color.BLACK);
-        remindBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        remindBtn.setTypeface(null, Typeface.BOLD);
-        remindBtn.setGravity(Gravity.CENTER);
-        remindBtn.setBackground(rippleCard(C_GOLD, 12, 0, 0));
-        remindBtn.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
-        remindBtn.setOnClickListener(v -> {
-            boolean next = !isBbbReminded();
-            setBbbReminded(next);
-            remindBtn.setText(next ? "✓ Lembrete de estreia ativado" : "Avisar quando liberar");
-            if (!heroSlides.isEmpty() && heroSlides.get(currentHeroIdx).isBbb27) {
-                bindHeroSlide(currentHeroIdx);
-            }
-            Toast.makeText(this,
-                    next ? "Lembrete ativado para o BBB 27." : "Lembrete desativado.",
-                    Toast.LENGTH_SHORT).show();
-        });
-        sheet.addView(remindBtn);
-
-        TextView closeBtn = new TextView(this);
-        closeBtn.setText("Fechar");
-        closeBtn.setTextColor(C_MUTED);
-        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        closeBtn.setTypeface(null, Typeface.BOLD);
-        closeBtn.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        cLp.topMargin = dp(8);
-        closeBtn.setLayoutParams(cLp);
-        closeBtn.setOnClickListener(v -> dlg.dismiss());
-        sheet.addView(closeBtn);
-
-        dlg.setContentView(sheet);
-        dlg.show();
+    private void addSearchSectionTitle(String title) {
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextColor(C_MUTED);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setPadding(dp(2), dp(12), dp(2), dp(8));
+        searchResultsList.addView(tv);
     }
 
-    private void showCategorySheet(String title, List<ChannelGrouper.GroupedChannel> list, int bannerArtRes) {
-        Dialog dlg = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
-        Window w = dlg.getWindow();
-        if (w != null) {
-            w.setGravity(Gravity.BOTTOM);
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
-                    (int) (getResources().getDisplayMetrics().heightPixels * 0.85f));
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setDimAmount(0.80f);
-        }
-
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackground(roundBg(Color.parseColor("#0B0C10"), 24, Color.parseColor("#2AFFFFFF"), 1));
-
-        // Cabeçalho com arte de fundo do universo
-        FrameLayout heroHdr = new FrameLayout(this);
-        heroHdr.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(104)));
-        if (Build.VERSION.SDK_INT >= 21) heroHdr.setClipToOutline(true);
-
-        ImageView bg = new ImageView(this);
-        bg.setImageResource(bannerArtRes);
-        bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        bg.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        heroHdr.addView(bg);
-
-        View scrim = new View(this);
-        scrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
-                Color.parseColor("#66000000"), Color.parseColor("#FF0B0C10")
-        }));
-        scrim.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        heroHdr.addView(scrim);
-
-        LinearLayout hdrText = new LinearLayout(this);
-        hdrText.setOrientation(LinearLayout.HORIZONTAL);
-        hdrText.setGravity(Gravity.CENTER_VERTICAL);
-        hdrText.setPadding(dp(18), dp(12), dp(14), dp(12));
-        hdrText.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-        LinearLayout tCol = new LinearLayout(this);
-        tCol.setOrientation(LinearLayout.VERTICAL);
-        tCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView tTv = new TextView(this);
-        tTv.setText(title);
-        tTv.setTextColor(C_WHITE);
-        tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
-        tTv.setTypeface(null, Typeface.BOLD);
-        tCol.addView(tTv);
-
-        TextView sTv = new TextView(this);
-        sTv.setText(list.size() + " canais disponíveis");
-        sTv.setTextColor(C_MUTED);
-        sTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        tCol.addView(sTv);
-        hdrText.addView(tCol);
-
-        TextView closeTv = new TextView(this);
-        closeTv.setText("✕");
-        closeTv.setTextColor(C_WHITE);
-        closeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        closeTv.setPadding(dp(12), dp(6), dp(12), dp(6));
-        closeTv.setBackground(roundBg(Color.parseColor("#88000000"), 18, Color.parseColor("#33FFFFFF"), 1));
-        closeTv.setOnClickListener(v -> dlg.dismiss());
-        hdrText.addView(closeTv);
-
-        heroHdr.addView(hdrText);
-        sheet.addView(heroHdr);
-
-        // Busca interna do universo
-        EditText filterEt = new EditText(this);
-        filterEt.setHint("Filtrar em " + title + "...");
-        filterEt.setHintTextColor(C_DIM);
-        filterEt.setTextColor(C_WHITE);
-        filterEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        filterEt.setSingleLine(true);
-        filterEt.setPadding(dp(14), dp(10), dp(14), dp(10));
-        filterEt.setBackground(roundBg(C_CARD, 14, C_STROKE, 1));
-        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        fLp.setMargins(dp(16), dp(4), dp(16), dp(10));
-        filterEt.setLayoutParams(fLp);
-        sheet.addView(filterEt);
-
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
-        sv.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout rows = new LinearLayout(this);
-        rows.setOrientation(LinearLayout.VERTICAL);
-        rows.setPadding(dp(16), 0, dp(16), dp(24));
-        sv.addView(rows);
-        sheet.addView(sv);
-
-        Runnable renderFiltered = () -> {
-            rows.removeAllViews();
-            String q = norm(filterEt.getText() == null ? "" : filterEt.getText().toString());
-            int shown = 0;
-            for (ChannelGrouper.GroupedChannel gc : list) {
-                if (!TextUtils.isEmpty(q) && !norm(gc.displayName).contains(q)) continue;
-                rows.addView(makeChannelListRow(gc, dlg));
-                if (++shown >= 120) break;
-            }
-            if (shown == 0) {
-                TextView empty = new TextView(this);
-                empty.setText("Nenhum canal encontrado.");
-                empty.setTextColor(C_MUTED);
-                empty.setGravity(Gravity.CENTER);
-                empty.setPadding(0, dp(32), 0, dp(32));
-                rows.addView(empty);
-            }
-        };
-        renderFiltered.run();
-
-        filterEt.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { renderFiltered.run(); }
-            @Override public void afterTextChanged(Editable s) {}
-        });
-
-        dlg.setContentView(sheet);
-        dlg.show();
-    }
-
-    private void showRawCategoriesDirectorySheet() {
-        Dialog dlg = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
-        Window w = dlg.getWindow();
-        if (w != null) {
-            w.setGravity(Gravity.BOTTOM);
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
-                    (int) (getResources().getDisplayMetrics().heightPixels * 0.80f));
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setDimAmount(0.80f);
-        }
-
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackground(roundBg(Color.parseColor("#0B0C10"), 24, Color.parseColor("#2AFFFFFF"), 1));
-        sheet.setPadding(dp(16), dp(14), dp(16), dp(18));
-
-        LinearLayout hdr = new LinearLayout(this);
-        hdr.setOrientation(LinearLayout.HORIZONTAL);
-        hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(dp(4), 0, dp(4), dp(12));
-
-        TextView title = new TextView(this);
-        title.setText("Todas as categorias (" + rawCategories.size() + ")");
-        title.setTextColor(C_WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        title.setTypeface(null, Typeface.BOLD);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        hdr.addView(title);
-
-        TextView close = new TextView(this);
-        close.setText("✕");
-        close.setTextColor(C_MUTED);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        close.setPadding(dp(10), dp(4), dp(6), dp(4));
-        close.setOnClickListener(v -> dlg.dismiss());
-        hdr.addView(close);
-        sheet.addView(hdr);
-
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
-        sv.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout listCol = new LinearLayout(this);
-        listCol.setOrientation(LinearLayout.VERTICAL);
-        for (CatalogDb.CategoryCount cc : rawCategories) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(14), dp(13), dp(14), dp(13));
-            row.setBackground(rippleCard(C_CARD, 12, C_STROKE, 1));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = dp(8);
-            row.setLayoutParams(rlp);
-
-            TextView name = new TextView(this);
-            name.setText(cc.name);
-            name.setTextColor(C_WHITE);
-            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            name.setTypeface(null, Typeface.BOLD);
-            name.setMaxLines(1);
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            name.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(name);
-
-            TextView cnt = new TextView(this);
-            cnt.setText(cc.count + " ›");
-            cnt.setTextColor(C_GOLD);
-            cnt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            cnt.setTypeface(null, Typeface.BOLD);
-            row.addView(cnt);
-
-            row.setOnClickListener(v -> {
-                dlg.dismiss();
-                openRawCategorySheet(cc.name);
-            });
-            listCol.addView(row);
-        }
-        sv.addView(listCol);
-        sheet.addView(sv);
-
-        dlg.setContentView(sheet);
-        dlg.show();
-    }
-
-    private void openRawCategorySheet(String grpName) {
-        List<ChannelGrouper.GroupedChannel> filtered = new ArrayList<>();
-        for (ChannelGrouper.GroupedChannel gc : allGrouped) {
-            if (grpName.equalsIgnoreCase(gcGroup(gc))) filtered.add(gc);
-        }
-        showCategorySheet(grpName, filtered, R.drawable.art_live_tv_aberta);
-    }
-
-    // =========================================================================
-    // COMPONENTES REUTILIZÁVEIS (Lista limpa + Badge de emissora elegante)
-    // =========================================================================
-
-    private View makeChannelListRow(ChannelGrouper.GroupedChannel gc, Dialog parentDialog) {
+    private View makeRawItemSearchRow(CatalogDb.Item it) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setBackground(rippleCard(C_CARD, 14, C_STROKE, 1));
+        row.setPadding(dp(10), dp(9), dp(12), dp(9));
+        row.setBackground(rippleCard(C_CARD, 12, C_STROKE, 1));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(8);
         row.setLayoutParams(lp);
 
-        row.addView(makeLogoBadge(gcLogo(gc), gc.displayName, 44, C_GOLD));
+        row.addView(makeNetworkEmblem(it.logo, it.name, 42));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(12);
+        col.setLayoutParams(clp);
+
+        TextView name = new TextView(this);
+        name.setText(cleanChannelLabel(it.name));
+        name.setTextColor(C_WHITE);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setMaxLines(1);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(name);
+
+        EpgHelper.NowInfo epg = EpgHelper.getNowInfo(it.name);
+        TextView sub = new TextView(this);
+        sub.setText(epg != null && !TextUtils.isEmpty(epg.title) ? epg.title : "Ao vivo");
+        sub.setTextColor(C_MUTED);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sub.setMaxLines(1);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(sub);
+
+        row.addView(col);
+        row.setOnClickListener(v -> playRawItem(it));
+        return row;
+    }
+
+    private View makeChannelListRow(ChannelGrouper.GroupedChannel gc, Dialog parentDialog) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(9), dp(12), dp(9));
+        row.setBackground(rippleCard(C_CARD, 12, C_STROKE, 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        row.setLayoutParams(lp);
+
+        row.addView(makeNetworkEmblem(gcLogo(gc), gc.displayName, 42));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -2133,7 +1845,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         EpgHelper.NowInfo epg = EpgHelper.getNowInfo(gc.displayName);
         TextView sub = new TextView(this);
         sub.setText(epg != null && !TextUtils.isEmpty(epg.title)
-                ? "Agora: " + epg.title
+                ? epg.title
                 : (TextUtils.isEmpty(gcGroup(gc)) ? "Ao vivo" : gcGroup(gc)));
         sub.setTextColor(C_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -2143,118 +1855,301 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         row.addView(col);
 
-        if (gc.qualLabels != null && gc.qualLabels.length > 0) {
-            String bestQ = gc.qualLabels[0];
-            if (!TextUtils.isEmpty(bestQ)) {
-                TextView qBadge = new TextView(this);
-                qBadge.setText(bestQ);
-                qBadge.setTextColor(C_GOLD);
-                qBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-                qBadge.setTypeface(null, Typeface.BOLD);
-                qBadge.setPadding(dp(7), dp(3), dp(7), dp(3));
-                qBadge.setBackground(roundBg(C_GOLD_SOFT, 8, C_GOLD_STROKE, 1));
-                LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                qLp.rightMargin = dp(8);
-                qBadge.setLayoutParams(qLp);
-                row.addView(qBadge);
-            }
-        }
-
         TextView play = new TextView(this);
         play.setText("▶");
-        play.setTextColor(Color.BLACK);
-        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        play.setGravity(Gravity.CENTER);
-        play.setBackground(roundBg(C_GOLD, 16, 0, 0));
-        play.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
+        play.setTextColor(C_GOLD);
+        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        play.setPadding(dp(8), dp(6), dp(4), dp(6));
         row.addView(play);
 
         row.setOnClickListener(v -> {
             if (parentDialog != null) parentDialog.dismiss();
             playGroupedChannel(gc);
         });
-        attachPressScale(row, 0.98f);
         return row;
     }
 
-    /**
-     * Badge elegante da emissora: usa logo real quando existe, ou gradiente de marca
-     * sutil com ícone de sinal ao vivo + iniciais limpas (nunca caixa cinza genérica).
-     */
-    private View makeLogoBadge(String logoUrl, String name, int sizeDp, int accent) {
-        FrameLayout box = new FrameLayout(this);
-        boolean hasLogo = hasValidLogo(logoUrl);
-        if (hasLogo) {
-            box.setBackground(roundBg(Color.parseColor("#181B24"), 12, Color.parseColor("#26FFFFFF"), 1));
-        } else {
-            int hashColor = pickBrandTint(name);
-            GradientDrawable g = ditheredGrad(GradientDrawable.Orientation.TL_BR, new int[] {
-                    hashColor, Color.parseColor("#14151D")
-            });
-            g.setCornerRadius(dp(12));
-            g.setStroke(dp(1), Color.parseColor("#28FFFFFF"));
-            box.setBackground(g);
-        }
-        box.setPadding(dp(6), dp(6), dp(6), dp(6));
-        box.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+    // =========================================================================
+    // MODAIS OLED (BBB 27 Em breve, Ver todos da categoria, Todas as categorias)
+    // =========================================================================
 
-        if (hasLogo) {
-            ImageView iv = new ImageView(this);
-            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iv.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            ImageLoader.get(this).load(logoUrl, iv);
-            box.addView(iv);
-        } else {
-            TextView tv = new TextView(this);
-            tv.setText(initials(name));
-            tv.setTextColor(C_WHITE);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp >= 44 ? 13 : 11);
-            tv.setTypeface(null, Typeface.BOLD);
-            tv.setGravity(Gravity.CENTER);
-            tv.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            box.addView(tv);
+    private void showBbb27ComingSoonSheet(BbbCamSpec cam) {
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setGravity(Gravity.BOTTOM);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.80f);
         }
-        return box;
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackground(roundBg(Color.parseColor("#0E0F14"), 22, C_STROKE, 1));
+        sheet.setPadding(dp(20), dp(12), dp(20), dp(24));
+
+        View handle = new View(this);
+        handle.setBackground(roundBg(Color.parseColor("#44FFFFFF"), 3, 0, 0));
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(14);
+        handle.setLayoutParams(hLp);
+        sheet.addView(handle);
+
+        FrameLayout banner = new FrameLayout(this);
+        banner.setBackground(roundBg(C_CARD, 14, C_STROKE, 1));
+        if (Build.VERSION.SDK_INT >= 21) banner.setClipToOutline(true);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(156));
+        bLp.bottomMargin = dp(14);
+        banner.setLayoutParams(bLp);
+
+        ImageView art = new ImageView(this);
+        art.setImageResource(cam != null ? cam.photoRes : R.drawable.art_real_bbb_piscina);
+        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        art.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        banner.addView(art);
+        sheet.addView(banner);
+
+        TextView kicker = new TextView(this);
+        kicker.setText("EM BREVE  ·  CÂMERAS 24H");
+        kicker.setTextColor(C_GOLD);
+        kicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        kicker.setTypeface(null, Typeface.BOLD);
+        kicker.setLetterSpacing(0.10f);
+        sheet.addView(kicker);
+
+        TextView title = new TextView(this);
+        title.setText(cam != null ? "BBB 27 · " + cam.title : "BBB 27");
+        title.setTextColor(C_WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setTypeface(null, Typeface.BOLD);
+        sheet.addView(title);
+
+        TextView desc = new TextView(this);
+        desc.setText("Assim que os sinais do BBB 27 entrarem no ar, todas as câmeras 24h serão liberadas automaticamente aqui.");
+        desc.setTextColor(C_MUTED);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        desc.setLineSpacing(0f, 1.25f);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = dp(6);
+        dLp.bottomMargin = dp(18);
+        desc.setLayoutParams(dLp);
+        sheet.addView(desc);
+
+        TextView remindBtn = new TextView(this);
+        remindBtn.setText(isBbbReminded() ? "✓ Lembrete ativado" : "Avisar na estreia");
+        remindBtn.setTextColor(Color.BLACK);
+        remindBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        remindBtn.setTypeface(null, Typeface.BOLD);
+        remindBtn.setGravity(Gravity.CENTER);
+        remindBtn.setBackground(rippleCard(C_GOLD, 10, 0, 0));
+        remindBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        remindBtn.setOnClickListener(v -> {
+            boolean next = !isBbbReminded();
+            setBbbReminded(next);
+            remindBtn.setText(next ? "✓ Lembrete ativado" : "Avisar na estreia");
+            if (!heroSlides.isEmpty() && heroSlides.get(currentHeroIdx).isBbb27) {
+                bindHeroSlide(currentHeroIdx, false);
+            }
+            Toast.makeText(this,
+                    next ? "Lembrete ativado para o BBB 27." : "Lembrete desativado.",
+                    Toast.LENGTH_SHORT).show();
+        });
+        sheet.addView(remindBtn);
+
+        TextView closeBtn = new TextView(this);
+        closeBtn.setText("Fechar");
+        closeBtn.setTextColor(C_MUTED);
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        closeBtn.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        cLp.topMargin = dp(6);
+        closeBtn.setLayoutParams(cLp);
+        closeBtn.setOnClickListener(v -> dlg.dismiss());
+        sheet.addView(closeBtn);
+
+        dlg.setContentView(sheet);
+        dlg.show();
     }
 
-    private static int pickBrandTint(String name) {
-        String n = norm(name);
-        if (n.contains("globo")) return Color.parseColor("#1E3A5F");
-        if (n.contains("sportv") || n.contains("premiere")) return Color.parseColor("#14532D");
-        if (n.contains("espn") || n.contains("cnn") || n.contains("telecine")) return Color.parseColor("#5C1922");
-        if (n.contains("hbo") || n.contains("tnt")) return Color.parseColor("#3B1D5E");
-        if (n.contains("discovery") || n.contains("nat") || n.contains("animal")) return Color.parseColor("#134E4A");
-        int[] palette = new int[] {
-                Color.parseColor("#272343"), Color.parseColor("#1E3A5F"),
-                Color.parseColor("#3B2549"), Color.parseColor("#1B4332"),
-                Color.parseColor("#4A2511")
+    private void showCategorySheet(String title, List<ChannelGrouper.GroupedChannel> list) {
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setGravity(Gravity.BOTTOM);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (getResources().getDisplayMetrics().heightPixels * 0.82f));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.80f);
+        }
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackground(roundBg(Color.parseColor("#0B0C10"), 22, C_STROKE, 1));
+        sheet.setPadding(dp(16), dp(14), dp(16), dp(18));
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(dp(2), 0, dp(2), dp(10));
+
+        TextView tTv = new TextView(this);
+        tTv.setText(title + " (" + list.size() + ")");
+        tTv.setTextColor(C_WHITE);
+        tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        tTv.setTypeface(null, Typeface.BOLD);
+        tTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(tTv);
+
+        TextView close = new TextView(this);
+        close.setText("✕");
+        close.setTextColor(C_MUTED);
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        close.setPadding(dp(10), dp(4), dp(4), dp(4));
+        close.setOnClickListener(v -> dlg.dismiss());
+        hdr.addView(close);
+        sheet.addView(hdr);
+
+        EditText filterEt = new EditText(this);
+        filterEt.setHint("Filtrar em " + title + "...");
+        filterEt.setHintTextColor(C_DIM);
+        filterEt.setTextColor(C_WHITE);
+        filterEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        filterEt.setSingleLine(true);
+        filterEt.setPadding(dp(14), dp(10), dp(14), dp(10));
+        filterEt.setBackground(roundBg(C_CARD, 12, C_STROKE, 1));
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        fLp.bottomMargin = dp(10);
+        filterEt.setLayoutParams(fLp);
+        sheet.addView(filterEt);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(rows);
+        sheet.addView(sv);
+
+        Runnable render = () -> {
+            rows.removeAllViews();
+            String q = norm(filterEt.getText() == null ? "" : filterEt.getText().toString());
+            int shown = 0;
+            for (ChannelGrouper.GroupedChannel gc : list) {
+                if (!TextUtils.isEmpty(q) && !norm(gc.displayName).contains(q)) continue;
+                rows.addView(makeChannelListRow(gc, dlg));
+                if (++shown >= 120) break;
+            }
         };
-        int h = Math.abs((name == null ? "" : name).hashCode());
-        return palette[h % palette.length];
+        render.run();
+        filterEt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { render.run(); }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        dlg.setContentView(sheet);
+        dlg.show();
     }
 
-    private static String initials(String raw) {
-        if (TextUtils.isEmpty(raw)) return "TV";
-        String clean = raw.replaceAll("[^A-Za-z0-9 ]", " ").trim();
-        String[] parts = clean.split("\\s+");
-        if (parts.length >= 2 && !parts[0].isEmpty() && !parts[1].isEmpty()) {
-            return ("" + parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase(Locale.ROOT);
+    private void showRawCategoriesSheet() {
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setGravity(Gravity.BOTTOM);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (getResources().getDisplayMetrics().heightPixels * 0.78f));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.80f);
         }
-        return clean.length() >= 2 ? clean.substring(0, 2).toUpperCase(Locale.ROOT) : clean.toUpperCase(Locale.ROOT);
-    }
 
-    private static String prettyUniverseName(String key) {
-        for (UniverseSpec u : UNIVERSES) {
-            if (u.key.equals(key)) return u.title;
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackground(roundBg(Color.parseColor("#0B0C10"), 22, C_STROKE, 1));
+        sheet.setPadding(dp(16), dp(14), dp(16), dp(18));
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(dp(2), 0, dp(2), dp(12));
+
+        TextView tTv = new TextView(this);
+        tTv.setText("Todas as categorias");
+        tTv.setTextColor(C_WHITE);
+        tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        tTv.setTypeface(null, Typeface.BOLD);
+        tTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(tTv);
+
+        TextView close = new TextView(this);
+        close.setText("✕");
+        close.setTextColor(C_MUTED);
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        close.setPadding(dp(10), dp(4), dp(4), dp(4));
+        close.setOnClickListener(v -> dlg.dismiss());
+        hdr.addView(close);
+        sheet.addView(hdr);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        for (CatalogDb.CategoryCount cc : rawCategories) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(13), dp(14), dp(13));
+            row.setBackground(rippleCard(C_CARD, 12, C_STROKE, 1));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(8);
+            row.setLayoutParams(rlp);
+
+            TextView name = new TextView(this);
+            name.setText(cc.name);
+            name.setTextColor(C_WHITE);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            name.setTypeface(null, Typeface.BOLD);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(name);
+
+            TextView cnt = new TextView(this);
+            cnt.setText(cc.count + " ›");
+            cnt.setTextColor(C_GOLD);
+            cnt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            cnt.setTypeface(null, Typeface.BOLD);
+            row.addView(cnt);
+
+            row.setOnClickListener(v -> {
+                dlg.dismiss();
+                List<ChannelGrouper.GroupedChannel> filtered = new ArrayList<>();
+                for (ChannelGrouper.GroupedChannel gc : allGrouped) {
+                    if (cc.name.equalsIgnoreCase(gcGroup(gc))) filtered.add(gc);
+                }
+                showCategorySheet(cc.name, filtered);
+            });
+            col.addView(row);
         }
-        return "Ao Vivo";
+        sv.addView(col);
+        sheet.addView(sv);
+
+        dlg.setContentView(sheet);
+        dlg.show();
     }
 
     // =========================================================================
-    // REPRODUÇÃO SEGURA (Compatível 100% com PlayerActivity + Trava Kids)
+    // REPRODUÇÃO SEGURA (Compatível com PlayerActivity + Trava Kids)
     // =========================================================================
 
     private void playGroupedChannel(ChannelGrouper.GroupedChannel gc) {
