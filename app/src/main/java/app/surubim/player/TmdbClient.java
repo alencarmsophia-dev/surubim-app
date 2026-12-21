@@ -982,7 +982,7 @@ public class TmdbClient {
             loader.prefetchHeroSync(art.artworkUrl);
         }
         if (art.isTextless && art.logoUrl != null && !art.logoUrl.isEmpty()) {
-            loader.prefetchHeroSync(art.logoUrl);
+            loader.prefetchLogoSync(art.logoUrl);
         }
         return art;
     }
@@ -1074,7 +1074,7 @@ public class TmdbClient {
                     }
                     HeroArt art = prewarmHeroArtSync(app, it.type, it.name);
                     if (art != null && art.logoUrl != null && art.logoUrl.startsWith("http")) {
-                        loader.prefetchHeroSync(art.logoUrl);
+                        loader.prefetchLogoSync(art.logoUrl);
                     }
                 } catch (Exception ignored) {
                 } finally {
@@ -1122,7 +1122,7 @@ public class TmdbClient {
                     }
                     HeroArt art = prewarmHeroArtSync(app, it.type, it.name);
                     if (art != null && art.logoUrl != null && art.logoUrl.startsWith("http")) {
-                        loader.prefetchHeroSync(art.logoUrl);
+                        loader.prefetchLogoSync(art.logoUrl);
                     }
                 } catch (Exception ignored) {
                 }
@@ -1327,4 +1327,484 @@ public class TmdbClient {
         }
         return new HeroArt(null, null, false);
     }
+
+    // =========================================================================
+    // MOTOR DE DETALHES RICOS & EPISODIOS TMDB (DADOS REAIS PARA TELA CINEMA)
+    // =========================================================================
+    private static final LruCache<String, RichDetails> RICH_CACHE = new LruCache<>(200);
+    private static final LruCache<String, Map<Integer, EpisodeMeta>> SEASON_CACHE = new LruCache<>(120);
+    private static final LruCache<String, Integer> TMDB_ID_CACHE = new LruCache<>(400);
+
+    public static final class RichDetails {
+        public final int tmdbId;
+        public final String title;
+        public final String overview;
+        public final String year;
+        public final String rating;
+        public final String backdropUrl;
+        public final String certification;
+        public final String certificationDesc;
+        public final int runtimeMin;
+        public final int numberOfSeasons;
+        public final List<String> genres;
+        public final List<String> cast;
+        public final String directorOrCreator;
+        public final String trailerYoutubeKey;
+
+        public RichDetails(int tmdbId, String title, String overview, String year, String rating,
+                           String backdropUrl, String certification, String certificationDesc,
+                           int runtimeMin, int numberOfSeasons, List<String> genres, List<String> cast,
+                           String directorOrCreator, String trailerYoutubeKey) {
+            this.tmdbId = tmdbId;
+            this.title = title != null ? title : "";
+            this.overview = overview != null ? overview : "";
+            this.year = year != null ? year : "";
+            this.rating = rating != null ? rating : "";
+            this.backdropUrl = backdropUrl != null ? backdropUrl : "";
+            this.certification = certification != null ? certification : "";
+            this.certificationDesc = certificationDesc != null ? certificationDesc : "";
+            this.runtimeMin = runtimeMin;
+            this.numberOfSeasons = numberOfSeasons;
+            this.genres = genres != null ? genres : Collections.emptyList();
+            this.cast = cast != null ? cast : Collections.emptyList();
+            this.directorOrCreator = directorOrCreator != null ? directorOrCreator : "";
+            this.trailerYoutubeKey = trailerYoutubeKey != null ? trailerYoutubeKey : "";
+        }
+    }
+
+    public static final class EpisodeMeta {
+        public final int episodeNumber;
+        public final String name;
+        public final String overview;
+        public final int runtimeMin;
+        public final String stillUrl;
+        public final String airYear;
+
+        public EpisodeMeta(int episodeNumber, String name, String overview,
+                           int runtimeMin, String stillUrl, String airYear) {
+            this.episodeNumber = episodeNumber;
+            this.name = name != null ? name : "";
+            this.overview = overview != null ? overview : "";
+            this.runtimeMin = runtimeMin;
+            this.stillUrl = stillUrl != null ? stillUrl : "";
+            this.airYear = airYear != null ? airYear : "";
+        }
+    }
+
+    public interface RichDetailsCallback {
+        void onRichDetails(RichDetails details);
+    }
+
+    public interface SeasonEpisodesCallback {
+        void onSeasonEpisodes(Map<Integer, EpisodeMeta> episodes);
+    }
+
+    public static void cancelRequest(ImageView iv) {
+        if (iv != null) {
+            REQ_TAGS.remove(iv);
+            iv.animate().cancel();
+        }
+    }
+
+    public static RichDetails getCachedRichDetails(int type, String rawTitle) {
+        if (rawTitle == null || rawTitle.trim().isEmpty()) return null;
+        String[] cleaned = cleanTitleAndYear(rawTitle);
+        if (cleaned[0].isEmpty()) return null;
+        String key = (type == 2 ? "tv:" : "mv:") + cleaned[0].toLowerCase(Locale.ROOT) + ":" + cleaned[1];
+        return RICH_CACHE.get(key);
+    }
+
+    public static Map<Integer, EpisodeMeta> getCachedSeasonEpisodes(int tmdbId, int seasonNumber) {
+        if (tmdbId <= 0 || seasonNumber <= 0) return null;
+        return SEASON_CACHE.get(tmdbId + ":s" + seasonNumber);
+    }
+
+    public static void fetchRichDetails(final Context ctx, final int type, final String rawTitle,
+                                        final RichDetailsCallback cb) {
+        if (ctx == null || cb == null || rawTitle == null || rawTitle.trim().isEmpty()) {
+            if (cb != null) MAIN.post(() -> cb.onRichDetails(null));
+            return;
+        }
+        final String[] cleaned = cleanTitleAndYear(rawTitle);
+        final String query = cleaned[0];
+        final String year = cleaned[1];
+        if (query.isEmpty()) {
+            MAIN.post(() -> cb.onRichDetails(null));
+            return;
+        }
+        final boolean isTv = (type == 2);
+        final String cacheKey = (isTv ? "tv:" : "mv:") + query.toLowerCase(Locale.ROOT) + ":" + year;
+        final RichDetails cached = RICH_CACHE.get(cacheKey);
+        if (cached != null) {
+            MAIN.post(() -> cb.onRichDetails(cached));
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        (isTv ? EXEC_SERIES : EXEC).execute(() -> {
+            RichDetails res = fetchRichDetailsSync(appCtx, isTv, query, year, cacheKey);
+            if (res != null) {
+                RICH_CACHE.put(cacheKey, res);
+                if (res.tmdbId > 0) TMDB_ID_CACHE.put(cacheKey, res.tmdbId);
+            }
+            MAIN.post(() -> cb.onRichDetails(res));
+        });
+    }
+
+    public static void fetchSeasonEpisodes(final Context ctx, final int tmdbIdHint, final String rawTitle,
+                                           final int seasonNumber, final SeasonEpisodesCallback cb) {
+        if (ctx == null || cb == null || seasonNumber <= 0) {
+            if (cb != null) MAIN.post(() -> cb.onSeasonEpisodes(Collections.emptyMap()));
+            return;
+        }
+        if (tmdbIdHint > 0) {
+            Map<Integer, EpisodeMeta> cached = SEASON_CACHE.get(tmdbIdHint + ":s" + seasonNumber);
+            if (cached != null) {
+                MAIN.post(() -> cb.onSeasonEpisodes(cached));
+                return;
+            }
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        EXEC_SERIES.execute(() -> {
+            int tmdbId = tmdbIdHint;
+            if (tmdbId <= 0 && rawTitle != null && !rawTitle.trim().isEmpty()) {
+                String[] cleaned = cleanTitleAndYear(rawTitle);
+                if (!cleaned[0].isEmpty()) {
+                    String cacheKey = "tv:" + cleaned[0].toLowerCase(Locale.ROOT) + ":" + cleaned[1];
+                    Integer idCached = TMDB_ID_CACHE.get(cacheKey);
+                    if (idCached != null && idCached > 0) {
+                        tmdbId = idCached;
+                    } else {
+                        tmdbId = resolveTmdbIdSync(appCtx, true, cleaned[0], cleaned[1]);
+                        if (tmdbId > 0) TMDB_ID_CACHE.put(cacheKey, tmdbId);
+                    }
+                }
+            }
+            if (tmdbId <= 0) {
+                MAIN.post(() -> cb.onSeasonEpisodes(Collections.emptyMap()));
+                return;
+            }
+            String sKey = tmdbId + ":s" + seasonNumber;
+            Map<Integer, EpisodeMeta> cached = SEASON_CACHE.get(sKey);
+            if (cached != null) {
+                MAIN.post(() -> cb.onSeasonEpisodes(cached));
+                return;
+            }
+            Map<Integer, EpisodeMeta> loaded = fetchSeasonEpisodesSync(appCtx, tmdbId, seasonNumber);
+            if (loaded != null && !loaded.isEmpty()) {
+                SEASON_CACHE.put(sKey, loaded);
+            }
+            final Map<Integer, EpisodeMeta> out = loaded != null ? loaded : Collections.emptyMap();
+            MAIN.post(() -> cb.onSeasonEpisodes(out));
+        });
+    }
+
+    private static int resolveTmdbIdSync(Context ctx, boolean isTv, String query, String year) {
+        List<String> keys = getKeys(ctx);
+        if (keys.isEmpty()) return -1;
+        String endpoint = isTv ? "tv" : "movie";
+        for (int attempt = 0; attempt < Math.min(3, keys.size()); attempt++) {
+            waitRateSlot(isTv);
+            String key = nextApiKey(keys, isTv);
+            HttpURLConnection conn = null;
+            try {
+                String qEnc = URLEncoder.encode(query, "UTF-8");
+                StringBuilder u = new StringBuilder("https://api.themoviedb.org/3/search/")
+                        .append(endpoint).append("?api_key=").append(key)
+                        .append("&language=pt-BR&query=").append(qEnc);
+                if (year != null && !year.isEmpty()) {
+                    u.append(isTv ? "&first_air_date_year=" : "&year=").append(year);
+                }
+                conn = (HttpURLConnection) new URL(u.toString()).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(7000);
+                int code = conn.getResponseCode();
+                if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
+                if (code == 401 || code == 403) continue;
+                if (code != 200) break;
+                consecutive429.set(0);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
+                }
+                JSONArray results = new JSONObject(body).optJSONArray("results");
+                if (results != null && results.length() > 0) {
+                    JSONObject best = pickBestTmdbResult(results, query, year, isTv);
+                    if (best != null) return best.optInt("id", -1);
+                }
+                break;
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return -1;
+    }
+
+    private static String normalizeCert(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().toUpperCase(Locale.ROOT);
+        if (s.isEmpty()) return "";
+        if ("AL".equals(s) || "LIVRE".equals(s) || "G".equals(s) || "TV-G".equals(s) || "TV-Y".equals(s)) return "L";
+        if ("PG".equals(s) || "TV-PG".equals(s) || "TV-Y7".equals(s)) return "10";
+        if ("PG-13".equals(s)) return "12";
+        if ("TV-14".equals(s)) return "14";
+        if ("R".equals(s)) return "16";
+        if ("NC-17".equals(s) || "TV-MA".equals(s)) return "18";
+        if (s.equals("L") || s.equals("10") || s.equals("12") || s.equals("14") || s.equals("16") || s.equals("18")) return s;
+        return s.length() <= 5 ? s : "";
+    }
+
+    private static String defaultCertDescription(String cert) {
+        if (cert == null) return "";
+        switch (cert) {
+            case "L": return "Livre para todos os públicos";
+            case "10": return "Não recomendado para menores de 10 anos";
+            case "12": return "Não recomendado para menores de 12 anos";
+            case "14": return "Não recomendado para menores de 14 anos";
+            case "16": return "Não recomendado para menores de 16 anos";
+            case "18": return "Não recomendado para menores de 18 anos";
+            default: return "";
+        }
+    }
+
+    private static RichDetails fetchRichDetailsSync(Context ctx, boolean isTv, String query, String year, String cacheKey) {
+        Integer idCached = TMDB_ID_CACHE.get(cacheKey);
+        int tmdbId = (idCached != null && idCached > 0) ? idCached : resolveTmdbIdSync(ctx, isTv, query, year);
+        if (tmdbId <= 0) return null;
+        TMDB_ID_CACHE.put(cacheKey, tmdbId);
+
+        List<String> keys = getKeys(ctx);
+        if (keys.isEmpty()) return null;
+        String endpoint = isTv ? "tv" : "movie";
+        String append = isTv ? "videos,content_ratings,credits" : "videos,release_dates,credits";
+
+        for (int attempt = 0; attempt < Math.min(3, keys.size()); attempt++) {
+            waitRateSlot(isTv);
+            String key = nextApiKey(keys, isTv);
+            HttpURLConnection conn = null;
+            try {
+                String urlStr = "https://api.themoviedb.org/3/" + endpoint + "/" + tmdbId
+                        + "?api_key=" + key + "&language=pt-BR&append_to_response=" + append
+                        + "&include_video_language=pt,en,null";
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                int code = conn.getResponseCode();
+                if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
+                if (code == 401 || code == 403) continue;
+                if (code != 200) break;
+                consecutive429.set(0);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
+                }
+                JSONObject json = new JSONObject(body);
+                String title = json.optString(isTv ? "name" : "title", "");
+                String overview = json.optString("overview", "").trim();
+                String dateStr = json.optString(isTv ? "first_air_date" : "release_date", "");
+                String outYear = dateStr.length() >= 4 ? dateStr.substring(0, 4) : "";
+                double voteAvg = json.optDouble("vote_average", 0.0);
+                String rating = voteAvg > 0.1 ? String.format(Locale.US, "%.1f", voteAvg) : "";
+                String bdPath = json.optString("backdrop_path", "");
+                String backdropUrl = (!bdPath.isEmpty() && !"null".equals(bdPath)) ? (IMG_BACKDROP + bdPath) : "";
+
+                List<String> genres = new ArrayList<>();
+                JSONArray gArr = json.optJSONArray("genres");
+                if (gArr != null) {
+                    for (int i = 0; i < gArr.length() && genres.size() < 4; i++) {
+                        JSONObject go = gArr.optJSONObject(i);
+                        if (go != null) {
+                            String gn = go.optString("name", "").trim();
+                            if (!gn.isEmpty()) genres.add(gn);
+                        }
+                    }
+                }
+
+                int runtimeMin = 0;
+                int numSeasons = 0;
+                if (isTv) {
+                    numSeasons = json.optInt("number_of_seasons", 0);
+                    JSONArray epRun = json.optJSONArray("episode_run_time");
+                    if (epRun != null && epRun.length() > 0) runtimeMin = epRun.optInt(0, 0);
+                } else {
+                    runtimeMin = json.optInt("runtime", 0);
+                }
+
+                String cert = "";
+                if (isTv) {
+                    JSONObject cr = json.optJSONObject("content_ratings");
+                    JSONArray res = cr != null ? cr.optJSONArray("results") : null;
+                    String brCert = "", usCert = "";
+                    if (res != null) {
+                        for (int i = 0; i < res.length(); i++) {
+                            JSONObject ro = res.optJSONObject(i);
+                            if (ro == null) continue;
+                            String iso = ro.optString("iso_3166_1", "");
+                            String rVal = ro.optString("rating", "").trim();
+                            if ("BR".equalsIgnoreCase(iso) && !rVal.isEmpty()) brCert = rVal;
+                            else if ("US".equalsIgnoreCase(iso) && !rVal.isEmpty()) usCert = rVal;
+                        }
+                    }
+                    cert = normalizeCert(!brCert.isEmpty() ? brCert : usCert);
+                } else {
+                    JSONObject rd = json.optJSONObject("release_dates");
+                    JSONArray res = rd != null ? rd.optJSONArray("results") : null;
+                    String brCert = "", usCert = "";
+                    if (res != null) {
+                        for (int i = 0; i < res.length(); i++) {
+                            JSONObject ro = res.optJSONObject(i);
+                            if (ro == null) continue;
+                            String iso = ro.optString("iso_3166_1", "");
+                            if (!"BR".equalsIgnoreCase(iso) && !"US".equalsIgnoreCase(iso)) continue;
+                            JSONArray rels = ro.optJSONArray("release_dates");
+                            if (rels == null) continue;
+                            for (int j = 0; j < rels.length(); j++) {
+                                JSONObject item = rels.optJSONObject(j);
+                                if (item == null) continue;
+                                String cVal = item.optString("certification", "").trim();
+                                if (!cVal.isEmpty()) {
+                                    if ("BR".equalsIgnoreCase(iso) && brCert.isEmpty()) brCert = cVal;
+                                    else if ("US".equalsIgnoreCase(iso) && usCert.isEmpty()) usCert = cVal;
+                                }
+                            }
+                        }
+                    }
+                    cert = normalizeCert(!brCert.isEmpty() ? brCert : usCert);
+                }
+                String certDesc = defaultCertDescription(cert);
+
+                List<String> cast = new ArrayList<>();
+                StringBuilder dirSb = new StringBuilder();
+                if (isTv) {
+                    JSONArray creators = json.optJSONArray("created_by");
+                    if (creators != null) {
+                        for (int i = 0; i < creators.length() && i < 3; i++) {
+                            JSONObject co = creators.optJSONObject(i);
+                            if (co != null) {
+                                String cn = co.optString("name", "").trim();
+                                if (!cn.isEmpty()) {
+                                    if (dirSb.length() > 0) dirSb.append(", ");
+                                    dirSb.append(cn);
+                                }
+                            }
+                        }
+                    }
+                }
+                JSONObject credits = json.optJSONObject("credits");
+                if (credits != null) {
+                    JSONArray castArr = credits.optJSONArray("cast");
+                    if (castArr != null) {
+                        for (int i = 0; i < castArr.length() && cast.size() < 8; i++) {
+                            JSONObject po = castArr.optJSONObject(i);
+                            if (po != null) {
+                                String pn = po.optString("name", "").trim();
+                                if (!pn.isEmpty()) cast.add(pn);
+                            }
+                        }
+                    }
+                    if (!isTv && dirSb.length() == 0) {
+                        JSONArray crewArr = credits.optJSONArray("crew");
+                        if (crewArr != null) {
+                            for (int i = 0; i < crewArr.length(); i++) {
+                                JSONObject co = crewArr.optJSONObject(i);
+                                if (co != null && "Director".equalsIgnoreCase(co.optString("job", ""))) {
+                                    String dn = co.optString("name", "").trim();
+                                    if (!dn.isEmpty()) {
+                                        if (dirSb.length() > 0) dirSb.append(", ");
+                                        dirSb.append(dn);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                String bestTrailerKey = "";
+                int bestTrailerScore = -1;
+                JSONObject vids = json.optJSONObject("videos");
+                JSONArray vArr = vids != null ? vids.optJSONArray("results") : null;
+                if (vArr != null) {
+                    for (int i = 0; i < vArr.length(); i++) {
+                        JSONObject vo = vArr.optJSONObject(i);
+                        if (vo == null) continue;
+                        if (!"YouTube".equalsIgnoreCase(vo.optString("site", ""))) continue;
+                        String vKey = vo.optString("key", "").trim();
+                        if (vKey.isEmpty()) continue;
+                        String vType = vo.optString("type", "");
+                        String vLang = vo.optString("iso_639_1", "");
+                        boolean official = vo.optBoolean("official", false);
+                        int score = 0;
+                        if ("Trailer".equalsIgnoreCase(vType)) score += 100;
+                        else if ("Teaser".equalsIgnoreCase(vType)) score += 50;
+                        else score += 10;
+                        if ("pt".equalsIgnoreCase(vLang)) score += 40;
+                        else if ("en".equalsIgnoreCase(vLang)) score += 20;
+                        if (official) score += 15;
+                        if (score > bestTrailerScore) {
+                            bestTrailerScore = score;
+                            bestTrailerKey = vKey;
+                        }
+                    }
+                }
+
+                return new RichDetails(tmdbId, title, overview, outYear, rating, backdropUrl,
+                        cert, certDesc, runtimeMin, numSeasons, genres, cast, dirSb.toString(), bestTrailerKey);
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
+    private static Map<Integer, EpisodeMeta> fetchSeasonEpisodesSync(Context ctx, int tmdbId, int seasonNumber) {
+        List<String> keys = getKeys(ctx);
+        if (keys.isEmpty()) return Collections.emptyMap();
+        for (int attempt = 0; attempt < Math.min(3, keys.size()); attempt++) {
+            waitRateSlot(true);
+            String key = nextApiKey(keys, true);
+            HttpURLConnection conn = null;
+            try {
+                String urlStr = "https://api.themoviedb.org/3/tv/" + tmdbId + "/season/" + seasonNumber
+                        + "?api_key=" + key + "&language=pt-BR";
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                int code = conn.getResponseCode();
+                if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
+                if (code == 401 || code == 403) continue;
+                if (code != 200) break;
+                consecutive429.set(0);
+                String body;
+                try (InputStream in = conn.getInputStream()) {
+                    body = readBoundedStream(in, MAX_HTTP_BYTES);
+                }
+                JSONArray eps = new JSONObject(body).optJSONArray("episodes");
+                Map<Integer, EpisodeMeta> out = new java.util.HashMap<>();
+                if (eps != null) {
+                    for (int i = 0; i < eps.length(); i++) {
+                        JSONObject eo = eps.optJSONObject(i);
+                        if (eo == null) continue;
+                        int epNum = eo.optInt("episode_number", 0);
+                        if (epNum <= 0) continue;
+                        String epName = eo.optString("name", "").trim();
+                        String epOv = eo.optString("overview", "").trim();
+                        int epRun = eo.optInt("runtime", 0);
+                        String still = eo.optString("still_path", "");
+                        String stillUrl = (!still.isEmpty() && !"null".equals(still))
+                                ? ("https://image.tmdb.org/t/p/w500" + still) : "";
+                        String airDate = eo.optString("air_date", "");
+                        String airYear = airDate.length() >= 4 ? airDate.substring(0, 4) : "";
+                        out.put(epNum, new EpisodeMeta(epNum, epName, epOv, epRun, stillUrl, airYear));
+                    }
+                }
+                return out;
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return Collections.emptyMap();
+    }
+
 }

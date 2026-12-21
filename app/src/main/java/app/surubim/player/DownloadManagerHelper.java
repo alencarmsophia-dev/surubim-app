@@ -221,6 +221,14 @@ public class DownloadManagerHelper {
                     boolean tryResume = (attempt > 1 && done > 0 && target.exists() && target.length() == done);
                     conn = openWithRedirects(rec.url, 6, tryResume ? done : 0L);
                     int code = conn.getResponseCode();
+                    String ctype = conn.getContentType();
+                    if (ctype != null) {
+                        String cl = ctype.toLowerCase(Locale.ROOT);
+                        if (cl.contains("mpegurl") || cl.contains("m3u8")) {
+                            lastErr = new Exception("Streams HLS/m3u8 não suportam download direto.");
+                            break;
+                        }
+                    }
                     boolean appendMode = false;
                     if (code == 206 && tryResume) {
                         appendMode = true;
@@ -377,20 +385,24 @@ public class DownloadManagerHelper {
         }
     }
 
-    public void cancelOrDelete(String url) {
+    public void cancelOrDelete(final String url) {
         if (url == null || url.isEmpty()) return;
         orderedQueue.remove(url);
         if (activeUrls.contains(url)) cancelledUrls.add(url);
-        CatalogDb.DownloadRecord rec = CatalogDb.get(appCtx).getDownload(url);
-        if (rec != null && rec.localPath != null && !rec.localPath.isEmpty()) {
-            File f = new File(rec.localPath);
-            if (f.exists()) f.delete();
-        }
-        CatalogDb.get(appCtx).deleteDownloadRecord(url);
-        CatalogDb.DownloadRecord removed = new CatalogDb.DownloadRecord();
-        removed.url = url;
-        removed.status = -1;
-        notifyListeners(removed);
+        AppExecutors.io(() -> {
+            CatalogDb.DownloadRecord rec = CatalogDb.get(appCtx).getDownload(url);
+            if (rec != null && rec.localPath != null && !rec.localPath.isEmpty()) {
+                try {
+                    File f = new File(rec.localPath);
+                    if (f.exists()) f.delete();
+                } catch (Exception ignored) {}
+            }
+            CatalogDb.get(appCtx).deleteDownloadRecord(url);
+            CatalogDb.DownloadRecord removed = new CatalogDb.DownloadRecord();
+            removed.url = url;
+            removed.status = -1;
+            notifyListeners(removed);
+        });
     }
 
     public long getTotalStorageBytes() {
