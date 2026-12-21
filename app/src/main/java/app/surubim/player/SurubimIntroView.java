@@ -17,7 +17,7 @@ import android.view.View;
  * Vinheta 100% vetorial nativa da logo S (v5 — clique do Play + plim nativo):
  * - ZERO vídeo por cima: renderização matemática vetorial em alta definição em qualquer DPI.
  * - Logomarca 100% intacta (mesmas 5 peças vetoriais oficiais).
- * - 0..700ms: tela preta nativa #05070C limpa.
+ * - 0..700ms: tela preta nativa #000000 limpa.
  * - 700..2550ms: as 4 curvas externas do S se formam ponta a ponta (sem o triângulo central).
  * - 2620..2900ms: o triângulo Play central entra com clique elástico suave + brilho sutil + som "plim" via SoundPool.
  * - 2820..3470ms: brilho metálico dourado percorre o interior vetorial do S completo.
@@ -263,7 +263,7 @@ public class SurubimIntroView extends View {
         if (w <= 0 || h <= 0) return;
 
         ensureGeometry(w, h);
-        canvas.drawColor(Color.parseColor("#05070C"));
+        canvas.drawColor(Color.BLACK);
 
         long nowNs = System.nanoTime();
         if (startNs == 0L) startNs = nowNs;
