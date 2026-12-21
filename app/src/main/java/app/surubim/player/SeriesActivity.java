@@ -259,6 +259,13 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         View spacer = new View(this);
         barInner.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
+        ImageView btnTopCast = makeTopBarIcon(R.drawable.ic_cast, "Transmitir para TV");
+        LinearLayout.LayoutParams castLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        castLp.rightMargin = dp(2);
+        btnTopCast.setLayoutParams(castLp);
+        btnTopCast.setOnClickListener(v -> castCurrentEpisode());
+        barInner.addView(btnTopCast);
+
         ImageView btnShare = makeTopBarIcon(R.drawable.ic_share_clean, "Compartilhar");
         btnShare.setOnClickListener(v -> shareSeries());
         barInner.addView(btnShare);
@@ -721,6 +728,19 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         }
     }
 
+    private void castCurrentEpisode() {
+        CatalogDb.Item ep = targetEpisode;
+        if (ep == null && !seasonNumbers.isEmpty()) {
+            List<CatalogDb.Item> first = seasonMap.get(seasonNumbers.get(0));
+            if (first != null && !first.isEmpty()) ep = first.get(0);
+        }
+        if (ep != null && ep.url != null && !ep.url.isEmpty()) {
+            ExternalPlayerHelper.show(this, buildEpisodeDisplayTitle(ep), ep.url, 2, seriesGroup, seriesLogo, seriesName);
+        } else {
+            Toast.makeText(this, "Aguarde os episódios carregarem para transmitir.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void shareSeries() {
         // Never leak raw stream URLs or credentials!
         StringBuilder msg = new StringBuilder();
@@ -888,7 +908,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         }));
 
         // Action 4: Abrir em player externo / TV
-        sheet.addView(makeSheetActionRow(R.drawable.ic_external, "Player externo / Enviar para TV", COLOR_TEXT_MAIN, v -> {
+        sheet.addView(makeSheetActionRow(R.drawable.ic_cast, "Transmitir para TV", COLOR_TEXT_MAIN, v -> {
             dlg.dismiss();
             ExternalPlayerHelper.show(this, buildEpisodeDisplayTitle(ep), ep.url, 2, seriesGroup, seriesLogo, seriesName);
         }));
@@ -1168,15 +1188,14 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         final ImageView ivLikeIcon;
         final TextView tvLikeLabel;
         final LinearLayout btnTrailer;
-        final LinearLayout btnCast;
         final TextView tvSynopsis;
         final TextView tvGenres;
         private String lastBackdropUrl = "";
         private String lastLogoUrl = "";
 
-        HeroVH(View v) {
-            super(v);
-            LinearLayout container = (LinearLayout) v;
+        HeroVH(View itemRoot) {
+            super(itemRoot);
+            LinearLayout container = (LinearLayout) itemRoot;
 
             // 1. Tall Hero FrameLayout
             FrameLayout heroFrame = new FrameLayout(SeriesActivity.this);
@@ -1293,7 +1312,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             ctaCol.addView(btnSecondary, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
 
-            // 3. Left-Aligned Action Icon Strip (Minha lista | Avaliar | Trailer | Player/TV)
+            // 3. Left-Aligned Action Icon Strip (Minha lista | Avaliar | Trailer)
             LinearLayout actionStrip = new LinearLayout(SeriesActivity.this);
             actionStrip.setOrientation(LinearLayout.HORIZONTAL);
             actionStrip.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -1320,18 +1339,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             btnTrailer.setOnClickListener(v -> openTrailer());
             actionStrip.addView(btnTrailer);
 
-            ImageView ivCast = new ImageView(SeriesActivity.this);
-            TextView tvCast = new TextView(SeriesActivity.this);
-            btnCast = makeActionStripItem(ivCast, tvCast, R.drawable.ic_external, "Player / TV");
-            btnCast.setOnClickListener(v -> {
-                if (targetEpisode != null) {
-                    ExternalPlayerHelper.show(SeriesActivity.this, buildEpisodeDisplayTitle(targetEpisode),
-                            targetEpisode.url, 2, seriesGroup, seriesLogo, seriesName);
-                } else {
-                    Toast.makeText(SeriesActivity.this, "Carregando episódios...", Toast.LENGTH_SHORT).show();
-                }
-            });
-            actionStrip.addView(btnCast);
+
 
             // 4. Synopsis (expandable on tap)
             tvSynopsis = new TextView(SeriesActivity.this);
@@ -1535,9 +1543,9 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         final View[] tabLines = new View[3];
         final String[] labels = {"Episódios", "Você também pode gostar", "Detalhes"};
 
-        TabsVH(View v) {
-            super(v);
-            LinearLayout wrap = (LinearLayout) v;
+        TabsVH(View itemRoot) {
+            super(itemRoot);
+            LinearLayout wrap = (LinearLayout) itemRoot;
 
             HorizontalScrollView hsv = new HorizontalScrollView(SeriesActivity.this);
             hsv.setHorizontalScrollBarEnabled(false);
@@ -1614,9 +1622,9 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         final TextView tvSeason;
         final ImageView ivArrow;
 
-        SeasonHeaderVH(View v) {
-            super(v);
-            LinearLayout row = (LinearLayout) v;
+        SeasonHeaderVH(View itemRoot) {
+            super(itemRoot);
+            LinearLayout row = (LinearLayout) itemRoot;
             tvSeason = new TextView(SeriesActivity.this);
             tvSeason.setTextColor(COLOR_TEXT_MAIN);
             tvSeason.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
@@ -1669,9 +1677,9 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         final TextView tvOverview;
         final ImageView btnMore;
 
-        EpisodeVH(View v) {
-            super(v);
-            LinearLayout root = (LinearLayout) v;
+        EpisodeVH(View itemRoot) {
+            super(itemRoot);
+            LinearLayout root = (LinearLayout) itemRoot;
 
             // Top row: 16:9 Thumbnail + Middle metadata + Download button
             LinearLayout topRow = new LinearLayout(SeriesActivity.this);
@@ -1882,6 +1890,11 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
             }
 
             itemView.setOnClickListener(v -> playEpisode(ep, false));
+            itemView.setOnLongClickListener(v -> {
+                ExternalPlayerHelper.show(SeriesActivity.this, buildEpisodeDisplayTitle(ep),
+                        ep.url, 2, seriesGroup, seriesLogo, seriesName);
+                return true;
+            });
             btnDl.setOnClickListener(v -> handleDownloadClick(ep));
             btnMore.setOnClickListener(v -> showEpisodeDetailSheet(ep));
 
@@ -1957,9 +1970,9 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         final ImageView[] posters = new ImageView[3];
         final TextView[] titles = new TextView[3];
 
-        SimilarRowVH(View v) {
-            super(v);
-            LinearLayout row = (LinearLayout) v;
+        SimilarRowVH(View itemRoot) {
+            super(itemRoot);
+            LinearLayout row = (LinearLayout) itemRoot;
             int screenW = getResources().getDisplayMetrics().widthPixels;
             int cardW = (screenW - dp(40) - dp(20)) / 3;
             int cardH = (int) (cardW * 1.48f);
@@ -2034,7 +2047,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
 
     private final class DetailsVH extends RecyclerView.ViewHolder {
         final LinearLayout col;
-        DetailsVH(View v) { super(v); col = (LinearLayout) v; }
+        DetailsVH(View itemRoot) { super(itemRoot); col = (LinearLayout) itemRoot; }
 
         void bind() {
             col.removeAllViews();
@@ -2085,7 +2098,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
 
     private static final class EmptyVH extends RecyclerView.ViewHolder {
         final TextView tv;
-        EmptyVH(View v) { super(v); tv = (TextView) v; }
+        EmptyVH(View itemRoot) { super(itemRoot); tv = (TextView) itemRoot; }
         void bind(String msg) { tv.setText(msg != null ? msg : ""); }
     }
 

@@ -250,6 +250,14 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
 
         barInner.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
+        ImageView btnTopCast = makeTopBarIcon(R.drawable.ic_cast, "Transmitir para TV");
+        LinearLayout.LayoutParams castLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        castLp.rightMargin = dp(2);
+        btnTopCast.setLayoutParams(castLp);
+        btnTopCast.setOnClickListener(v -> ExternalPlayerHelper.show(
+                MovieDetailActivity.this, cleanDisplayName(movieTitle), movieUrl, 1, movieGroup, movieLogo, ""));
+        barInner.addView(btnTopCast);
+
         ImageView btnShare = makeTopBarIcon(R.drawable.ic_share_clean, "Compartilhar");
         btnShare.setOnClickListener(v -> shareMovie());
         barInner.addView(btnShare);
@@ -752,9 +760,9 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         private String lastBackdropUrl = "";
         private String lastLogoUrl = "";
 
-        HeroVH(View v) {
-            super(v);
-            LinearLayout container = (LinearLayout) v;
+        HeroVH(View itemRoot) {
+            super(itemRoot);
+            LinearLayout container = (LinearLayout) itemRoot;
 
             FrameLayout heroFrame = new FrameLayout(MovieDetailActivity.this);
             heroFrame.setBackgroundColor(COLOR_BG_OLED);
@@ -894,12 +902,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             btnTrailer.setOnClickListener(v -> openTrailer());
             actionStrip.addView(btnTrailer);
 
-            ImageView ivExt = new ImageView(MovieDetailActivity.this);
-            TextView tvExt = new TextView(MovieDetailActivity.this);
-            LinearLayout btnExt = makeActionStripItem(ivExt, tvExt, R.drawable.ic_external, "Player / TV");
-            btnExt.setOnClickListener(v -> ExternalPlayerHelper.show(
-                    MovieDetailActivity.this, cleanDisplayName(movieTitle), movieUrl, 1, movieGroup, movieLogo, ""));
-            actionStrip.addView(btnExt);
+
 
             // Synopsis
             tvSynopsis = new TextView(MovieDetailActivity.this);
@@ -1098,9 +1101,9 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         final View[] tabLines = new View[2];
         final String[] labels = {"Você também pode gostar", "Detalhes"};
 
-        TabsVH(View v) {
-            super(v);
-            LinearLayout wrap = (LinearLayout) v;
+        TabsVH(View itemRoot) {
+            super(itemRoot);
+            LinearLayout wrap = (LinearLayout) itemRoot;
 
             HorizontalScrollView hsv = new HorizontalScrollView(MovieDetailActivity.this);
             hsv.setHorizontalScrollBarEnabled(false);
@@ -1177,9 +1180,9 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         final ImageView[] posters = new ImageView[3];
         final TextView[] titles = new TextView[3];
 
-        SimilarRowVH(View v) {
-            super(v);
-            LinearLayout row = (LinearLayout) v;
+        SimilarRowVH(View itemRoot) {
+            super(itemRoot);
+            LinearLayout row = (LinearLayout) itemRoot;
             int screenW = getResources().getDisplayMetrics().widthPixels;
             int cardW = (screenW - dp(40) - dp(20)) / 3;
             int cardH = (int) (cardW * 1.48f);
@@ -1256,7 +1259,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
 
     private final class DetailsVH extends RecyclerView.ViewHolder {
         final LinearLayout col;
-        DetailsVH(View v) { super(v); col = (LinearLayout) v; }
+        DetailsVH(View itemRoot) { super(itemRoot); col = (LinearLayout) itemRoot; }
 
         void bind() {
             col.removeAllViews();
@@ -1302,7 +1305,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
 
     private static final class EmptyVH extends RecyclerView.ViewHolder {
         final TextView tv;
-        EmptyVH(View v) { super(v); tv = (TextView) v; }
+        EmptyVH(View itemRoot) { super(itemRoot); tv = (TextView) itemRoot; }
         void bind(String msg) { tv.setText(msg != null ? msg : ""); }
     }
 
