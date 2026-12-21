@@ -18,7 +18,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Carrega /epg.json sob demanda (1x por sessao) para exibir "Agora: <programa>" nos canais Ao Vivo.
+ * Carrega /epg.json sob demanda (1x por sessao) para exibir "Agora: <programa>",
+ * proximo programa e barra de progresso nos canais Ao Vivo.
  */
 public final class EpgHelper {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -26,10 +27,29 @@ public final class EpgHelper {
     private static volatile boolean loading = false;
     private static volatile Map<String, JSONArray> channels = null;
 
+    public static final class NowInfo {
+        public final String title;
+        public final String nextTitle;
+        public final long startSec;
+        public final long endSec;
+        public final int progressPct;
+
+        public NowInfo(String title, String nextTitle, long startSec, long endSec, int progressPct) {
+            this.title = title;
+            this.nextTitle = nextTitle;
+            this.startSec = startSec;
+            this.endSec = endSec;
+            this.progressPct = progressPct;
+        }
+    }
+
     private EpgHelper() {}
 
     public static void ensureLoaded(final Runnable onReady) {
-        if (loaded) return;
+        if (loaded) {
+            if (onReady != null && channels != null && !channels.isEmpty()) MAIN.post(onReady);
+            return;
+        }
         if (loading) return;
         loading = true;
         new Thread(() -> {
@@ -71,29 +91,34 @@ public final class EpgHelper {
 
     private static String normKey(String raw) {
         if (raw == null) return "";
-        String s = Normalizer.normalize(raw, Normalizer.Form.NFD)
+        return Normalizer.normalize(raw, Normalizer.Form.NFD)
                 .replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
                 .toLowerCase(Locale.ROOT)
                 .replaceAll("\\b(4k|uhd|fhd|hd|sd|h265|hevc|brasil|br|alt|backup|bkp|op\\s*\\d+)\\b", " ")
                 .replaceAll("[^a-z0-9+]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
-        return s;
     }
 
-    public static String getNow(String channelName) {
+    private static JSONArray findList(String channelName) {
         Map<String, JSONArray> map = channels;
-        if (map == null || map.isEmpty() || channelName == null) return "";
+        if (map == null || map.isEmpty() || channelName == null) return null;
         String k = normKey(channelName);
-        if (k.isEmpty() || k.matches("^(24h|24\\s*h|24\\s*horas)\\b.*")) return "";
+        if (k.isEmpty() || k.matches("^(24h|24\\s*h|24\\s*horas)\\b.*")) return null;
         JSONArray list = map.get(k);
         if (list == null) {
             if (k.contains("sport tv")) list = map.get(k.replace("sport tv", "sportv"));
             else if (k.contains("caze tv") || k.contains("cazetv")) list = map.get("cazetv");
             else if (k.equals("tv globo") || k.startsWith("globo ")) list = map.get("globo");
             else if (k.startsWith("premiere")) list = map.get("premiere");
+            else if (k.startsWith("telecine")) list = map.get(k);
         }
-        if (list == null) return "";
+        return list;
+    }
+
+    public static NowInfo getNowInfo(String channelName) {
+        JSONArray list = findList(channelName);
+        if (list == null) return null;
         long now = System.currentTimeMillis() / 1000L;
         for (int i = 0; i < list.length(); i++) {
             JSONArray p = list.optJSONArray(i);
@@ -102,9 +127,27 @@ public final class EpgHelper {
             long en = p.optLong(1, 0L);
             if (now >= st && now < en) {
                 String title = p.optString(2, "").trim();
-                if (!title.isEmpty()) return "Agora: " + title;
+                if (title.isEmpty()) return null;
+                String nextTitle = "";
+                if (i + 1 < list.length()) {
+                    JSONArray nxt = list.optJSONArray(i + 1);
+                    if (nxt != null && nxt.length() >= 3) {
+                        nextTitle = nxt.optString(2, "").trim();
+                    }
+                }
+                int pct = 0;
+                if (en > st) {
+                    pct = (int) Math.max(4, Math.min(98, ((now - st) * 100L) / (en - st)));
+                }
+                return new NowInfo(title, nextTitle, st, en, pct);
             }
         }
-        return "";
+        return null;
+    }
+
+    public static String getNow(String channelName) {
+        NowInfo info = getNowInfo(channelName);
+        if (info == null || info.title.isEmpty()) return "";
+        return "Agora: " + info.title;
     }
 }

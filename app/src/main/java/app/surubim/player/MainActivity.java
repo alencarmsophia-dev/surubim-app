@@ -238,6 +238,69 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private boolean lastKidsUiState = false;
     private final java.util.List<FrameLayout> topProfileBtns = new java.util.ArrayList<>();
     private final java.util.List<FrameLayout> topSportsBtns = new java.util.ArrayList<>();
+    private final java.util.List<LinearLayout> topLiveTvBtns = new java.util.ArrayList<>();
+
+    // Pilula glass "● Ao Vivo" no topo (Modelo 6 aprovado) — zero poluicao na bolha inferior
+    private LinearLayout makeTopLiveTvPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setContentDescription("Canais ao Vivo");
+        pill.setPadding(dp(10), dp(6), dp(11), dp(6));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setColor(Color.parseColor("#4D181B23"));
+        bg.setCornerRadius(dp(99));
+        bg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        bg.setDither(true);
+        pill.setBackground(bg);
+
+        View dot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(Color.parseColor("#EF4444"));
+        dot.setBackground(dotBg);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(6), dp(6));
+        dlp.rightMargin = dp(6);
+        pill.addView(dot, dlp);
+
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(R.drawable.ic_live_broadcast);
+        ic.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        ilp.rightMargin = dp(5);
+        pill.addView(ic, ilp);
+
+        TextView tv = new TextView(this);
+        tv.setText("Ao Vivo");
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(12f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setSingleLine(true);
+        pill.addView(tv);
+
+        pill.setOnTouchListener((view, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(85).start();
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
+            }
+            return false;
+        });
+        pill.setOnClickListener(v -> {
+            if (ProfileManager.isKidsMode(this)) {
+                applyKidsUiState();
+                return;
+            }
+            LiveTvHubActivity.open(this);
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        });
+        pill.setVisibility(ProfileManager.isKidsMode(this) ? View.GONE : View.VISIBLE);
+        topLiveTvBtns.add(pill);
+        return pill;
+    }
 
     private FrameLayout makeTopSportsBtn() {
         FrameLayout btn = new FrameLayout(this);
@@ -287,6 +350,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             btn.setVisibility(kids ? View.GONE : View.VISIBLE);
             View dot = btn.findViewWithTag("sports_live_dot");
             if (dot != null) dot.setVisibility(liveCnt > 0 ? View.VISIBLE : View.GONE);
+        }
+        for (LinearLayout pill : topLiveTvBtns) {
+            pill.setVisibility(kids ? View.GONE : View.VISIBLE);
         }
     }
 
@@ -699,9 +765,15 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tvBrandTitle.setPadding(dp(10), 0, 0, 0);
         homeTopBar.addView(tvBrandTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        LinearLayout livePill = makeTopLiveTvPill();
+        LinearLayout.LayoutParams lplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(33));
+        lplp.rightMargin = dp(6);
+        homeTopBar.addView(livePill, lplp);
+
         FrameLayout spBtn = makeTopSportsBtn();
-        LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        splp.rightMargin = dp(4);
+        LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        splp.rightMargin = dp(2);
         homeTopBar.addView(spBtn, splp);
 
         FrameLayout dlBtn = new FrameLayout(this);
@@ -2530,9 +2602,15 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tvExpTitle.setPadding(dp(10), 0, 0, 0);
         exploreTopHdr.addView(tvExpTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        LinearLayout expLivePill = makeTopLiveTvPill();
+        LinearLayout.LayoutParams elplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(33));
+        elplp.rightMargin = dp(6);
+        exploreTopHdr.addView(expLivePill, elplp);
+
         FrameLayout expSpBtn = makeTopSportsBtn();
-        LinearLayout.LayoutParams esplp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        esplp.rightMargin = dp(4);
+        LinearLayout.LayoutParams esplp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        esplp.rightMargin = dp(2);
         exploreTopHdr.addView(expSpBtn, esplp);
 
         FrameLayout dBtn = new FrameLayout(this);

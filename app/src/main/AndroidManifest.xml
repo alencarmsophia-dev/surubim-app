@@ -82,6 +82,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode" />
 
         <activity
+            android:name=".LiveTvHubActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".SportsHubActivity"
             android:exported="false"
             android:screenOrientation="portrait"
