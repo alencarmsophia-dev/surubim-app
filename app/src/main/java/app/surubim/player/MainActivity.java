@@ -11,13 +11,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.animation.ArgbEvaluator;
-import android.animation.ValueAnimator;
-import android.graphics.Canvas;
-import android.graphics.LinearGradient;
-import android.graphics.Paint;
-import android.graphics.RadialGradient;
-import android.graphics.Shader;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
@@ -31,9 +24,6 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
-import android.view.Window;
-import android.view.WindowInsets;
-import android.view.WindowManager;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -90,22 +80,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private static final Pattern LEAD_DOTS = Pattern.compile("^[\\s•·∙●○▪▫◆◇★☆.\\-|►▸»]+");
     private static final Pattern ADULT_RE = Pattern.compile("(?i)\\b(adult|adulto|adultos|xxx|porn|18\\+|\\+18|erotic|erotico|hot|sexy|playboy|brazzers|xvideos)\\b");
 
-    private int activeTab = 0; // 0=Início, 1=Ao Vivo, 2=Filmes, 3=Séries, 4=Downloads, 5=Buscar
+    private int activeTab = 0; // 0=Início, 1=Ao Vivo, 2=Filmes, 3=Séries, 4=Downloads
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     // Superfícies principais
-    private FrameLayout homeWrap;
-    private ScrollView homeScroll;
-    private View homeTopSpacer, homeTopDivider;
+    private ScrollView homeWrap;
     private LinearLayout homeRailsBox;
-    private FrameLayout exploreWrap;
-    private LinearLayout liveWrap, downloadsWrap, searchOverlay;
+    private LinearLayout liveWrap, exploreWrap, downloadsWrap, searchOverlay;
     private FrameLayout startupCurtain;
     private boolean startupCurtainDismissed = false, startupRailsReady = false, startupHeroReady = false;
     private long startupShownAt = 0L;
 
-    // Hero Banner HD (dual layer crossfade + swipe + logo oficial TMDb)
-    private ImageView ivHeroBack, ivHeroFront, ivHeroLogo;
+    // Hero Banner HD (dual layer crossfade + swipe)
+    private ImageView ivHeroBack, ivHeroFront;
     private TextView tvHeroKicker, tvHeroTitle, tvHeroMeta, tvHeroOver, tvHomeNotice, tvHeroFavLabel, tvLiveNoticeText;
     private boolean showingSyncNotice = false;
     private final CatalogSyncManager.Listener catalogSyncListener = new CatalogSyncManager.Listener() {
@@ -158,7 +145,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private final Runnable heroTick = new Runnable() {
         @Override
         public void run() {
-            if (activeTab == 0 && heroItems.size() > 1) {
+            if (activeTab == 0 && searchOverlay.getVisibility() != View.VISIBLE && heroItems.size() > 1) {
                 heroIdx = (heroIdx + 1) % heroItems.size();
                 bindHero(heroIdx);
             }
@@ -189,15 +176,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // Filmes / Séries — Carrosséis curados por gênero (sem botões de filtro, estilo streaming)
     private TextView tvExpTitle;
-    private AmbientHeroGlowView expAmbientBg;
-    private View expTopSpacer, expTopDivider;
-    private ImageView ivExpHeroBack, ivExpHeroFront, ivExpHeroLogo, ivExpHeroFavIcon;
-    private TextView tvExpHeroTitle, tvExpHeroMeta, tvExpHeroFavLabel;
-    private LinearLayout expHeroPlayBtn, expHeroFavBtn, expHeroDots;
-    private final List<CatalogDb.Item> expHeroItems = new ArrayList<>();
-    private int expHeroIdx = 0;
-    private float expHeroTouchX = 0f, expHeroTouchY = 0f;
-    private boolean expHeroSwiping = false;
     private LinearLayout expRailsBox;
     private ScrollView expScroll;
     private int expType = 1;
@@ -222,79 +200,19 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private int searchFilterType = -1; // -1=Tudo, 1=Filmes, 2=Séries, 0=Ao Vivo
     private Runnable pendingSearch;
 
-    // Bottom Navigation (4 abas em cápsula flutuante estilo Netflix)
-    private final LinearLayout[] dockSlots = new LinearLayout[4];
-    private final ImageView[] dockIcons = new ImageView[4];
-    private final TextView[] dockLabels = new TextView[4];
-    private LinearLayout floatingDock;
-    private AmbientHeroGlowView homeAmbientBg;
-    private LinearLayout homeTopBar, liveTopHdr, liveChTopHdr, exploreTopHdr, downloadsTopHdr, searchTopHdr;
-    private LinearLayout searchRecsWrap;
-    private RecyclerView rvSearchRecs;
-    private final List<CatalogDb.Item> searchRecItems = new ArrayList<>();
-    private SearchRecAdapter searchRecAdapter;
-    private boolean searchRecsLoaded = false;
-    private int cachedTopInset = 0, cachedBottomInset = 0;
+    // Bottom Navigation (5 abas perfeitamente centralizadas)
+    private final FrameLayout[] navPills = new FrameLayout[5];
+    private final ImageView[] navIcons = new ImageView[5];
+    private final TextView[] navLabels = new TextView[5];
+    private final LinearLayout[] navItems = new LinearLayout[5];
     private boolean lastKidsUiState = false;
     private final java.util.List<FrameLayout> topProfileBtns = new java.util.ArrayList<>();
-    private final java.util.List<FrameLayout> topSportsBtns = new java.util.ArrayList<>();
-
-    private FrameLayout makeTopSportsBtn() {
-        FrameLayout btn = new FrameLayout(this);
-        btn.setContentDescription("Central de Esportes");
-        ImageView ic = new ImageView(this);
-        ic.setImageResource(R.drawable.ic_nav_sports_modern);
-        ic.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-        btn.addView(ic, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-
-        View liveDot = new View(this);
-        liveDot.setTag("sports_live_dot");
-        GradientDrawable dotBg = new GradientDrawable();
-        dotBg.setShape(GradientDrawable.OVAL);
-        dotBg.setColor(Color.parseColor("#EF4444"));
-        dotBg.setStroke(dp(1), Color.BLACK);
-        liveDot.setBackground(dotBg);
-        liveDot.setVisibility(View.GONE);
-        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(7), dp(7), Gravity.TOP | Gravity.END);
-        dlp.setMargins(0, dp(7), dp(7), 0);
-        btn.addView(liveDot, dlp);
-
-        btn.setOnTouchListener((view, ev) -> {
-            int act = ev.getActionMasked();
-            if (act == android.view.MotionEvent.ACTION_DOWN) {
-                view.animate().scaleX(0.90f).scaleY(0.90f).setDuration(85).start();
-            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
-                view.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
-            }
-            return false;
-        });
-        btn.setOnClickListener(v -> {
-            if (ProfileManager.isKidsMode(this)) {
-                applyKidsUiState();
-                return;
-            }
-            openSportsHub(0);
-        });
-        btn.setVisibility(ProfileManager.isKidsMode(this) ? View.GONE : View.VISIBLE);
-        topSportsBtns.add(btn);
-        return btn;
-    }
-
-    private void refreshTopSportsBadges() {
-        boolean kids = ProfileManager.isKidsMode(this);
-        int liveCnt = kids ? 0 : SportsGuideHelper.getCachedLiveCount();
-        for (FrameLayout btn : topSportsBtns) {
-            btn.setVisibility(kids ? View.GONE : View.VISIBLE);
-            View dot = btn.findViewWithTag("sports_live_dot");
-            if (dot != null) dot.setVisibility(liveCnt > 0 ? View.VISIBLE : View.GONE);
-        }
-    }
 
     private FrameLayout makeTopProfileBtn() {
         FrameLayout btn = new FrameLayout(this);
         btn.setOnClickListener(v -> ProfileSheetHelper.show(this));
         topProfileBtns.add(btn);
-        bindProfileBtn(btn, ProfileManager.getActiveDisplayProfile(this));
+        bindProfileBtn(btn, ProfileManager.getActiveProfile(this));
         return btn;
     }
 
@@ -313,12 +231,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
     }
 
-    public void openDownloadsFromProfile() {
-        selectTab(4);
-    }
-
     public void refreshTopProfileAvatars() {
-        ProfileManager.Profile ap = ProfileManager.getActiveDisplayProfile(this);
+        ProfileManager.Profile ap = ProfileManager.getActiveProfile(this);
         for (FrameLayout btn : topProfileBtns) {
             bindProfileBtn(btn, ap);
         }
@@ -327,30 +241,50 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void applyKidsUiState() {
         boolean kids = ProfileManager.isKidsMode(this);
-        refreshTopSportsBadges();
-        if (!kids) {
-            SportsGuideHelper.prewarmAsync(getApplicationContext());
-            handler.postDelayed(this::refreshTopSportsBadges, 2500);
-        }
         if (kids != lastKidsUiState) {
             lastKidsUiState = kids;
             loadedExpType = -1;
-            searchRecsLoaded = false;
             if (kids && searchFilterType == 0) searchFilterType = -1;
         }
-        if (tvHeroKicker != null) tvHeroKicker.setTextColor(Color.parseColor(kids ? "#38BDF8" : "#E8BC66"));
+        if (navItems[1] != null) navItems[1].setVisibility(kids ? View.GONE : View.VISIBLE);
+        if (tvHeroKicker != null) tvHeroKicker.setTextColor(Color.parseColor(kids ? "#38BDF8" : "#D9A441"));
         if (kids && activeTab == 1) {
             selectTab(0);
-        } else {
-            updateDockVisuals();
+        } else if (navIcons[0] != null) {
+            int accent = Color.parseColor(kids ? "#38BDF8" : "#D9A441");
+            for (int i = 0; i < 5; i++) {
+                if (navIcons[i] == null || navLabels[i] == null) continue;
+                boolean on = (i == activeTab);
+                int c = on ? accent : Color.parseColor("#7D879C");
+                navIcons[i].setColorFilter(c, PorterDuff.Mode.SRC_IN);
+                navLabels[i].setTextColor(c);
+            }
         }
     }
+
+    private final java.util.concurrent.ExecutorService liveDbExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "SurubimMobileLiveDB");
+                t.setPriority(Thread.NORM_PRIORITY);
+                t.setDaemon(true);
+                return t;
+            });
+    private final java.util.LinkedHashMap<String, List<CatalogDb.Item>> liveBucketChannelCache =
+            new java.util.LinkedHashMap<String, List<CatalogDb.Item>>(6, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, List<CatalogDb.Item>> eldest) {
+                    return size() > 4;
+                }
+            };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!IntegrityGuard.verify(this)) {
+            finishAffinity();
+            return;
+        }
         getWindow().setFormat(PixelFormat.RGBA_8888);
-        enableEdgeToEdge();
         savePendingPairDeepLink(getIntent());
         if (!ApiClient.prefs(this).getBoolean("catalog_ready", false)) {
             startActivity(new Intent(this, SetupActivity.class));
@@ -382,6 +316,12 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }));
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
+        // Pre-aquecimento silencioso da aba Ao Vivo fora da fila AppExecutors.io
+        handler.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed() && liveCategories.isEmpty() && currentLiveCategory == null && activeTab != 1) {
+                loadLiveCategoryHub();
+            }
+        }, 1200L);
     }
 
 
@@ -418,23 +358,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
     }
 
-    private String lastActiveProfileId = null;
-
     @Override
     protected void onResume() {
         super.onResume();
-        String curPid = ProfileManager.getActiveProfileId(this);
-        if (lastActiveProfileId == null) {
-            lastActiveProfileId = curPid;
-        } else if (curPid != null && !curPid.equals(lastActiveProfileId)) {
-            lastActiveProfileId = curPid;
-            recreate();
-            return;
-        }
-        if (SettingsActivity.pendingOpenDownloads) {
-            SettingsActivity.pendingOpenDownloads = false;
-            openDownloadsFromProfile();
-        }
         DownloadManagerHelper.get(this).addListener(this);
         handler.removeCallbacks(heroTick);
         handler.removeCallbacks(noticePollTick);
@@ -462,11 +388,12 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         CatalogSyncManager.removeListener(catalogSyncListener);
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
+        try { liveDbExec.shutdownNow(); } catch (Throwable ignored) {}
     }
 
     @Override
     public void onBackPressed() {
-        if (activeTab == 5) {
+        if (searchOverlay.getVisibility() == View.VISIBLE) {
             closeSearchOverlay();
             return;
         }
@@ -530,99 +457,65 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         content.addView(downloadsWrap, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 5. Busca Nativa (Aba 5 — mantém o menu inferior flutuante visível igual Netflix)
-        searchOverlay = buildSearchOverlay();
-        searchOverlay.setVisibility(View.GONE);
-        content.addView(searchOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // 5. Barra Inferior perfeitamente centralizada (5 abas)
+        View div = new View(this);
+        div.setBackgroundColor(Color.parseColor("#182032"));
+        root.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
-        outer.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setGravity(Gravity.CENTER_VERTICAL);
+        nav.setBackgroundColor(Color.parseColor("#0A0D14"));
+        nav.setPadding(dp(4), dp(8), dp(4), dp(10));
 
-        // 6. Menu Inferior Flutuante Estilo Netflix (4 abas: Início, Filmes, Séries, Buscar)
-        floatingDock = new LinearLayout(this);
-        floatingDock.setOrientation(LinearLayout.HORIZONTAL);
-        floatingDock.setGravity(Gravity.CENTER_VERTICAL);
-        floatingDock.setBackgroundResource(R.drawable.bg_netflix_dock);
-        floatingDock.setElevation(dp(14));
-        floatingDock.setPadding(dp(5), dp(5), dp(5), dp(5));
+        int[] icRes = {R.drawable.ic_home, R.drawable.ic_live, R.drawable.ic_movies, R.drawable.ic_series, R.drawable.ic_download};
+        String[] labels = {"Início", "Ao Vivo", "Filmes", "Séries", "Downloads"};
+        for (int i = 0; i < 5; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            item.setOnClickListener(v -> selectTab(idx));
 
-        int[] dockIcRes = {
-                R.drawable.ic_nav_home_modern,
-                R.drawable.ic_nav_movies_modern,
-                R.drawable.ic_nav_series_modern,
-                R.drawable.ic_nav_search_modern
-        };
-        String[] dockTxt = {"Início", "Filmes", "Séries", "Buscar"};
-        for (int i = 0; i < 4; i++) {
-            final int slotIdx = i;
-            LinearLayout slot = new LinearLayout(this);
-            slot.setOrientation(LinearLayout.VERTICAL);
-            slot.setGravity(Gravity.CENTER);
-            slot.setPadding(dp(4), dp(6), dp(4), dp(6));
-            slot.setOnClickListener(v -> {
-                v.animate().cancel();
-                v.setScaleX(0.92f);
-                v.setScaleY(0.92f);
-                v.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
-                if (slotIdx == 0) selectTab(0);
-                else if (slotIdx == 1) selectTab(2);
-                else if (slotIdx == 2) selectTab(3);
-                else selectTab(5);
-            });
-
+            FrameLayout pill = new FrameLayout(this);
             ImageView iv = new ImageView(this);
-            iv.setImageResource(dockIcRes[i]);
-            slot.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+            iv.setImageResource(icRes[i]);
+            pill.addView(iv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(50), dp(28));
+            plp.gravity = Gravity.CENTER_HORIZONTAL;
+            item.addView(pill, plp);
 
             TextView tv = new TextView(this);
-            tv.setText(dockTxt[i]);
+            tv.setText(labels[i]);
             tv.setGravity(Gravity.CENTER);
             tv.setTextSize(10.5f);
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp.topMargin = dp(2);
-            slot.addView(tv, tlp);
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = dp(3);
+            item.addView(tv, tlp);
 
-            dockSlots[i] = slot;
-            dockIcons[i] = iv;
-            dockLabels[i] = tv;
-            floatingDock.addView(slot, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            navItems[i] = item;
+            navPills[i] = pill;
+            navIcons[i] = iv;
+            navLabels[i] = tv;
+            nav.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
+        root.addView(nav, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        outer.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(64), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        dockLp.leftMargin = dp(20);
-        dockLp.rightMargin = dp(20);
-        dockLp.bottomMargin = dp(14) + cachedBottomInset;
-        outer.addView(floatingDock, dockLp);
+        // 6. Overlay de Busca Global (abre ao tocar na lupa no topo)
+        searchOverlay = buildSearchOverlay();
+        searchOverlay.setVisibility(View.GONE);
+        outer.addView(searchOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // 7. Cortina cinematográfica de abertura (esconde totalmente qualquer carregamento inicial)
         startupShownAt = System.currentTimeMillis();
         startupCurtain = buildStartupCurtain();
-        startupCurtain.setElevation(dp(32));
         outer.addView(startupCurtain, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         handler.postDelayed(this::dismissStartupCurtain, 11500);
 
-        cachedTopInset = getStatusBarHeightFallback();
-        cachedBottomInset = getNavBarHeightFallback();
-        applySystemInsets(cachedTopInset, cachedBottomInset);
-        outer.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top = insets.getSystemWindowInsetTop();
-            int bot = insets.getSystemWindowInsetBottom();
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
-                top = sys.top;
-                bot = sys.bottom;
-            }
-            if (top != cachedTopInset || bot != cachedBottomInset) {
-                cachedTopInset = top;
-                cachedBottomInset = bot;
-                applySystemInsets(top, bot);
-            }
-            return insets;
-        });
         setContentView(outer);
     }
 
@@ -636,106 +529,17 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         return btn;
     }
 
-    // ==================== 1. INÍCIO (ESTILO NETFLIX EDGE-TO-EDGE + TOPO STICKY SUAVE) ====================
-    private FrameLayout buildHomeView() {
-        FrameLayout container = new FrameLayout(this);
-
-        homeScroll = new ScrollView(this);
-        homeScroll.setVerticalScrollBarEnabled(false);
-        container.addView(homeScroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        FrameLayout homeCanvas = new FrameLayout(this);
-        homeScroll.addView(homeCanvas, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // Aura ambiente localizada estilo Netflix (zero pixelização, zero banding, concentrada atrás do Hero)
-        homeAmbientBg = new AmbientHeroGlowView(this);
-        homeAmbientBg.setGlowColor(Color.parseColor("#1B2D45"), false);
-        homeCanvas.addView(homeAmbientBg, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(520), Gravity.TOP));
+    // ==================== 1. INÍCIO (HERO HD + TOP 10 + CARROSSÉIS) ====================
+    private ScrollView buildHomeView() {
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        homeCanvas.addView(col, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Espaçador do topo para o Hero Card nascer logo abaixo da barra fixa (sem filtros no topo)
-        homeTopSpacer = new View(this);
-        col.addView(homeTopSpacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)));
-
-        // Barra superior Sticky Edge-to-Edge com transição suave ao rolar (transparente -> escuro translúcido)
-        LinearLayout topOverlayWrap = new LinearLayout(this);
-        topOverlayWrap.setOrientation(LinearLayout.VERTICAL);
-        topOverlayWrap.setElevation(dp(8));
-
-        homeTopBar = new LinearLayout(this);
-        homeTopBar.setOrientation(LinearLayout.HORIZONTAL);
-        homeTopBar.setGravity(Gravity.CENTER_VERTICAL);
-        homeTopBar.setPadding(dp(16), dp(12), dp(16), dp(10));
-        homeTopBar.setBackgroundColor(Color.TRANSPARENT);
-
-        ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.logo_mark);
-        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        homeTopBar.addView(mark, new LinearLayout.LayoutParams(dp(34), dp(34)));
-
-        TextView tvBrandTitle = new TextView(this);
-        tvBrandTitle.setText("Início");
-        tvBrandTitle.setTextColor(Color.WHITE);
-        tvBrandTitle.setTextSize(21);
-        tvBrandTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvBrandTitle.setPadding(dp(10), 0, 0, 0);
-        homeTopBar.addView(tvBrandTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        FrameLayout spBtn = makeTopSportsBtn();
-        LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        splp.rightMargin = dp(4);
-        homeTopBar.addView(spBtn, splp);
-
-        FrameLayout dlBtn = new FrameLayout(this);
-        dlBtn.setOnClickListener(v -> selectTab(4));
-        ImageView icDl = new ImageView(this);
-        icDl.setImageResource(R.drawable.ic_download);
-        icDl.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-        dlBtn.addView(icDl, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-        LinearLayout.LayoutParams dllp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        dllp.rightMargin = dp(8);
-        homeTopBar.addView(dlBtn, dllp);
-
-        FrameLayout avatarBtn = makeTopProfileBtn();
-        homeTopBar.addView(avatarBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        topOverlayWrap.addView(homeTopBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        homeTopDivider = new View(this);
-        homeTopDivider.setBackgroundColor(Color.parseColor("#24FFFFFF"));
-        homeTopDivider.setAlpha(0f);
-        topOverlayWrap.addView(homeTopDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
-
-        container.addView(topOverlayWrap, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-        // Transição suave da barra superior e paralaxe leve do fundo ao rolar (60fps)
-        homeScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
-            if (homeScroll == null || homeTopBar == null) return;
-            int sy = homeScroll.getScrollY();
-            float t = Math.min(1f, Math.max(0f, sy / (float) Math.max(1, dp(130))));
-            int alpha = Math.round(t * 232f);
-            homeTopBar.setBackgroundColor(Color.argb(alpha, 7, 9, 14));
-            if (homeTopDivider != null) homeTopDivider.setAlpha(t * 0.85f);
-            if (homeAmbientBg != null) {
-                homeAmbientBg.setTranslationY(sy * 0.28f);
-                homeAmbientBg.setAlpha(1f - t * 0.42f);
-            }
-        });
-
-        // Hero Card Emoldurado HD (estilo Netflix) com Crossfade e Swipe
+        // Hero Banner Full-Bleed HD (445dp) com Crossfade e Swipe
         FrameLayout hero = new FrameLayout(this);
-        hero.setBackgroundResource(R.drawable.bg_netflix_hero_card);
-        hero.setClipToOutline(true);
-        hero.setElevation(dp(8));
-
         ivHeroBack = new ImageView(this);
         ivHeroBack.setScaleType(ImageView.ScaleType.CENTER_CROP);
         ivHeroBack.setBackgroundColor(Color.parseColor("#0D121D"));
@@ -745,95 +549,124 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         ivHeroFront.setScaleType(ImageView.ScaleType.CENTER_CROP);
         hero.addView(ivHeroFront, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        View topFade = new View(this);
+        topFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#C807090E"), Color.TRANSPARENT}));
+        hero.addView(topFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(110), Gravity.TOP));
+
         View botFade = new View(this);
-        botFade.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT, Color.parseColor("#6607090E"), Color.parseColor("#DB07090E"), Color.parseColor("#F507090E")}));
-        hero.addView(botFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260), Gravity.BOTTOM));
+        botFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.TRANSPARENT, Color.parseColor("#B007090E"), Color.parseColor("#FF07090E")}));
+        hero.addView(botFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(270), Gravity.BOTTOM));
 
-        // Mini marca S no canto superior esquerdo do card (assinatura visual)
-        ImageView cardMark = new ImageView(this);
-        cardMark.setImageResource(R.drawable.logo_mark);
-        cardMark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams cmlp = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.START);
-        cmlp.setMargins(dp(14), dp(14), 0, 0);
-        hero.addView(cardMark, cmlp);
+        // Barra superior flutuante: Marca SURUBIM + Buscar + Perfil
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(18), dp(16), dp(18), dp(10));
 
-        // Informações centralizadas + 2 botões largos empilhados (estilo Netflix)
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.logo_mark);
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        topBar.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        View topSpacer = new View(this);
+        topBar.addView(topSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        FrameLayout searchBtn = makeTopCircleBtn(R.drawable.ic_search, v -> openSearchOverlay());
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        sblp.rightMargin = dp(10);
+        topBar.addView(searchBtn, sblp);
+
+        FrameLayout avatarBtn = makeTopProfileBtn();
+        topBar.addView(avatarBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        hero.addView(topBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        // Informações + Botões + Indicadores do Hero
         LinearLayout heroInfo = new LinearLayout(this);
         heroInfo.setOrientation(LinearLayout.VERTICAL);
-        heroInfo.setGravity(Gravity.CENTER_HORIZONTAL);
-        heroInfo.setPadding(dp(16), 0, dp(16), dp(16));
+        heroInfo.setPadding(dp(18), 0, dp(18), dp(14));
 
-        // Kicker e sinopse ocultos para visual limpo estilo Netflix (apenas logo oficial + 1 linha de metadados)
         tvHeroKicker = new TextView(this);
-        tvHeroKicker.setVisibility(View.GONE);
+        tvHeroKicker.setText("EM DESTAQUE");
+        tvHeroKicker.setTextColor(Color.parseColor("#D9A441"));
+        tvHeroKicker.setTextSize(10.5f);
+        tvHeroKicker.setLetterSpacing(0.22f);
+        tvHeroKicker.setTypeface(Typeface.DEFAULT_BOLD);
         heroInfo.addView(tvHeroKicker);
-
-        ivHeroLogo = new ImageView(this);
-        ivHeroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        ivHeroLogo.setAdjustViewBounds(true);
-        ivHeroLogo.setVisibility(View.GONE);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(250), dp(82));
-        logoLp.bottomMargin = dp(8);
-        heroInfo.addView(ivHeroLogo, logoLp);
 
         tvHeroTitle = new TextView(this);
         tvHeroTitle.setText("");
         tvHeroTitle.setTextColor(Color.WHITE);
-        tvHeroTitle.setTextSize(28);
+        tvHeroTitle.setTextSize(26);
         tvHeroTitle.setMaxLines(2);
         tvHeroTitle.setEllipsize(TextUtils.TruncateAt.END);
-        tvHeroTitle.setGravity(Gravity.CENTER);
-        tvHeroTitle.setShadowLayer(10f, 0f, 2f, Color.parseColor("#DD000000"));
-        tvHeroTitle.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
-        tvHeroTitle.setPadding(dp(8), dp(2), dp(8), dp(6));
+        tvHeroTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvHeroTitle.setPadding(0, dp(4), 0, dp(4));
         heroInfo.addView(tvHeroTitle);
 
         tvHeroMeta = new TextView(this);
-        tvHeroMeta.setTextColor(Color.parseColor("#E6ECF7"));
-        tvHeroMeta.setTextSize(13f);
-        tvHeroMeta.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tvHeroMeta.setGravity(Gravity.CENTER);
-        tvHeroMeta.setPadding(0, 0, 0, dp(14));
+        tvHeroMeta.setTextColor(Color.parseColor("#C7D0E0"));
+        tvHeroMeta.setTextSize(12.5f);
         heroInfo.addView(tvHeroMeta);
 
         tvHeroOver = new TextView(this);
-        tvHeroOver.setVisibility(View.GONE);
+        tvHeroOver.setTextColor(Color.parseColor("#A4AEBF"));
+        tvHeroOver.setTextSize(12.5f);
+        tvHeroOver.setMaxLines(2);
+        tvHeroOver.setEllipsize(TextUtils.TruncateAt.END);
+        tvHeroOver.setPadding(0, dp(6), 0, dp(14));
         heroInfo.addView(tvHeroOver);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL);
 
         heroPlayBtn = new LinearLayout(this);
         heroPlayBtn.setOrientation(LinearLayout.HORIZONTAL);
         heroPlayBtn.setGravity(Gravity.CENTER);
-        heroPlayBtn.setBackgroundResource(R.drawable.bg_netflix_btn_primary);
+        heroPlayBtn.setBackgroundResource(R.drawable.bg_gold_pill);
+        heroPlayBtn.setPadding(dp(22), 0, dp(24), 0);
         ImageView icP = new ImageView(this);
         icP.setImageResource(R.drawable.ic_play_dark);
         heroPlayBtn.addView(icP, new LinearLayout.LayoutParams(dp(16), dp(16)));
         TextView tvP = new TextView(this);
         tvP.setText("Assistir");
-        tvP.setTextColor(Color.parseColor("#0D1017"));
-        tvP.setTextSize(14.5f);
+        tvP.setTextColor(Color.parseColor("#120E08"));
+        tvP.setTextSize(14);
         tvP.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvP.setPadding(dp(8), 0, 0, 0);
         heroPlayBtn.addView(tvP);
-        heroInfo.addView(heroPlayBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        btnRow.addView(heroPlayBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
 
         heroFavBtn = new LinearLayout(this);
         heroFavBtn.setOrientation(LinearLayout.HORIZONTAL);
         heroFavBtn.setGravity(Gravity.CENTER);
-        heroFavBtn.setBackgroundResource(R.drawable.bg_netflix_btn_secondary);
+        heroFavBtn.setBackgroundResource(R.drawable.bg_glass_btn);
+        heroFavBtn.setPadding(dp(18), 0, dp(20), 0);
         ivHeroFavIcon = new ImageView(this);
         ivHeroFavIcon.setImageResource(R.drawable.ic_plus);
-        heroFavBtn.addView(ivHeroFavIcon, new LinearLayout.LayoutParams(dp(17), dp(17)));
+        heroFavBtn.addView(ivHeroFavIcon, new LinearLayout.LayoutParams(dp(16), dp(16)));
         tvHeroFavLabel = new TextView(this);
-        tvHeroFavLabel.setText("Minha lista");
+        tvHeroFavLabel.setText("Minha Lista");
         tvHeroFavLabel.setTextColor(Color.WHITE);
-        tvHeroFavLabel.setTextSize(14f);
+        tvHeroFavLabel.setTextSize(13.5f);
         tvHeroFavLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvHeroFavLabel.setPadding(dp(8), 0, 0, 0);
         heroFavBtn.addView(tvHeroFavLabel);
-        LinearLayout.LayoutParams hflp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        hflp.topMargin = dp(10);
-        heroInfo.addView(heroFavBtn, hflp);
+        LinearLayout.LayoutParams hflp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        hflp.leftMargin = dp(10);
+        btnRow.addView(heroFavBtn, hflp);
+
+        heroInfo.addView(btnRow);
+
+        heroDots = new LinearLayout(this);
+        heroDots.setOrientation(LinearLayout.HORIZONTAL);
+        heroDots.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hdlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hdlp.topMargin = dp(16);
+        heroInfo.addView(heroDots, hdlp);
 
         hero.addView(heroInfo, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
@@ -873,17 +706,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             return false;
         });
 
-        LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(465));
-        heroLp.setMargins(dp(16), 0, dp(16), 0);
-        col.addView(hero, heroLp);
-
-        heroDots = new LinearLayout(this);
-        heroDots.setOrientation(LinearLayout.HORIZONTAL);
-        heroDots.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams hdlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hdlp.topMargin = dp(12);
-        hdlp.bottomMargin = dp(4);
-        col.addView(heroDots, hdlp);
+        col.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(445)));
 
         // Banner de Avisos ao Vivo enviados pelo Painel Admin
         liveNoticeBar = new LinearLayout(this);
@@ -940,7 +763,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         homeRailsBox.setPadding(0, dp(4), 0, dp(24));
         col.addView(homeRailsBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        return container;
+        return sv;
     }
 
     private void loadHomeContent() {
@@ -987,10 +810,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             collectPrewarmSplit(series, 4, priorityCards, deferredCards);
             collectPrewarmSplit(favs, 0, priorityCards, deferredCards);
 
-            // Pré-aquecimento estratégico na entrada (banners HD do Hero + capas visíveis + Top 10 16:9 com logo TMDB)
+            // Pré-aquecimento estratégico na entrada (banners HD do Hero + capas visíveis da Home)
             TmdbClient.prewarmHomeSync(this, heroes, priorityCards, deferredCards, startupCurtainDismissed ? 1200L : 5500L);
-            TmdbClient.prewarmTop10Sync(this, top10Movies, top10Series, 3, startupCurtainDismissed ? 800L : 2400L);
-            TmdbClient.prewarmTop10RemainingAsync(this, top10Movies, top10Series, 3);
 
             final List<CatalogDb.Item> finalMovies = movies;
             final List<CatalogDb.Item> finalSeries = series;
@@ -1003,13 +824,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 startupRailsReady = true;
                 if (!heroItems.isEmpty()) bindHero(0); else { startupHeroReady = true; maybeDismissStartupCurtain(); }
 
-                        homeRailsBox.removeAllViews();
+                homeRailsBox.removeAllViews();
                 if (!cont.isEmpty()) addPosterRail("Continuar assistindo", cont, false);
                 if (!top10Movies.isEmpty()) addPosterRail(kidsMode ? "Top 10 Filmes Kids" : "Top 10 Filmes em Alta", top10Movies, true);
-                if (!finalMovies.isEmpty()) addPosterRail(kidsMode ? "Filmes Kids" : "Filmes em Destaque", finalMovies, false);
                 if (!top10Series.isEmpty()) addPosterRail(kidsMode ? "Top 10 Séries Kids" : "Top 10 Séries em Alta", top10Series, true);
-                if (!finalSeries.isEmpty()) addPosterRail(kidsMode ? "Séries Kids" : "Séries em Destaque", finalSeries, false);
                 if (!favs.isEmpty()) addPosterRail("Minha Lista", favs, false);
+                if (!finalMovies.isEmpty()) addPosterRail(kidsMode ? "Filmes Kids" : "Filmes em Destaque", finalMovies, false);
+                if (!finalSeries.isEmpty()) addPosterRail(kidsMode ? "Séries Kids" : "Séries em Destaque", finalSeries, false);
                 if (!kidsMode) addTodayGamesHomeRail();
             });
         });
@@ -1088,14 +909,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void bindHero(int idx) {
         if (idx < 0 || idx >= heroItems.size()) return;
         final CatalogDb.Item it = heroItems.get(idx);
-        tvHeroTitle.setText(cleanDisplayTitle(it.name));
-        tvHeroTitle.setVisibility(View.GONE);
-        if (ivHeroLogo != null) {
-            ivHeroLogo.animate().cancel();
-            ivHeroLogo.setImageBitmap(null);
-            ivHeroLogo.setVisibility(View.GONE);
-        }
-        tvHeroMeta.setText(it.type == 2 ? "Série" : "Filme");
+        tvHeroKicker.setText(it.type == 2 ? "EM DESTAQUE  ·  SÉRIE" : "EM DESTAQUE  ·  FILME");
+        tvHeroTitle.setText(it.name);
+        tvHeroMeta.setText("");
+        tvHeroOver.setText("");
 
         heroPlayBtn.setOnClickListener(v -> openItem(it));
         final int expectedFavIdx = idx;
@@ -1117,6 +934,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             });
         });
 
+        // Indicadores centralizados e clicáveis
         heroDots.removeAllViews();
         for (int i = 0; i < heroItems.size(); i++) {
             final int target = i;
@@ -1136,115 +954,59 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             heroDots.addView(d, dlp);
         }
 
+        // Crossfade HD real (w1280) sem embaçamento — com fast-path 0ms quando já pré-aquecido
         final int expectedIdx = idx;
         CatalogDb.TmdbEntry preEntry = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
-        if (preEntry != null) applyHeroMeta(preEntry);
-        else TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
-            if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
-            if (entry != null) applyHeroMeta(entry);
-        });
-
-        // Cartaz vertical SEM TEXTO + Logo PNG oficial (ZERO duplicação de logos!)
-        TmdbClient.HeroArt preArt = TmdbClient.getCachedHeroArt(it.type, it.name);
-        if (preArt != null) {
-            applyHeroArtToViews(preArt, preEntry, it, expectedIdx);
-        } else {
-            TmdbClient.fetchHeroArt(this, it.type, it.name, it.grp, art -> {
-                if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
-                CatalogDb.TmdbEntry curEntry = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
-                if (curEntry != null) {
-                    applyHeroArtToViews(art, curEntry, it, expectedIdx);
-                } else {
-                    TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
-                        if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
-                        if (entry != null) applyHeroMeta(entry);
-                        applyHeroArtToViews(art, entry, it, expectedIdx);
-                    });
-                }
-            });
-        }
-    }
-
-    private void applyHeroArtToViews(TmdbClient.HeroArt art, CatalogDb.TmdbEntry entry, CatalogDb.Item it, int expectedIdx) {
-        if (art != null && art.isTextless && art.artworkUrl != null && !art.artworkUrl.isEmpty()) {
-            Bitmap cachedBg = ImageLoader.get(this).getCachedHero(art.artworkUrl);
-            if (cachedBg != null) {
-                crossfadeHeroBitmap(cachedBg);
+        if (preEntry != null) {
+            applyHeroMeta(preEntry);
+            String preBg = (preEntry.backdrop != null && !preEntry.backdrop.isEmpty()) ? preEntry.backdrop
+                    : ((preEntry.poster != null && !preEntry.poster.isEmpty()) ? preEntry.poster : it.logo);
+            Bitmap preBmp = ImageLoader.get(this).getCachedHero(preBg);
+            if (preBmp != null) {
+                crossfadeHeroBitmap(preBmp);
                 startupHeroReady = true;
                 maybeDismissStartupCurtain();
-            } else {
-                ImageLoader.get(this).loadHeroWithCallback(art.artworkUrl, bmp -> {
+            }
+        }
+        TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
+            if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
+            String bgUrl = null;
+            if (entry != null) {
+                if (entry.backdrop != null && !entry.backdrop.isEmpty()) bgUrl = entry.backdrop;
+                else if (entry.poster != null && !entry.poster.isEmpty()) bgUrl = entry.poster;
+                applyHeroMeta(entry);
+            }
+            if (bgUrl == null || bgUrl.isEmpty()) bgUrl = it.logo;
+            if (bgUrl != null && bgUrl.startsWith("http")) {
+                ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
                     if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
                     if (bmp != null) crossfadeHeroBitmap(bmp);
                     startupHeroReady = true;
                     maybeDismissStartupCurtain();
                 });
-            }
-            if (art.logoUrl != null && !art.logoUrl.isEmpty() && ivHeroLogo != null) {
-                Bitmap cachedLogo = ImageLoader.get(this).getCachedHero(art.logoUrl);
-                if (cachedLogo != null) {
-                    ivHeroLogo.setImageBitmap(cachedLogo);
-                    ivHeroLogo.setAlpha(1f);
-                    ivHeroLogo.setVisibility(View.VISIBLE);
-                    tvHeroTitle.setVisibility(View.GONE);
-                } else {
-                    ImageLoader.get(this).loadHeroWithCallback(art.logoUrl, bmp -> {
-                        if (isFinishing() || isDestroyed() || heroIdx != expectedIdx || ivHeroLogo == null) return;
-                        if (bmp != null) {
-                            ivHeroLogo.setImageBitmap(bmp);
-                            ivHeroLogo.setAlpha(0f);
-                            ivHeroLogo.setVisibility(View.VISIBLE);
-                            tvHeroTitle.setVisibility(View.GONE);
-                            ivHeroLogo.animate().alpha(1f).setDuration(220).start();
-                        } else {
-                            tvHeroTitle.setVisibility(View.VISIBLE);
-                        }
-                    });
-                }
             } else {
-                tvHeroTitle.setVisibility(View.VISIBLE);
-            }
-        } else {
-            String bgUrl = TmdbClient.toHeroVerticalUrl(entry, it.logo);
-            if (ivHeroLogo != null) ivHeroLogo.setVisibility(View.GONE);
-            if (bgUrl != null && bgUrl.startsWith("http")) {
-                tvHeroTitle.setVisibility(View.GONE);
-                Bitmap cachedBg = ImageLoader.get(this).getCachedHero(bgUrl);
-                if (cachedBg != null) {
-                    crossfadeHeroBitmap(cachedBg);
-                    startupHeroReady = true;
-                    maybeDismissStartupCurtain();
-                } else {
-                    ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
-                        if (isFinishing() || isDestroyed() || heroIdx != expectedIdx) return;
-                        if (bmp != null) crossfadeHeroBitmap(bmp);
-                        else tvHeroTitle.setVisibility(View.VISIBLE);
-                        startupHeroReady = true;
-                        maybeDismissStartupCurtain();
-                    });
-                }
-            } else {
-                tvHeroTitle.setVisibility(View.VISIBLE);
                 startupHeroReady = true;
                 maybeDismissStartupCurtain();
             }
-        }
+        });
     }
 
     private void applyHeroMeta(CatalogDb.TmdbEntry entry) {
         if (entry == null) return;
-        String kind = (heroIdx >= 0 && heroIdx < heroItems.size() && heroItems.get(heroIdx).type == 2) ? "Série" : "Filme";
-        tvHeroMeta.setText(formatCleanHeroMeta(kind, entry));
-    }
-
-    private static String formatCleanHeroMeta(String kind, CatalogDb.TmdbEntry entry) {
-        StringBuilder meta = new StringBuilder(kind);
-        if (entry != null) {
-            if (entry.year != null && !entry.year.isEmpty()) meta.append("  •  ").append(entry.year);
-            if (entry.rating != null && !entry.rating.isEmpty()) meta.append("  •  Nota ").append(entry.rating);
-            if (entry.runtime != null && !entry.runtime.isEmpty()) meta.append("  •  ").append(entry.runtime);
+        StringBuilder meta = new StringBuilder();
+        if (entry.year != null && !entry.year.isEmpty()) meta.append(entry.year);
+        if (entry.rating != null && !entry.rating.isEmpty()) {
+            if (meta.length() > 0) meta.append("  ·  ");
+            meta.append("Nota ").append(entry.rating);
         }
-        return meta.toString();
+        if (entry.runtime != null && !entry.runtime.isEmpty()) {
+            if (meta.length() > 0) meta.append("  ·  ");
+            meta.append(entry.runtime);
+        }
+        tvHeroMeta.setText(meta.toString());
+        if (entry.overview != null && !entry.overview.trim().isEmpty()) {
+            tvHeroOver.setText(entry.overview.trim());
+        }
     }
 
     private void crossfadeHeroBitmap(Bitmap nextBmp) {
@@ -1255,13 +1017,12 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         ivHeroFront.setAlpha(0f);
         ivHeroFront.setImageBitmap(nextBmp);
         ivHeroFront.animate().alpha(1f).setDuration(380).start();
-        if (nextBmp != null) applyAmbientColor(extractAmbientColor(nextBmp));
     }
 
     private void updateHeroFavVisual(boolean fav) {
         ivHeroFavIcon.setImageResource(fav ? R.drawable.ic_check : R.drawable.ic_plus);
-        ivHeroFavIcon.setColorFilter(fav ? Color.parseColor("#E8BC66") : Color.WHITE, PorterDuff.Mode.SRC_IN);
-        tvHeroFavLabel.setText(fav ? "Na lista" : "Minha lista");
+        ivHeroFavIcon.setColorFilter(fav ? Color.parseColor("#D9A441") : Color.WHITE, PorterDuff.Mode.SRC_IN);
+        tvHeroFavLabel.setText(fav ? "Na Lista" : "Minha Lista");
     }
 
     private void addPosterRail(String title, List<CatalogDb.Item> items, boolean ranked) {
@@ -1270,24 +1031,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         hdr.setTextColor(Color.WHITE);
         hdr.setTextSize(17);
         hdr.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        hdr.setPadding(dp(16), dp(18), dp(16), dp(10));
+        hdr.setPadding(dp(18), dp(18), dp(18), dp(10));
         homeRailsBox.addView(hdr);
 
         RecyclerView rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        rv.setPadding(dp(14), 0, dp(14), dp(4));
         rv.setClipToPadding(false);
-        if (ranked) {
-            rv.setPadding(dp(12), 0, dp(24), dp(8));
-            rv.setAdapter(new Top10ShowcaseAdapter(items));
-            new androidx.recyclerview.widget.LinearSnapHelper().attachToRecyclerView(rv);
-            homeRailsBox.addView(rv, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        } else {
-            rv.setPadding(dp(12), 0, dp(12), dp(4));
-            rv.setAdapter(new RailAdapter(items, false));
-            homeRailsBox.addView(rv, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
-        }
+        rv.setAdapter(new RailAdapter(items, ranked));
+        homeRailsBox.addView(rv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ranked ? dp(198) : dp(190)));
     }
 
     private void addLiveHomeRail(String title, List<CatalogDb.Item> items) {
@@ -1447,11 +1200,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         liveCatHubWrap = new LinearLayout(this);
         liveCatHubWrap.setOrientation(LinearLayout.VERTICAL);
 
-        liveTopHdr = new LinearLayout(this);
-        LinearLayout hdr = liveTopHdr;
+        LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(dp(18), dp(16), dp(18), dp(12));
+        hdr.setPadding(dp(18), dp(18), dp(18), dp(12));
 
         LinearLayout tCol = new LinearLayout(this);
         tCol.setOrientation(LinearLayout.VERTICAL);
@@ -1468,10 +1220,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         tCol.addView(tvSub);
         hdr.addView(tCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        FrameLayout dBtn = makeTopCircleBtn(R.drawable.ic_download, v -> selectTab(4));
+        FrameLayout sBtn = makeTopCircleBtn(R.drawable.ic_search, v -> openSearchOverlay());
         LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(38), dp(38));
         sblp.rightMargin = dp(10);
-        hdr.addView(dBtn, sblp);
+        hdr.addView(sBtn, sblp);
 
         FrameLayout pBtn = makeTopProfileBtn();
         hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
@@ -1567,8 +1319,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         liveChannelWrap.setOrientation(LinearLayout.VERTICAL);
         liveChannelWrap.setVisibility(View.GONE);
 
-        liveChTopHdr = new LinearLayout(this);
-        LinearLayout chHdr = liveChTopHdr;
+        LinearLayout chHdr = new LinearLayout(this);
         chHdr.setOrientation(LinearLayout.HORIZONTAL);
         chHdr.setGravity(Gravity.CENTER_VERTICAL);
         chHdr.setPadding(dp(16), dp(14), dp(16), dp(10));
@@ -1675,10 +1426,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void loadLiveCategoryHub() {
         currentLiveCategory = null;
         activeSportsChannelFilter = null;
-        liveCatHubWrap.setVisibility(View.VISIBLE);
-        liveChannelWrap.setVisibility(View.GONE);
-        if (liveSportsWrap != null) liveSportsWrap.setVisibility(View.GONE);
-        AppExecutors.io(() -> {
+        if (activeTab == 1) {
+            liveCatHubWrap.setVisibility(View.VISIBLE);
+            liveChannelWrap.setVisibility(View.GONE);
+            if (liveSportsWrap != null) liveSportsWrap.setVisibility(View.GONE);
+        }
+        if (liveDbExec.isShutdown()) return;
+        liveDbExec.execute(() -> {
             CatalogDb db = CatalogDb.get(this);
             List<CatalogDb.CategoryCount> raw = db.getLiveCategoryCounts();
             boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
@@ -1844,7 +1598,25 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         final List<String> initialRawGroups = hasCachedGroups ? new ArrayList<>(cachedGroups) : null;
         final List<String> filterSnapshot = activeSportsChannelFilter != null ? new ArrayList<>(activeSportsChannelFilter) : null;
 
-        AppExecutors.io(() -> {
+        final String cacheKey = bucketName + "|" + ProfileManager.isKidsMode(this) + "|"
+                + ApiClient.prefs(this).getBoolean("hide_adult", true) + "|"
+                + ApiClient.prefs(this).getInt("version", 1);
+        // Fast-path 0ms: se categoria normal ja foi aberta na sessao (mesmo perfil/versao), exibe na hora
+        if (filterSnapshot == null) {
+            List<CatalogDb.Item> memList;
+            synchronized (liveBucketChannelCache) {
+                memList = liveBucketChannelCache.get(cacheKey);
+            }
+            if (memList != null && !memList.isEmpty()) {
+                liveCategoryChannelsAll.clear();
+                liveCategoryChannelsAll.addAll(memList);
+                applyLiveChannelFilter("");
+                return;
+            }
+        }
+
+        if (liveDbExec.isShutdown()) return;
+        liveDbExec.execute(() -> {
             CatalogDb db = CatalogDb.get(this);
             List<String> rawGroups = initialRawGroups;
             Map<String, List<String>> builtBucketMap = null;
@@ -1922,6 +1694,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             }
             liveFavUrlsLoaded = true;
             final Map<String, List<String>> finalBuiltMap = builtBucketMap;
+            if (filterSnapshot == null && !merged.isEmpty()) {
+                synchronized (liveBucketChannelCache) {
+                    liveBucketChannelCache.put(cacheKey, new ArrayList<>(merged));
+                }
+            }
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (finalBuiltMap != null && liveBucketRawGroups.isEmpty()) {
@@ -2281,7 +2058,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     // ==================== 3. FILMES & SÉRIES (CARROSSÉIS POR GÊNERO, SEM FILTROS) ====================
     private FrameLayout buildStartupCurtain() {
         FrameLayout f = new FrameLayout(this);
-        f.setBackgroundColor(Color.BLACK);
+        f.addView(new CinemaBackdropView(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         SurubimIntroView introView = new SurubimIntroView(this);
         introView.setTag("sb_intro_view");
         f.addView(introView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2321,416 +2099,44 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }).start();
     }
 
-    private FrameLayout buildExploreView() {
-        FrameLayout container = new FrameLayout(this);
+    private LinearLayout buildExploreView() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
 
-        expScroll = new ScrollView(this);
-        expScroll.setVerticalScrollBarEnabled(false);
-        container.addView(expScroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        FrameLayout expCanvas = new FrameLayout(this);
-        expScroll.addView(expCanvas, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // Aura ambiente localizada estilo Netflix (zero pixelização, concentrada atrás do Hero)
-        expAmbientBg = new AmbientHeroGlowView(this);
-        expAmbientBg.setGlowColor(Color.parseColor("#1B2D45"), false);
-        expCanvas.addView(expAmbientBg, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(520), Gravity.TOP));
-
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        expCanvas.addView(col, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        expTopSpacer = new View(this);
-        col.addView(expTopSpacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)));
-
-        // Hero Card Emoldurado dedicado de Filmes / Séries com Logo Oficial TMDb
-        FrameLayout hero = new FrameLayout(this);
-        hero.setBackgroundResource(R.drawable.bg_netflix_hero_card);
-        hero.setClipToOutline(true);
-        hero.setElevation(dp(8));
-
-        ivExpHeroBack = new ImageView(this);
-        ivExpHeroBack.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        ivExpHeroBack.setBackgroundColor(Color.parseColor("#0D121D"));
-        hero.addView(ivExpHeroBack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        ivExpHeroFront = new ImageView(this);
-        ivExpHeroFront.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        hero.addView(ivExpHeroFront, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        View botFade = new View(this);
-        botFade.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT, Color.parseColor("#6607090E"), Color.parseColor("#DB07090E"), Color.parseColor("#F507090E")}));
-        hero.addView(botFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260), Gravity.BOTTOM));
-
-        ImageView cardMark = new ImageView(this);
-        cardMark.setImageResource(R.drawable.logo_mark);
-        cardMark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams cmlp = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.START);
-        cmlp.setMargins(dp(14), dp(14), 0, 0);
-        hero.addView(cardMark, cmlp);
-
-        LinearLayout heroInfo = new LinearLayout(this);
-        heroInfo.setOrientation(LinearLayout.VERTICAL);
-        heroInfo.setGravity(Gravity.CENTER_HORIZONTAL);
-        heroInfo.setPadding(dp(16), 0, dp(16), dp(16));
-
-        ivExpHeroLogo = new ImageView(this);
-        ivExpHeroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        ivExpHeroLogo.setAdjustViewBounds(true);
-        ivExpHeroLogo.setVisibility(View.GONE);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(250), dp(82));
-        logoLp.bottomMargin = dp(8);
-        heroInfo.addView(ivExpHeroLogo, logoLp);
-
-        tvExpHeroTitle = new TextView(this);
-        tvExpHeroTitle.setText("");
-        tvExpHeroTitle.setTextColor(Color.WHITE);
-        tvExpHeroTitle.setTextSize(28);
-        tvExpHeroTitle.setMaxLines(2);
-        tvExpHeroTitle.setEllipsize(TextUtils.TruncateAt.END);
-        tvExpHeroTitle.setGravity(Gravity.CENTER);
-        tvExpHeroTitle.setShadowLayer(10f, 0f, 2f, Color.parseColor("#DD000000"));
-        tvExpHeroTitle.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
-        tvExpHeroTitle.setPadding(dp(8), dp(2), dp(8), dp(6));
-        heroInfo.addView(tvExpHeroTitle);
-
-        tvExpHeroMeta = new TextView(this);
-        tvExpHeroMeta.setTextColor(Color.parseColor("#E6ECF7"));
-        tvExpHeroMeta.setTextSize(13f);
-        tvExpHeroMeta.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tvExpHeroMeta.setGravity(Gravity.CENTER);
-        tvExpHeroMeta.setPadding(0, 0, 0, dp(14));
-        heroInfo.addView(tvExpHeroMeta);
-
-        expHeroPlayBtn = new LinearLayout(this);
-        expHeroPlayBtn.setOrientation(LinearLayout.HORIZONTAL);
-        expHeroPlayBtn.setGravity(Gravity.CENTER);
-        expHeroPlayBtn.setBackgroundResource(R.drawable.bg_netflix_btn_primary);
-        ImageView icP = new ImageView(this);
-        icP.setImageResource(R.drawable.ic_play_dark);
-        expHeroPlayBtn.addView(icP, new LinearLayout.LayoutParams(dp(16), dp(16)));
-        TextView tvP = new TextView(this);
-        tvP.setText("Assistir");
-        tvP.setTextColor(Color.parseColor("#0B0D14"));
-        tvP.setTextSize(15);
-        tvP.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvP.setPadding(dp(8), 0, 0, 0);
-        expHeroPlayBtn.addView(tvP);
-        heroInfo.addView(expHeroPlayBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
-
-        expHeroFavBtn = new LinearLayout(this);
-        expHeroFavBtn.setOrientation(LinearLayout.HORIZONTAL);
-        expHeroFavBtn.setGravity(Gravity.CENTER);
-        expHeroFavBtn.setBackgroundResource(R.drawable.bg_netflix_btn_secondary);
-        ivExpHeroFavIcon = new ImageView(this);
-        ivExpHeroFavIcon.setImageResource(R.drawable.ic_plus);
-        ivExpHeroFavIcon.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-        expHeroFavBtn.addView(ivExpHeroFavIcon, new LinearLayout.LayoutParams(dp(17), dp(17)));
-        tvExpHeroFavLabel = new TextView(this);
-        tvExpHeroFavLabel.setText("Minha lista");
-        tvExpHeroFavLabel.setTextColor(Color.WHITE);
-        tvExpHeroFavLabel.setTextSize(14.5f);
-        tvExpHeroFavLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvExpHeroFavLabel.setPadding(dp(8), 0, 0, 0);
-        expHeroFavBtn.addView(tvExpHeroFavLabel);
-        LinearLayout.LayoutParams hflp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        hflp.topMargin = dp(10);
-        heroInfo.addView(expHeroFavBtn, hflp);
-
-        hero.addView(heroInfo, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-        hero.setClickable(true);
-        hero.setOnTouchListener((v, ev) -> {
-            if (expHeroItems.size() <= 1) return false;
-            int act = ev.getActionMasked();
-            if (act == MotionEvent.ACTION_DOWN) {
-                expHeroTouchX = ev.getX(); expHeroTouchY = ev.getY(); expHeroSwiping = false;
-                return true;
-            } else if (act == MotionEvent.ACTION_MOVE) {
-                float dx = ev.getX() - expHeroTouchX;
-                float dy = ev.getY() - expHeroTouchY;
-                if (!expHeroSwiping && Math.abs(dx) > dp(12) && Math.abs(dx) > Math.abs(dy) * 1.15f) {
-                    expHeroSwiping = true;
-                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
-                }
-                return expHeroSwiping;
-            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
-                float dx = ev.getX() - expHeroTouchX;
-                if (expHeroSwiping && Math.abs(dx) > dp(36)) {
-                    expHeroIdx = (dx < 0)
-                            ? (expHeroIdx + 1) % expHeroItems.size()
-                            : (expHeroIdx - 1 + expHeroItems.size()) % expHeroItems.size();
-                    bindExploreHero(expHeroIdx);
-                    expHeroSwiping = false;
-                    return true;
-                }
-                expHeroSwiping = false;
-                if (act == MotionEvent.ACTION_UP && Math.abs(dx) < dp(12) && expHeroIdx < expHeroItems.size()) {
-                    openItem(expHeroItems.get(expHeroIdx));
-                }
-                return true;
-            }
-            return false;
-        });
-
-        LinearLayout.LayoutParams heroCardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(486));
-        heroCardLp.setMargins(dp(16), dp(6), dp(16), dp(8));
-        col.addView(hero, heroCardLp);
-
-        expHeroDots = new LinearLayout(this);
-        expHeroDots.setOrientation(LinearLayout.HORIZONTAL);
-        expHeroDots.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dotsLp.bottomMargin = dp(6);
-        col.addView(expHeroDots, dotsLp);
-
-        expRailsBox = new LinearLayout(this);
-        expRailsBox.setOrientation(LinearLayout.VERTICAL);
-        expRailsBox.setPadding(0, dp(2), 0, dp(28));
-        col.addView(expRailsBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // Barra superior Sticky idêntica à Home (Logo S + Filmes/Séries | Download + Perfil)
-        LinearLayout topOverlayWrap = new LinearLayout(this);
-        topOverlayWrap.setOrientation(LinearLayout.VERTICAL);
-        topOverlayWrap.setElevation(dp(8));
-
-        exploreTopHdr = new LinearLayout(this);
-        exploreTopHdr.setOrientation(LinearLayout.HORIZONTAL);
-        exploreTopHdr.setGravity(Gravity.CENTER_VERTICAL);
-        exploreTopHdr.setPadding(dp(16), dp(12), dp(16), dp(10));
-        exploreTopHdr.setBackgroundColor(Color.TRANSPARENT);
-
-        ImageView expMark = new ImageView(this);
-        expMark.setImageResource(R.drawable.logo_mark);
-        expMark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        exploreTopHdr.addView(expMark, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(dp(18), dp(18), dp(18), dp(8));
 
         tvExpTitle = new TextView(this);
         tvExpTitle.setTextColor(Color.WHITE);
-        tvExpTitle.setTextSize(21);
+        tvExpTitle.setTextSize(24);
         tvExpTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvExpTitle.setPadding(dp(10), 0, 0, 0);
-        exploreTopHdr.addView(tvExpTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(tvExpTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        FrameLayout expSpBtn = makeTopSportsBtn();
-        LinearLayout.LayoutParams esplp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        esplp.rightMargin = dp(4);
-        exploreTopHdr.addView(expSpBtn, esplp);
-
-        FrameLayout dBtn = new FrameLayout(this);
-        dBtn.setOnClickListener(v -> selectTab(4));
-        ImageView icDl = new ImageView(this);
-        icDl.setImageResource(R.drawable.ic_download);
-        icDl.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-        dBtn.addView(icDl, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        sblp.rightMargin = dp(8);
-        exploreTopHdr.addView(dBtn, sblp);
+        FrameLayout sBtn = makeTopCircleBtn(R.drawable.ic_search, v -> openSearchOverlay());
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        sblp.rightMargin = dp(10);
+        hdr.addView(sBtn, sblp);
 
         FrameLayout prof = makeTopProfileBtn();
-        exploreTopHdr.addView(prof, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        topOverlayWrap.addView(exploreTopHdr, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        hdr.addView(prof, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        wrap.addView(hdr);
 
-        expTopDivider = new View(this);
-        expTopDivider.setBackgroundColor(Color.parseColor("#24FFFFFF"));
-        expTopDivider.setAlpha(0f);
-        topOverlayWrap.addView(expTopDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
-
-        container.addView(topOverlayWrap, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-        expScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
-            if (expScroll == null || exploreTopHdr == null) return;
-            int sy = expScroll.getScrollY();
-            float t = Math.min(1f, Math.max(0f, sy / (float) Math.max(1, dp(130))));
-            exploreTopHdr.setBackgroundColor(Color.argb(Math.round(t * 232f), 7, 9, 14));
-            if (expTopDivider != null) expTopDivider.setAlpha(t * 0.85f);
-            if (expAmbientBg != null) {
-                expAmbientBg.setTranslationY(sy * 0.28f);
-                expAmbientBg.setAlpha(1f - t * 0.42f);
-            }
-        });
-
-        return container;
-    }
-
-    private void applyExpAmbientColor(int topColor) {
-        if (expAmbientBg == null) return;
-        expAmbientBg.setGlowColor(topColor, true);
-    }
-
-    private void updateExpHeroFavVisual(boolean fav) {
-        if (ivExpHeroFavIcon == null || tvExpHeroFavLabel == null) return;
-        ivExpHeroFavIcon.setImageResource(fav ? R.drawable.ic_check : R.drawable.ic_plus);
-        ivExpHeroFavIcon.setColorFilter(fav ? Color.parseColor("#E8BC66") : Color.WHITE, PorterDuff.Mode.SRC_IN);
-        tvExpHeroFavLabel.setText(fav ? "Na lista" : "Minha lista");
-    }
-
-    private void crossfadeExpHeroBitmap(Bitmap nextBmp) {
-        if (ivExpHeroFront == null || ivExpHeroBack == null) return;
-        if (ivExpHeroFront.getDrawable() != null) {
-            ivExpHeroBack.setImageDrawable(ivExpHeroFront.getDrawable());
-        }
-        ivExpHeroFront.animate().cancel();
-        ivExpHeroFront.setAlpha(0f);
-        ivExpHeroFront.setImageBitmap(nextBmp);
-        ivExpHeroFront.animate().alpha(1f).setDuration(380).start();
-        if (nextBmp != null) applyExpAmbientColor(extractAmbientColor(nextBmp));
-    }
-
-    private void bindExploreHero(int idx) {
-        if (idx < 0 || idx >= expHeroItems.size()) return;
-        final CatalogDb.Item it = expHeroItems.get(idx);
-        final int expectedIdx = idx;
-        final int expectedType = expType;
-
-        tvExpHeroTitle.setText(cleanDisplayTitle(it.name));
-        tvExpHeroTitle.setVisibility(View.GONE);
-        if (ivExpHeroLogo != null) {
-            ivExpHeroLogo.animate().cancel();
-            ivExpHeroLogo.setImageBitmap(null);
-            ivExpHeroLogo.setVisibility(View.GONE);
-        }
-        tvExpHeroMeta.setText(it.type == 2 ? "Série" : "Filme");
-
-        expHeroPlayBtn.setOnClickListener(v -> openItem(it));
-        expHeroFavBtn.setOnClickListener(v -> AppExecutors.io(() -> {
-            boolean nowFav = CatalogDb.get(this).toggleFavorite(it);
-            CloudSyncHelper.pushAsync(this);
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (expHeroIdx == expectedIdx && expType == expectedType) updateExpHeroFavVisual(nowFav);
-                Toast.makeText(this, nowFav ? "Salvo na Minha Lista" : "Removido da Minha Lista", Toast.LENGTH_SHORT).show();
-            });
-        }));
-
-        AppExecutors.io(() -> {
-            boolean fav = CatalogDb.get(this).isFavorite(it);
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
-                updateExpHeroFavVisual(fav);
-            });
-        });
-
-        expHeroDots.removeAllViews();
-        for (int i = 0; i < expHeroItems.size(); i++) {
-            final int target = i;
-            View d = new View(this);
-            GradientDrawable gd = new GradientDrawable();
-            gd.setCornerRadius(dp(4));
-            gd.setColor(i == idx ? Color.parseColor(ProfileManager.isKidsMode(this) ? "#38BDF8" : "#D9A441") : Color.parseColor("#55FFFFFF"));
-            d.setBackground(gd);
-            d.setOnClickListener(v -> {
-                expHeroIdx = target;
-                bindExploreHero(target);
-            });
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(i == idx ? dp(24) : dp(7), dp(5));
-            dlp.setMargins(dp(3), 0, dp(3), 0);
-            expHeroDots.addView(d, dlp);
-        }
-
-        CatalogDb.TmdbEntry pre = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
-        if (pre != null) {
-            tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", pre));
-        } else {
-            TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
-                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
-                if (entry != null) tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", entry));
-            });
-        }
-
-        TmdbClient.HeroArt preArt = TmdbClient.getCachedHeroArt(it.type, it.name);
-        if (preArt != null) {
-            applyExpHeroArtToViews(preArt, pre, it, expectedIdx, expectedType);
-        } else {
-            TmdbClient.fetchHeroArt(this, it.type, it.name, it.grp, art -> {
-                if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
-                CatalogDb.TmdbEntry curEntry = TmdbClient.getCachedEntry(this, it.type, it.name, it.grp);
-                if (curEntry != null) {
-                    applyExpHeroArtToViews(art, curEntry, it, expectedIdx, expectedType);
-                } else {
-                    TmdbClient.fetchDetails(this, it.type, it.name, it.grp, entry -> {
-                        if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
-                        if (entry != null) tvExpHeroMeta.setText(formatCleanHeroMeta(it.type == 2 ? "Série" : "Filme", entry));
-                        applyExpHeroArtToViews(art, entry, it, expectedIdx, expectedType);
-                    });
-                }
-            });
-        }
-    }
-
-    private void applyExpHeroArtToViews(TmdbClient.HeroArt art, CatalogDb.TmdbEntry entry, CatalogDb.Item it, int expectedIdx, int expectedType) {
-        if (art != null && art.isTextless && art.artworkUrl != null && !art.artworkUrl.isEmpty()) {
-            Bitmap cachedBg = ImageLoader.get(this).getCachedHero(art.artworkUrl);
-            if (cachedBg != null) {
-                crossfadeExpHeroBitmap(cachedBg);
-            } else {
-                ImageLoader.get(this).loadHeroWithCallback(art.artworkUrl, bmp -> {
-                    if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
-                    if (bmp != null) crossfadeExpHeroBitmap(bmp);
-                });
-            }
-            if (art.logoUrl != null && !art.logoUrl.isEmpty() && ivExpHeroLogo != null) {
-                Bitmap cachedLogo = ImageLoader.get(this).getCachedHero(art.logoUrl);
-                if (cachedLogo != null) {
-                    ivExpHeroLogo.setImageBitmap(cachedLogo);
-                    ivExpHeroLogo.setAlpha(1f);
-                    ivExpHeroLogo.setVisibility(View.VISIBLE);
-                    tvExpHeroTitle.setVisibility(View.GONE);
-                } else {
-                    ImageLoader.get(this).loadHeroWithCallback(art.logoUrl, bmp -> {
-                        if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType || ivExpHeroLogo == null) return;
-                        if (bmp != null) {
-                            ivExpHeroLogo.setImageBitmap(bmp);
-                            ivExpHeroLogo.setAlpha(0f);
-                            ivExpHeroLogo.setVisibility(View.VISIBLE);
-                            tvExpHeroTitle.setVisibility(View.GONE);
-                            ivExpHeroLogo.animate().alpha(1f).setDuration(220).start();
-                        } else {
-                            tvExpHeroTitle.setVisibility(View.VISIBLE);
-                        }
-                    });
-                }
-            } else {
-                tvExpHeroTitle.setVisibility(View.VISIBLE);
-            }
-        } else {
-            String bgUrl = TmdbClient.toHeroVerticalUrl(entry, it.logo);
-            if (ivExpHeroLogo != null) ivExpHeroLogo.setVisibility(View.GONE);
-            if (bgUrl != null && bgUrl.startsWith("http")) {
-                tvExpHeroTitle.setVisibility(View.GONE);
-                Bitmap cachedBg = ImageLoader.get(this).getCachedHero(bgUrl);
-                if (cachedBg != null) {
-                    crossfadeExpHeroBitmap(cachedBg);
-                } else {
-                    ImageLoader.get(this).loadHeroWithCallback(bgUrl, bmp -> {
-                        if (isFinishing() || isDestroyed() || expHeroIdx != expectedIdx || expType != expectedType) return;
-                        if (bmp != null) crossfadeExpHeroBitmap(bmp);
-                        else tvExpHeroTitle.setVisibility(View.VISIBLE);
-                    });
-                }
-            } else {
-                tvExpHeroTitle.setVisibility(View.VISIBLE);
-            }
-        }
+        expScroll = new ScrollView(this);
+        expScroll.setVerticalScrollBarEnabled(false);
+        expRailsBox = new LinearLayout(this);
+        expRailsBox.setOrientation(LinearLayout.VERTICAL);
+        expRailsBox.setPadding(0, dp(2), 0, dp(28));
+        expScroll.addView(expRailsBox, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wrap.addView(expScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return wrap;
     }
 
     private static class GenreRailData {
         String title;
         List<CatalogDb.Item> items;
-        boolean ranked;
-        GenreRailData(String title, List<CatalogDb.Item> items) { this(title, items, false); }
-        GenreRailData(String title, List<CatalogDb.Item> items, boolean ranked) {
-            this.title = title; this.items = items; this.ranked = ranked;
-        }
+        GenreRailData(String title, List<CatalogDb.Item> items) { this.title = title; this.items = items; }
     }
 
     private void loadExploreTab(int type) {
@@ -2746,33 +2152,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             boolean hideAdult = ApiClient.prefs(this).getBoolean("hide_adult", true);
             List<GenreRailData> rails = new ArrayList<>();
 
-            List<CatalogDb.Item> basePool = kidsMode ? collectKidsPool(db, type, 28) : filterAdultItems(db.queryPage(type, "Todos", 24, 0));
-            List<String> trending = kidsMode ? Collections.emptyList() : TmdbClient.fetchTrendingTitlesSync(this, type);
-            List<CatalogDb.Item> top10 = matchCatalogTop10(db, type, trending, basePool);
-
-            List<CatalogDb.Item> heroPool = new ArrayList<>();
-            for (CatalogDb.Item it : top10) {
-                if (heroPool.size() >= 6) break;
-                heroPool.add(it);
-            }
-            if (heroPool.isEmpty()) {
-                for (CatalogDb.Item it : basePool) {
-                    if (heroPool.size() >= 6) break;
-                    heroPool.add(it);
-                }
-            }
-
             List<CatalogDb.Item> cont = filterAdultItems(db.getContinueByType(type, 10));
-            if (!cont.isEmpty()) rails.add(new GenreRailData("Continuar assistindo", cont, false));
-
-            if (!top10.isEmpty()) {
-                if (type == 1) TmdbClient.prewarmTop10RemainingAsync(this, top10, null, 0);
-                else TmdbClient.prewarmTop10RemainingAsync(this, null, top10, 0);
-                rails.add(new GenreRailData(type == 1 ? "Top 10 Filmes em Alta" : "Top 10 Séries em Alta", top10, true));
-            }
+            if (!cont.isEmpty()) rails.add(new GenreRailData("Continuar assistindo", cont));
 
             List<CatalogDb.Item> favs = filterAdultItems(db.getFavoritesByType(type));
-            if (!favs.isEmpty()) rails.add(new GenreRailData("Minha lista", favs, false));
+            if (!favs.isEmpty()) rails.add(new GenreRailData("Minha Lista", favs));
 
             List<String> groups = db.getGroups(type);
             int maxGenreRails = 12;
@@ -2783,31 +2167,22 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 String label = cleanGroup(rawG);
                 if (label.equalsIgnoreCase("Todos") || label.equalsIgnoreCase("Favoritos")) continue;
                 if (kidsMode) { if (!KidsContentFilter.isKidsGroupAllowed(rawG)) continue; } else if (hideAdult && AdultContentFilter.isAdultGroup(rawG)) continue;
-                List<CatalogDb.Item> items = filterAdultItems(db.queryPage(type, rawG, 14, 0));
+                List<CatalogDb.Item> items = filterAdultItems(db.queryPage(type, rawG, 12, 0));
                 if (items.size() >= 3) {
-                    rails.add(new GenreRailData(label, items, false));
+                    rails.add(new GenreRailData(label, items));
                     added++;
                 }
             }
-            if (rails.isEmpty() && !basePool.isEmpty()) {
-                rails.add(new GenreRailData(type == 1 ? "Filmes em Destaque" : "Séries em Destaque", basePool, false));
-            }
-
-            // Pre-aquece poster vertical + logo transparente do 1o destaque da aba Filmes/Series
-            if (!heroPool.isEmpty()) {
-                TmdbClient.prewarmHomeSync(this, heroPool.subList(0, Math.min(3, heroPool.size())), null, null, 1800L);
+            if (rails.isEmpty()) {
+                List<CatalogDb.Item> fallback = kidsMode ? collectKidsPool(db, type, 24) : filterAdultItems(db.queryPage(type, "Todos", 18, 0));
+                if (!fallback.isEmpty()) rails.add(new GenreRailData(type == 1 ? "Destaques" : "Séries em Destaque", fallback));
             }
 
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || expType != type) return;
-                expHeroItems.clear();
-                expHeroItems.addAll(heroPool);
-                expHeroIdx = 0;
-                if (!expHeroItems.isEmpty()) bindExploreHero(0);
-
                 expRailsBox.removeAllViews();
                 for (GenreRailData r : rails) {
-                    addPosterRailTo(expRailsBox, r.title, r.items, r.ranked);
+                    addPosterRailTo(expRailsBox, r.title, r.items, false);
                 }
                 TextView cue = new TextView(this);
                 cue.setText("Procurando um título específico? Toque aqui para buscar");
@@ -2827,24 +2202,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         hdr.setTextColor(Color.WHITE);
         hdr.setTextSize(16.5f);
         hdr.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        hdr.setPadding(dp(16), dp(16), dp(16), dp(10));
+        hdr.setPadding(dp(18), dp(16), dp(18), dp(10));
         targetBox.addView(hdr);
 
         RecyclerView rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        rv.setPadding(dp(14), 0, dp(14), dp(4));
         rv.setClipToPadding(false);
-        if (ranked) {
-            rv.setPadding(dp(12), 0, dp(24), dp(8));
-            rv.setAdapter(new Top10ShowcaseAdapter(items));
-            new androidx.recyclerview.widget.LinearSnapHelper().attachToRecyclerView(rv);
-            targetBox.addView(rv, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        } else {
-            rv.setPadding(dp(12), 0, dp(12), dp(4));
-            rv.setAdapter(new RailAdapter(items, false));
-            targetBox.addView(rv, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
-        }
+        rv.setAdapter(new RailAdapter(items, ranked));
+        targetBox.addView(rv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ranked ? dp(198) : dp(190)));
     }
 
     // ==================== 4. DOWNLOADS OFFLINE ====================
@@ -2852,8 +2219,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
 
-        downloadsTopHdr = new LinearLayout(this);
-        LinearLayout hdr = downloadsTopHdr;
+        LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
         hdr.setPadding(dp(18), dp(18), dp(18), dp(12));
@@ -2991,7 +2357,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 .show();
     }
 
-    // ==================== 5. BUSCA NATIVA (ESTILO NETFLIX COM RECOMENDADOS E DOCK VISÍVEL) ====================
+    // ==================== 5. BUSCA GLOBAL (OVERLAY NO TOPO) ====================
     private LinearLayout buildSearchOverlay() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
@@ -2999,29 +2365,36 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         wrap.setClickable(true);
         wrap.setFocusable(true);
 
-        // Barra superior full-width estilo Netflix (encostada sob a Status Bar)
-        searchTopHdr = new LinearLayout(this);
-        LinearLayout top = searchTopHdr;
+        LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setBackgroundColor(Color.parseColor("#1B1F2A"));
-        top.setPadding(dp(12), dp(12), dp(12), dp(10));
+        top.setPadding(dp(14), dp(14), dp(14), dp(10));
 
         ImageButton back = new ImageButton(this);
         back.setImageResource(R.drawable.ic_back);
-        back.setBackgroundColor(Color.TRANSPARENT);
-        back.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        back.setBackgroundResource(R.drawable.bg_glass_btn);
         back.setScaleType(ImageView.ScaleType.CENTER);
         back.setOnClickListener(v -> closeSearchOverlay());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        blp.rightMargin = dp(4);
+        blp.rightMargin = dp(10);
         top.addView(back, blp);
 
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_search_pill);
+        box.setPadding(dp(14), 0, dp(10), 0);
+
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(R.drawable.ic_search);
+        ic.setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
+        box.addView(ic, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
         etSearch = new EditText(this);
-        etSearch.setHint("Busque séries, filmes, canais...");
-        etSearch.setHintTextColor(Color.parseColor("#9AA3B5"));
+        etSearch.setHint("Buscar filmes, séries e canais...");
+        etSearch.setHintTextColor(Color.parseColor("#6D778B"));
         etSearch.setTextColor(Color.WHITE);
-        etSearch.setTextSize(16);
+        etSearch.setTextSize(14);
         etSearch.setBackground(null);
         etSearch.setSingleLine(true);
         etSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -3032,99 +2405,46 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             }
             return false;
         });
-        etSearch.setPadding(dp(6), 0, dp(6), 0);
+        etSearch.setPadding(dp(10), 0, dp(6), 0);
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { scheduleSearch(s.toString()); }
             @Override public void afterTextChanged(Editable s) {}
         });
-        top.addView(etSearch, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        box.addView(etSearch, new LinearLayout.LayoutParams(0, dp(44), 1f));
 
         ImageButton clr = new ImageButton(this);
         clr.setImageResource(R.drawable.ic_close);
         clr.setBackgroundColor(Color.TRANSPARENT);
-        clr.setColorFilter(Color.parseColor("#CBD5E1"), PorterDuff.Mode.SRC_IN);
         clr.setScaleType(ImageView.ScaleType.CENTER);
-        clr.setOnClickListener(v -> {
-            etSearch.setText("");
-            hideKeyboard();
-        });
-        top.addView(clr, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        wrap.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        clr.setOnClickListener(v -> etSearch.setText(""));
+        box.addView(clr, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+        top.addView(box, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        wrap.addView(top);
 
         // Filtros limpos da busca: Tudo | Filmes | Séries | Ao Vivo
         searchFilterRow = new LinearLayout(this);
         searchFilterRow.setOrientation(LinearLayout.HORIZONTAL);
-        searchFilterRow.setPadding(dp(16), dp(10), dp(16), dp(6));
+        searchFilterRow.setPadding(dp(16), 0, dp(16), dp(8));
         renderSearchFilterPills();
         wrap.addView(searchFilterRow);
 
         tvSearchHint = new TextView(this);
-        tvSearchHint.setText("");
-        tvSearchHint.setTextColor(Color.parseColor("#8F98A8"));
+        tvSearchHint.setText("Digite o nome de um filme, série ou canal");
+        tvSearchHint.setTextColor(Color.parseColor("#7D879C"));
         tvSearchHint.setTextSize(13);
-        tvSearchHint.setPadding(dp(16), dp(4), dp(16), dp(6));
-        tvSearchHint.setVisibility(View.GONE);
+        tvSearchHint.setPadding(dp(18), dp(8), dp(18), dp(8));
         wrap.addView(tvSearchHint);
-
-        // Container que alterna entre "Séries e filmes recomendados" (vazio) e Grade de Resultados (digitando)
-        FrameLayout searchBody = new FrameLayout(this);
-
-        searchRecsWrap = new LinearLayout(this);
-        searchRecsWrap.setOrientation(LinearLayout.VERTICAL);
-        TextView tvRecsTitle = new TextView(this);
-        tvRecsTitle.setText("Séries e filmes recomendados");
-        tvRecsTitle.setTextColor(Color.WHITE);
-        tvRecsTitle.setTextSize(18);
-        tvRecsTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvRecsTitle.setPadding(dp(16), dp(10), dp(16), dp(10));
-        searchRecsWrap.addView(tvRecsTitle);
-
-        rvSearchRecs = new RecyclerView(this);
-        rvSearchRecs.setLayoutManager(new LinearLayoutManager(this));
-        rvSearchRecs.setPadding(dp(14), dp(2), dp(14), dp(104));
-        rvSearchRecs.setClipToPadding(false);
-        searchRecAdapter = new SearchRecAdapter(searchRecItems);
-        rvSearchRecs.setAdapter(searchRecAdapter);
-        searchRecsWrap.addView(rvSearchRecs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        searchBody.addView(searchRecsWrap, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         rvSearchGrid = new RecyclerView(this);
         rvSearchGrid.setLayoutManager(new GridLayoutManager(this, 3));
-        rvSearchGrid.setPadding(dp(12), dp(4), dp(12), dp(104));
+        rvSearchGrid.setPadding(dp(12), dp(2), dp(12), dp(16));
         rvSearchGrid.setClipToPadding(false);
-        rvSearchGrid.setVisibility(View.GONE);
         searchAdapter = new GridAdapter(searchItems);
         rvSearchGrid.setAdapter(searchAdapter);
-        searchBody.addView(rvSearchGrid, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        wrap.addView(searchBody, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        wrap.addView(rvSearchGrid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return wrap;
-    }
-
-    private void loadSearchRecommendations() {
-        if (searchRecsLoaded && !searchRecItems.isEmpty()) return;
-        final boolean kids = ProfileManager.isKidsMode(this);
-        AppExecutors.io(() -> {
-            CatalogDb db = CatalogDb.get(this);
-            List<CatalogDb.Item> sList = kids ? collectKidsPool(db, 2, 12) : filterAdultItems(db.queryPage(2, "Todos", 12, 0));
-            List<CatalogDb.Item> mList = kids ? collectKidsPool(db, 1, 12) : filterAdultItems(db.queryPage(1, "Todos", 12, 0));
-            List<CatalogDb.Item> merged = new ArrayList<>();
-            int max = Math.max(sList.size(), mList.size());
-            for (int i = 0; i < max && merged.size() < 20; i++) {
-                if (i < sList.size()) merged.add(sList.get(i));
-                if (i < mList.size() && merged.size() < 20) merged.add(mList.get(i));
-            }
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                searchRecItems.clear();
-                searchRecItems.addAll(merged);
-                if (searchRecAdapter != null) searchRecAdapter.notifyDataSetChanged();
-                searchRecsLoaded = !merged.isEmpty();
-            });
-        });
     }
 
     private void renderSearchFilterPills() {
@@ -3156,7 +2476,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void openSearchOverlay() {
-        selectTab(5);
+        renderSearchFilterPills();
+        searchOverlay.setVisibility(View.VISIBLE);
+        etSearch.requestFocus();
     }
 
     private void hideKeyboard() {
@@ -3190,7 +2512,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void closeSearchOverlay() {
         hideKeyboard();
-        selectTab(0);
+        searchOverlay.setVisibility(View.GONE);
     }
 
     private void scheduleSearch(String raw) {
@@ -3199,14 +2521,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (q.length() < 2) {
             searchItems.clear();
             searchAdapter.notifyDataSetChanged();
-            if (tvSearchHint != null) tvSearchHint.setVisibility(View.GONE);
-            if (rvSearchGrid != null) rvSearchGrid.setVisibility(View.GONE);
-            if (searchRecsWrap != null) searchRecsWrap.setVisibility(View.VISIBLE);
-            loadSearchRecommendations();
+            tvSearchHint.setText("Digite pelo menos 2 letras para buscar em todo o catálogo");
+            tvSearchHint.setVisibility(View.VISIBLE);
             return;
         }
-        if (searchRecsWrap != null) searchRecsWrap.setVisibility(View.GONE);
-        if (rvSearchGrid != null) rvSearchGrid.setVisibility(View.VISIBLE);
         final int seq = searchSeq.incrementAndGet();
         final int ft = searchFilterType;
         pendingSearch = () -> AppExecutors.io(() -> {
@@ -3271,61 +2589,24 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.postDelayed(pendingSearch, 240);
     }
 
-    // ==================== NAVEGAÇÃO ENTRE ABAS (TRANSIÇÃO SUAVE + BUSCA NATIVA) ====================
-    private Runnable pendingTabReveal = null;
-
+    // ==================== NAVEGAÇÃO ENTRE ABAS ====================
     private void selectTab(int idx) {
         boolean kids = ProfileManager.isKidsMode(this);
         if (kids && idx == 1) idx = 0;
-        if (idx != 5) hideKeyboard();
-        boolean changed = (activeTab != idx);
         activeTab = idx;
-        updateDockVisuals();
-
-        if (pendingTabReveal != null) {
-            handler.removeCallbacks(pendingTabReveal);
-            pendingTabReveal = null;
+        int accent = Color.parseColor(kids ? "#38BDF8" : "#D9A441");
+        for (int i = 0; i < 5; i++) {
+            boolean on = (i == idx);
+            int c = on ? accent : Color.parseColor("#7D879C");
+            navPills[i].setBackgroundResource(on ? R.drawable.bg_nav_indicator : 0);
+            navIcons[i].setColorFilter(c, PorterDuff.Mode.SRC_IN);
+            navLabels[i].setTextColor(c);
+            navLabels[i].setTypeface(Typeface.DEFAULT, on ? Typeface.BOLD : Typeface.NORMAL);
         }
-
-        // Ao alternar Filmes <-> Séries, limpa o Hero anterior imediatamente para não vazar cartaz antigo
-        if (idx == 2 || idx == 3) {
-            int nextExpType = (idx == 2) ? 1 : 2;
-            if (loadedExpType != nextExpType) {
-                if (ivExpHeroFront != null) { ivExpHeroFront.animate().cancel(); ivExpHeroFront.setImageDrawable(null); }
-                if (ivExpHeroBack != null) ivExpHeroBack.setImageDrawable(null);
-                if (ivExpHeroLogo != null) { ivExpHeroLogo.animate().cancel(); ivExpHeroLogo.setImageDrawable(null); ivExpHeroLogo.setVisibility(View.GONE); }
-                if (tvExpHeroTitle != null) tvExpHeroTitle.setVisibility(View.GONE);
-            }
-        }
-
         homeWrap.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         liveWrap.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
         exploreWrap.setVisibility((idx == 2 || idx == 3) ? View.VISIBLE : View.GONE);
         downloadsWrap.setVisibility(idx == 4 ? View.VISIBLE : View.GONE);
-        searchOverlay.setVisibility(idx == 5 ? View.VISIBLE : View.GONE);
-
-        final View target = (idx == 0) ? homeWrap : (idx == 1) ? liveWrap : (idx == 2 || idx == 3) ? exploreWrap : (idx == 4) ? downloadsWrap : searchOverlay;
-        if (changed && target != null) {
-            target.animate().cancel();
-            if (idx == 0 || idx == 2 || idx == 3) {
-                // Breve respiro em preto (~120ms) + fade cinema suave entre Início, Filmes e Séries
-                target.setAlpha(0f);
-                target.setTranslationY(0f);
-                pendingTabReveal = () -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    target.animate()
-                            .alpha(1f)
-                            .setDuration(240)
-                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                            .start();
-                };
-                handler.postDelayed(pendingTabReveal, 120L);
-            } else {
-                target.setAlpha(0.25f);
-                target.setTranslationY(dp(10));
-                target.animate().alpha(1f).translationY(0f).setDuration(180).start();
-            }
-        }
 
         if (idx == 1) {
             if (liveCategories.isEmpty()) loadLiveCategoryHub();
@@ -3336,13 +2617,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             loadExploreTab(2);
         } else if (idx == 4) {
             refreshDownloads();
-        } else if (idx == 5) {
-            renderSearchFilterPills();
-            if (etSearch == null || etSearch.getText().toString().trim().length() < 2) {
-                if (searchRecsWrap != null) searchRecsWrap.setVisibility(View.VISIBLE);
-                if (rvSearchGrid != null) rvSearchGrid.setVisibility(View.GONE);
-                loadSearchRecommendations();
-            }
         }
     }
 
@@ -3354,7 +2628,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             i.putExtra("series_name", it.seriesName != null && !it.seriesName.isEmpty() ? it.seriesName : it.name);
             i.putExtra("logo", it.logo);
             startActivity(i);
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         } else if (it.type == 1) {
             Intent i = new Intent(this, MovieDetailActivity.class);
             i.putExtra("title", it.name);
@@ -3362,7 +2635,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             i.putExtra("logo", it.logo);
             i.putExtra("group", it.grp);
             startActivity(i);
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         } else {
             Intent i = new Intent(this, PlayerActivity.class);
             i.putExtra("title", it.name);
@@ -3371,7 +2643,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             i.putExtra("group", it.grp);
             i.putExtra("logo", it.logo);
             startActivity(i);
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         }
     }
 
@@ -3945,331 +3216,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         public int getItemCount() { return downloadList.size(); }
     }
 
-
-    // 4A. Número gigante vazado com contorno (estilo cinema Prime Video) para o Top 10
-    private static class OutlinedRankView extends View {
-        private final android.graphics.Paint fillPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Paint strokePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private String rankText = "1";
-        private final float density;
-
-        OutlinedRankView(Context ctx, boolean kidsMode) {
-            super(ctx);
-            this.density = ctx.getResources().getDisplayMetrics().density;
-            Typeface tf = Typeface.create("sans-serif-black", Typeface.BOLD);
-
-            fillPaint.setTypeface(tf);
-            fillPaint.setStyle(android.graphics.Paint.Style.FILL);
-            fillPaint.setColor(Color.parseColor("#06070B"));
-            fillPaint.setTextAlign(android.graphics.Paint.Align.LEFT);
-
-            strokePaint.setTypeface(tf);
-            strokePaint.setStyle(android.graphics.Paint.Style.STROKE);
-            strokePaint.setStrokeWidth(2.4f * density);
-            strokePaint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
-            strokePaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            strokePaint.setColor(kidsMode ? Color.parseColor("#38BDF8") : Color.parseColor("#EEF1F7"));
-            strokePaint.setTextAlign(android.graphics.Paint.Align.LEFT);
-        }
-
-        void setRank(int rank) {
-            this.rankText = String.valueOf(rank);
-            float spSize = (rank >= 10) ? 76f : 96f;
-            float px = spSize * density;
-            fillPaint.setTextSize(px);
-            strokePaint.setTextSize(px);
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            super.onDraw(canvas);
-            if (rankText == null || rankText.isEmpty()) return;
-            android.graphics.Rect bounds = new android.graphics.Rect();
-            strokePaint.getTextBounds(rankText, 0, rankText.length(), bounds);
-            float x = 3f * density;
-            float y = getHeight() - (6f * density);
-            canvas.drawText(rankText, x, y, strokePaint);
-            canvas.drawText(rankText, x, y, fillPaint);
-        }
-    }
-
-    // 4B. Carrossel Top 10 Cinema 16:9 (número gigante vazado por trás + backdrop HD + logo PNG oficial TMDB)
-    private class Top10ShowcaseAdapter extends RecyclerView.Adapter<Top10ShowcaseAdapter.VH> {
-        private final List<CatalogDb.Item> data;
-        private final int cardW;
-        private final int cardH;
-        private final int rankPeek;
-        private final boolean kidsMode;
-
-        Top10ShowcaseAdapter(List<CatalogDb.Item> data) {
-            this.data = data;
-            this.kidsMode = ProfileManager.isKidsMode(MainActivity.this);
-            int screenW = getResources().getDisplayMetrics().widthPixels;
-            this.rankPeek = dp(38);
-            this.cardW = Math.min(dp(304), Math.max(dp(248), (int) (screenW * 0.76f)));
-            this.cardH = (int) (this.cardW * 9f / 16f);
-        }
-
-        class VH extends RecyclerView.ViewHolder {
-            OutlinedRankView rankView;
-            ImageView ivBackdrop, ivLogo;
-            TextView tvTitleFallback, tvPillType, tvPillRating, tvMeta;
-            String bindKey;
-
-            VH(View v, OutlinedRankView rankView, ImageView ivBackdrop, ImageView ivLogo,
-               TextView tvTitleFallback, TextView tvPillType, TextView tvPillRating, TextView tvMeta) {
-                super(v);
-                this.rankView = rankView;
-                this.ivBackdrop = ivBackdrop;
-                this.ivLogo = ivLogo;
-                this.tvTitleFallback = tvTitleFallback;
-                this.tvPillType = tvPillType;
-                this.tvPillRating = tvPillRating;
-                this.tvMeta = tvMeta;
-            }
-        }
-
-        @NonNull
-        @Override
-        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            FrameLayout root = new FrameLayout(MainActivity.this);
-            root.setClipChildren(false);
-            root.setClipToPadding(false);
-            RecyclerView.LayoutParams rlp = new RecyclerView.LayoutParams(
-                    cardW + rankPeek, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.setMargins(dp(2), 0, dp(10), 0);
-            root.setLayoutParams(rlp);
-
-            // Camada 1 (trás/esquerda): Número gigante vazado parcialmente atrás do card 16:9
-            OutlinedRankView rankView = new OutlinedRankView(MainActivity.this, kidsMode);
-            FrameLayout.LayoutParams numLp = new FrameLayout.LayoutParams(dp(74), dp(112), Gravity.TOP | Gravity.START);
-            numLp.topMargin = Math.max(0, cardH - dp(108));
-            numLp.leftMargin = 0;
-            root.addView(rankView, numLp);
-
-            // Camada 2 (frente/direita): Card 16:9 + barra de metadados abaixo
-            LinearLayout col = new LinearLayout(MainActivity.this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
-            colLp.leftMargin = rankPeek;
-            root.addView(col, colLp);
-
-            FrameLayout card = new FrameLayout(MainActivity.this);
-            GradientDrawable cardBg = new GradientDrawable();
-            cardBg.setColor(Color.parseColor("#111217"));
-            cardBg.setCornerRadius(dp(14));
-            cardBg.setStroke(dp(1), Color.parseColor("#22FFFFFF"));
-            card.setBackground(cardBg);
-            card.setClipToOutline(true);
-            card.setElevation(dp(4));
-
-            ImageView ivBackdrop = new ImageView(MainActivity.this);
-            ivBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            card.addView(ivBackdrop, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-            // Scrim suave inferior para destacar a logo oficial da TMDB
-            View scrim = new View(MainActivity.this);
-            scrim.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{Color.TRANSPARENT, Color.parseColor("#3806070B"), Color.parseColor("#D406070B")}));
-            card.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (cardH * 0.65f), Gravity.BOTTOM));
-
-            // Logo PNG oficial da TMDB centralizada na parte inferior do card
-            ImageView ivLogo = new ImageView(MainActivity.this);
-            ivLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            ivLogo.setVisibility(View.GONE);
-            FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams((int) (cardW * 0.72f), dp(58), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            logoLp.bottomMargin = dp(12);
-            card.addView(ivLogo, logoLp);
-
-            // Fallback tipográfico elegante (só aparece se não houver logo PNG na TMDB)
-            TextView tvTitleFallback = new TextView(MainActivity.this);
-            tvTitleFallback.setTextColor(Color.WHITE);
-            tvTitleFallback.setTextSize(17f);
-            tvTitleFallback.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
-            tvTitleFallback.setGravity(Gravity.CENTER);
-            tvTitleFallback.setMaxLines(2);
-            tvTitleFallback.setEllipsize(TextUtils.TruncateAt.END);
-            tvTitleFallback.setShadowLayer(dp(4), 0, dp(2), Color.parseColor("#CC000000"));
-            tvTitleFallback.setPadding(dp(14), 0, dp(14), dp(14));
-            card.addView(tvTitleFallback, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-            // Selo minimalista "S" no canto inferior direito
-            TextView tvBrand = new TextView(MainActivity.this);
-            tvBrand.setText("SURUBIM");
-            tvBrand.setTextColor(Color.parseColor("#CCFFFFFF"));
-            tvBrand.setTextSize(8.5f);
-            tvBrand.setLetterSpacing(0.12f);
-            tvBrand.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            FrameLayout.LayoutParams brLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-            brLp.topMargin = dp(9);
-            brLp.rightMargin = dp(11);
-            card.addView(tvBrand, brLp);
-
-            col.addView(card, new LinearLayout.LayoutParams(cardW, cardH));
-
-            // Linha de metadados abaixo do card (alinhada à esquerda do card)
-            LinearLayout metaRow = new LinearLayout(MainActivity.this);
-            metaRow.setOrientation(LinearLayout.HORIZONTAL);
-            metaRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mlp.topMargin = dp(9);
-            col.addView(metaRow, mlp);
-
-            TextView tvPillType = new TextView(MainActivity.this);
-            tvPillType.setTextColor(Color.parseColor("#0B0C10"));
-            tvPillType.setTextSize(9.5f);
-            tvPillType.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            tvPillType.setLetterSpacing(0.04f);
-            GradientDrawable pillWhite = new GradientDrawable();
-            pillWhite.setColor(Color.WHITE);
-            pillWhite.setCornerRadius(dp(4));
-            tvPillType.setBackground(pillWhite);
-            tvPillType.setPadding(dp(6), dp(2), dp(6), dp(2));
-            metaRow.addView(tvPillType);
-
-            TextView tvPillRating = new TextView(MainActivity.this);
-            tvPillRating.setTextColor(Color.parseColor("#E5B853"));
-            tvPillRating.setTextSize(10.5f);
-            tvPillRating.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            GradientDrawable pillGold = new GradientDrawable();
-            pillGold.setColor(Color.parseColor("#1FE5B853"));
-            pillGold.setStroke(dp(1), Color.parseColor("#44E5B853"));
-            pillGold.setCornerRadius(dp(4));
-            tvPillRating.setBackground(pillGold);
-            tvPillRating.setPadding(dp(6), dp(2), dp(6), dp(2));
-            LinearLayout.LayoutParams ratLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ratLp.leftMargin = dp(6);
-            tvPillRating.setVisibility(View.GONE);
-            metaRow.addView(tvPillRating, ratLp);
-
-            TextView tvMeta = new TextView(MainActivity.this);
-            tvMeta.setTextColor(Color.parseColor("#B4BCCB"));
-            tvMeta.setTextSize(11.5f);
-            tvMeta.setMaxLines(1);
-            tvMeta.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams txLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            txLp.leftMargin = dp(8);
-            metaRow.addView(tvMeta, txLp);
-
-            // Micro-animação tátil ao tocar
-            card.setOnTouchListener((v, ev) -> {
-                int act = ev.getActionMasked();
-                if (act == android.view.MotionEvent.ACTION_DOWN) {
-                    v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(80).start();
-                } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
-                }
-                return false;
-            });
-
-            return new VH(root, rankView, ivBackdrop, ivLogo, tvTitleFallback, tvPillType, tvPillRating, tvMeta);
-        }
-
-        private void applyMetaRow(VH h, CatalogDb.Item it, CatalogDb.TmdbEntry entry) {
-            boolean isSeries = (it.type == 2);
-            String year = (entry != null && entry.year != null) ? entry.year.trim() : "";
-            boolean isNew = year.startsWith("2025") || year.startsWith("2026") || year.startsWith("2027");
-            h.tvPillType.setText(isNew ? (isSeries ? "NOVA SÉRIE" : "NOVO FILME") : (isSeries ? "SÉRIE" : "FILME"));
-
-            String rating = (entry != null && entry.rating != null) ? entry.rating.trim() : "";
-            if (!rating.isEmpty() && !"0.0".equals(rating)) {
-                h.tvPillRating.setText("★ " + rating);
-                h.tvPillRating.setVisibility(View.VISIBLE);
-            } else {
-                h.tvPillRating.setVisibility(View.GONE);
-            }
-
-            StringBuilder meta = new StringBuilder();
-            if (!year.isEmpty()) meta.append(year);
-            String rt = (entry != null && entry.runtime != null) ? entry.runtime.trim() : "";
-            if (!rt.isEmpty()) {
-                if (meta.length() > 0) meta.append(" · ");
-                meta.append(rt);
-            } else if (it.grp != null && !it.grp.trim().isEmpty()) {
-                String cleanGrp = it.grp.replaceAll("(?i)^(filmes|séries|series|vod)\\s*[|\\-:\\u2022]\\s*", "").trim();
-                if (!cleanGrp.isEmpty() && cleanGrp.length() <= 24) {
-                    if (meta.length() > 0) meta.append(" · ");
-                    meta.append(cleanGrp);
-                }
-            }
-            h.tvMeta.setText(meta.length() > 0 ? meta.toString() : "Em alta no SURUBIM");
-        }
-
-        @Override
-        public void onBindViewHolder(@NonNull VH h, int pos) {
-            final CatalogDb.Item it = data.get(pos);
-            final String key = it.type + ":" + it.name + ":" + pos;
-            h.bindKey = key;
-            h.rankView.setRank(pos + 1);
-
-            final String displayTitle = cleanDisplayTitle(it.name);
-            h.tvTitleFallback.setText(displayTitle);
-            h.tvTitleFallback.setVisibility(View.VISIBLE);
-            h.ivLogo.setImageDrawable(null);
-            h.ivLogo.setVisibility(View.GONE);
-
-            // 1. Backdrop 16:9 HD (fast-path 0ms da RAM -> TMDB)
-            CatalogDb.TmdbEntry cached = TmdbClient.getCachedEntry(MainActivity.this, it.type, it.name, it.grp);
-            if (cached != null && cached.backdrop != null && cached.backdrop.startsWith("http")) {
-                android.graphics.Bitmap cachedBd = ImageLoader.get(MainActivity.this).getCachedHero(cached.backdrop);
-                if (cachedBd != null && !cachedBd.isRecycled()) {
-                    h.ivBackdrop.setImageBitmap(cachedBd);
-                } else {
-                    ImageLoader.get(MainActivity.this).loadHero(cached.backdrop, h.ivBackdrop);
-                }
-            } else {
-                TmdbClient.loadCardBackdrop(MainActivity.this, it.type, it.name, it.grp, it.logo, h.ivBackdrop);
-            }
-
-            // 2. Metadados abaixo do card (fast-path 0ms -> async TMDB)
-            applyMetaRow(h, it, cached);
-            if (cached == null) {
-                TmdbClient.fetchDetails(MainActivity.this, it.type, it.name, it.grp, entry -> {
-                    if (entry != null && key.equals(h.bindKey)) {
-                        applyMetaRow(h, it, entry);
-                    }
-                });
-            }
-
-            // 3. Logo PNG oficial da TMDB (fast-path 0ms da RAM -> async TMDB)
-            String cachedLogoUrl = TmdbClient.getCachedLogoUrl(it.type, it.name);
-            if (cachedLogoUrl != null && cachedLogoUrl.startsWith("http")) {
-                android.graphics.Bitmap bmp = ImageLoader.get(MainActivity.this).getCachedHero(cachedLogoUrl);
-                if (bmp != null && !bmp.isRecycled()) {
-                    h.ivLogo.setImageBitmap(bmp);
-                    h.ivLogo.setVisibility(View.VISIBLE);
-                    h.tvTitleFallback.setVisibility(View.GONE);
-                } else {
-                    ImageLoader.get(MainActivity.this).loadHeroWithCallback(cachedLogoUrl, loaded -> {
-                        if (loaded != null && !loaded.isRecycled() && key.equals(h.bindKey)) {
-                            h.ivLogo.setImageBitmap(loaded);
-                            h.ivLogo.setVisibility(View.VISIBLE);
-                            h.tvTitleFallback.setVisibility(View.GONE);
-                        }
-                    });
-                }
-            } else {
-                TmdbClient.fetchTitleLogo(MainActivity.this, it.type, it.name, it.grp, logoUrl -> {
-                    if (logoUrl != null && logoUrl.startsWith("http") && key.equals(h.bindKey)) {
-                        ImageLoader.get(MainActivity.this).loadHeroWithCallback(logoUrl, loaded -> {
-                            if (loaded != null && !loaded.isRecycled() && key.equals(h.bindKey)) {
-                                h.ivLogo.setImageBitmap(loaded);
-                                h.ivLogo.setVisibility(View.VISIBLE);
-                                h.tvTitleFallback.setVisibility(View.GONE);
-                            }
-                        });
-                    }
-                });
-            }
-
-            h.itemView.setOnClickListener(v -> openItem(it));
-        }
-
-        @Override
-        public int getItemCount() { return data.size(); }
-    }
-
     // 4. Carrossel Horizontal (Início + Top 10)
     private class RailAdapter extends RecyclerView.Adapter<RailAdapter.VH> {
         private final List<CatalogDb.Item> data;
@@ -4296,12 +3242,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             if (ranked) {
                 tvRank = new TextView(MainActivity.this);
                 tvRank.setTextColor(Color.parseColor(ProfileManager.isKidsMode(MainActivity.this) ? "#38BDF8" : "#D9A441"));
-                tvRank.setTextSize(44);
-                tvRank.setIncludeFontPadding(false);
-                tvRank.setGravity(Gravity.BOTTOM | Gravity.END);
+                tvRank.setTextSize(46);
                 tvRank.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
-                tvRank.setPadding(0, 0, dp(4), 0);
-                tvRank.setTranslationY(dp(2));
+                tvRank.setPadding(dp(2), 0, dp(2), 0);
                 row.addView(tvRank, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
 
@@ -4314,7 +3257,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             card.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             View sc = new View(MainActivity.this);
-            sc.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
+            sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{Color.TRANSPARENT, Color.parseColor("#CC07090E"), Color.parseColor("#F507090E")}));
             card.addView(sc, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62), Gravity.BOTTOM));
 
@@ -4334,7 +3277,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
             CatalogDb.Item it = data.get(pos);
-            h.tv.setText(it.type == 0 ? it.name : cleanDisplayTitle(it.name));
+            h.tv.setText(it.name);
             if (h.tvRank != null) h.tvRank.setText(String.valueOf(pos + 1));
             TmdbClient.loadCardPoster(MainActivity.this, it.type, it.name, it.grp, it.logo, h.iv, null);
             h.itemView.setOnClickListener(v -> openItem(it));
@@ -4388,7 +3331,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
             CatalogDb.Item it = data.get(pos);
-            h.tv.setText(it.type == 0 ? it.name : cleanDisplayTitle(it.name));
+            h.tv.setText(it.name);
             h.tvMono.setText(extractMonogram(it.name));
             if (it.logo != null && it.logo.startsWith("http")) ImageLoader.get(MainActivity.this).load(it.logo, h.iv);
             else h.iv.setImageBitmap(null);
@@ -4421,7 +3364,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             card.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             View sc = new View(MainActivity.this);
-            sc.setBackground(ditheredGrad(GradientDrawable.Orientation.TOP_BOTTOM,
+            sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{Color.TRANSPARENT, Color.parseColor("#CC07090E"), Color.parseColor("#F507090E")}));
             card.addView(sc, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58), Gravity.BOTTOM));
 
@@ -4449,7 +3392,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
             CatalogDb.Item it = data.get(pos);
-            h.tv.setText(it.type == 0 ? it.name : cleanDisplayTitle(it.name));
+            h.tv.setText(it.name);
             if (it.type == 0) {
                 h.iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 h.iv.setPadding(dp(10), dp(14), dp(10), dp(34));
@@ -4467,326 +3410,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
         @Override
         public int getItemCount() { return data.size(); }
-    }
-
-    // Lista estilo Netflix "Séries e filmes recomendados" na aba Buscar (thumb 16:9 + título + botão Play circular)
-    private class SearchRecAdapter extends RecyclerView.Adapter<SearchRecAdapter.VH> {
-        private final List<CatalogDb.Item> data;
-        SearchRecAdapter(List<CatalogDb.Item> data) { this.data = data; }
-        class VH extends RecyclerView.ViewHolder {
-            ImageView ivThumb; TextView tvTitle;
-            VH(View v, ImageView ivThumb, TextView tvTitle) { super(v); this.ivThumb = ivThumb; this.tvTitle = tvTitle; }
-        }
-        @NonNull
-        @Override
-        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            LinearLayout row = new LinearLayout(MainActivity.this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(2), dp(6), dp(2), dp(6));
-            row.setLayoutParams(new RecyclerView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            FrameLayout thumbBox = new FrameLayout(MainActivity.this);
-            thumbBox.setBackgroundResource(R.drawable.bg_netflix_thumb);
-            thumbBox.setClipToOutline(true);
-            ImageView iv = new ImageView(MainActivity.this);
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumbBox.addView(iv, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(128), dp(72));
-            tlp.rightMargin = dp(14);
-            row.addView(thumbBox, tlp);
-
-            TextView tv = new TextView(MainActivity.this);
-            tv.setTextColor(Color.WHITE);
-            tv.setTextSize(15);
-            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            tv.setMaxLines(2);
-            tv.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            nlp.rightMargin = dp(10);
-            row.addView(tv, nlp);
-
-            FrameLayout playCircle = new FrameLayout(MainActivity.this);
-            playCircle.setBackgroundResource(R.drawable.bg_netflix_play_circle);
-            ImageView icPlay = new ImageView(MainActivity.this);
-            icPlay.setImageResource(R.drawable.ic_play_dark);
-            icPlay.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER);
-            ilp.leftMargin = dp(2);
-            playCircle.addView(icPlay, ilp);
-            row.addView(playCircle, new LinearLayout.LayoutParams(dp(34), dp(34)));
-
-            return new VH(row, iv, tv);
-        }
-        @Override
-        public void onBindViewHolder(@NonNull VH h, int pos) {
-            CatalogDb.Item it = data.get(pos);
-            h.tvTitle.setText(cleanDisplayTitle(it.name));
-            TmdbClient.loadCardBackdrop(MainActivity.this, it.type, it.name, it.grp, it.logo, h.ivThumb);
-            h.itemView.setOnClickListener(v -> openItem(it));
-        }
-        @Override
-        public int getItemCount() { return data.size(); }
-    }
-
-    private void enableEdgeToEdge() {
-        try {
-            Window w = getWindow();
-            w.setStatusBarColor(Color.TRANSPARENT);
-            w.setNavigationBarColor(Color.TRANSPARENT);
-            if (Build.VERSION.SDK_INT >= 29) {
-                w.setNavigationBarContrastEnforced(false);
-            }
-            if (Build.VERSION.SDK_INT >= 28) {
-                WindowManager.LayoutParams lp = w.getAttributes();
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                w.setAttributes(lp);
-            }
-            if (Build.VERSION.SDK_INT >= 30) {
-                w.setDecorFitsSystemWindows(false);
-            } else {
-                w.getDecorView().setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-            }
-        } catch (Exception ignored) {}
-    }
-
-    private int getStatusBarHeightFallback() {
-        int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        return resId > 0 ? getResources().getDimensionPixelSize(resId) : dp(28);
-    }
-
-    private int getNavBarHeightFallback() {
-        int resId = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
-        return resId > 0 ? getResources().getDimensionPixelSize(resId) : dp(16);
-    }
-
-    private void applySystemInsets(int top, int bottom) {
-        if (homeTopBar != null) homeTopBar.setPadding(dp(16), top + dp(10), dp(16), dp(10));
-        if (homeTopSpacer != null && homeTopSpacer.getLayoutParams() != null) {
-            homeTopSpacer.getLayoutParams().height = top + dp(62);
-            homeTopSpacer.requestLayout();
-        }
-        if (liveTopHdr != null) liveTopHdr.setPadding(dp(18), top + dp(14), dp(18), dp(12));
-        if (liveChTopHdr != null) liveChTopHdr.setPadding(dp(16), top + dp(12), dp(16), dp(10));
-        if (exploreTopHdr != null) exploreTopHdr.setPadding(dp(16), top + dp(10), dp(16), dp(10));
-        if (expTopSpacer != null && expTopSpacer.getLayoutParams() != null) {
-            expTopSpacer.getLayoutParams().height = top + dp(62);
-            expTopSpacer.requestLayout();
-        }
-        if (downloadsTopHdr != null) downloadsTopHdr.setPadding(dp(18), top + dp(14), dp(18), dp(12));
-        if (searchTopHdr != null) searchTopHdr.setPadding(dp(10), top + dp(8), dp(10), dp(8));
-
-        if (floatingDock != null && floatingDock.getLayoutParams() instanceof FrameLayout.LayoutParams) {
-            FrameLayout.LayoutParams dlp = (FrameLayout.LayoutParams) floatingDock.getLayoutParams();
-            dlp.bottomMargin = dp(14) + bottom;
-            floatingDock.setLayoutParams(dlp);
-        }
-        int clearance = dp(100) + bottom;
-        if (homeRailsBox != null) homeRailsBox.setPadding(0, dp(4), 0, clearance);
-        if (expRailsBox != null) expRailsBox.setPadding(0, dp(2), 0, clearance);
-        if (rvLiveCats != null) rvLiveCats.setPadding(dp(12), dp(2), dp(12), clearance);
-        if (rvLiveChannels != null) rvLiveChannels.setPadding(dp(16), dp(4), dp(16), clearance);
-        if (rvDownloads != null) rvDownloads.setPadding(dp(14), dp(4), dp(14), clearance);
-        if (rvSearchGrid != null) rvSearchGrid.setPadding(dp(12), dp(4), dp(12), clearance);
-        if (rvSearchRecs != null) rvSearchRecs.setPadding(dp(14), dp(2), dp(14), clearance);
-    }
-
-    private void updateDockVisuals() {
-        boolean kids = ProfileManager.isKidsMode(this);
-        int activeSlot = -1;
-        if (activeTab == 5) activeSlot = 3;
-        else if (activeTab == 0) activeSlot = 0;
-        else if (activeTab == 2) activeSlot = 1;
-        else if (activeTab == 3) activeSlot = 2;
-
-        int activeColor = kids ? Color.parseColor("#38BDF8") : Color.WHITE;
-        int idleColor = Color.parseColor("#8F98A8");
-        for (int i = 0; i < 4; i++) {
-            if (dockSlots[i] == null || dockIcons[i] == null || dockLabels[i] == null) continue;
-            boolean on = (i == activeSlot);
-            dockSlots[i].setBackgroundResource(on ? R.drawable.bg_netflix_dock_active : 0);
-            int c = on ? activeColor : idleColor;
-            dockIcons[i].setColorFilter(c, PorterDuff.Mode.SRC_IN);
-            dockLabels[i].setTextColor(c);
-            dockLabels[i].setTypeface(Typeface.create("sans-serif-medium", on ? Typeface.BOLD : Typeface.NORMAL));
-        }
-    }
-
-    private static GradientDrawable ditheredGrad(GradientDrawable.Orientation o, int[] colors) {
-        GradientDrawable gd = new GradientDrawable(o, colors);
-        gd.setDither(true);
-        return gd;
-    }
-
-    /**
-     * Aura luminosa localizada estilo Netflix:
-     * - Concentra o brilho estrategicamente atrás do topo/centro do Hero Card (não espalha pela tela inteira)
-     * - Gradiente radial multi-stop com curva cúbica + DITHER_FLAG + RGBA_8888 (zero pixelização / zero banding)
-     * - Transição suave de cor em 420ms ao trocar o destaque do carrossel
-     */
-    private static final class AmbientHeroGlowView extends View {
-        private final Paint topWashPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-        private final Paint coreAuraPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-        private final Paint edgeVignettePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-        private int currentColor = Color.parseColor("#1B2D45");
-        private ValueAnimator colorAnim;
-
-        AmbientHeroGlowView(Context ctx) {
-            super(ctx);
-            setLayerType(LAYER_TYPE_HARDWARE, null);
-        }
-
-        void setGlowColor(int targetColor, boolean animate) {
-            if (targetColor == currentColor) return;
-            if (colorAnim != null) colorAnim.cancel();
-            if (!animate || getWidth() <= 0 || getHeight() <= 0) {
-                currentColor = targetColor;
-                rebuildShaders(getWidth(), getHeight());
-                invalidate();
-                return;
-            }
-            final int startColor = currentColor;
-            colorAnim = ValueAnimator.ofObject(new ArgbEvaluator(), startColor, targetColor);
-            colorAnim.setDuration(420L);
-            colorAnim.addUpdateListener(a -> {
-                currentColor = (int) a.getAnimatedValue();
-                rebuildShaders(getWidth(), getHeight());
-                invalidate();
-            });
-            colorAnim.start();
-        }
-
-        @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            super.onSizeChanged(w, h, oldw, oldh);
-            rebuildShaders(w, h);
-        }
-
-        private void rebuildShaders(int w, int h) {
-            if (w <= 0 || h <= 0) return;
-            int r = Color.red(currentColor);
-            int g = Color.green(currentColor);
-            int b = Color.blue(currentColor);
-
-            // 1. Lavagem atmosférica suave no topo atrás da barra Início (curva não-linear sem degraus)
-            topWashPaint.setShader(new android.graphics.LinearGradient(
-                    0f, 0f, 0f, h * 0.78f,
-                    new int[]{
-                            Color.argb(215, r, g, b),
-                            Color.argb(175, r, g, b),
-                            Color.argb(115, r, g, b),
-                            Color.argb(52, r, g, b),
-                            Color.argb(14, r, g, b),
-                            0x0007090E
-                    },
-                    new float[]{0f, 0.22f, 0.46f, 0.70f, 0.88f, 1f},
-                    Shader.TileMode.CLAMP
-            ));
-
-            // 2. Aura radial localizada e rica exatamente atrás da metade superior/central do Hero Card
-            float cx = w * 0.50f;
-            float cy = h * 0.30f;
-            float rad = Math.max(w * 0.86f, h * 0.56f);
-            coreAuraPaint.setShader(new RadialGradient(
-                    cx, cy, rad,
-                    new int[]{
-                            Color.argb(190, Math.min(255, (int)(r * 1.18f)), Math.min(255, (int)(g * 1.18f)), Math.min(255, (int)(b * 1.18f))),
-                            Color.argb(145, r, g, b),
-                            Color.argb(88, r, g, b),
-                            Color.argb(36, r, g, b),
-                            Color.argb(10, r, g, b),
-                            0x0007090E
-                    },
-                    new float[]{0f, 0.24f, 0.48f, 0.70f, 0.88f, 1f},
-                    Shader.TileMode.CLAMP
-            ));
-
-            // 3. Fusão perfeita para preto OLED puro na base antes das fileiras
-            edgeVignettePaint.setShader(new android.graphics.LinearGradient(
-                    0f, h * 0.48f, 0f, h,
-                    new int[]{0x0007090E, 0x6607090E, 0xCC07090E, 0xFF07090E},
-                    new float[]{0f, 0.42f, 0.78f, 1f},
-                    Shader.TileMode.CLAMP
-            ));
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            int w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            canvas.drawColor(0xFF07090E);
-            canvas.drawRect(0f, 0f, w, h, topWashPaint);
-            canvas.drawRect(0f, 0f, w, h, coreAuraPaint);
-            canvas.drawRect(0f, 0f, w, h, edgeVignettePaint);
-        }
-    }
-
-    private void applyAmbientColor(int topColor) {
-        if (homeAmbientBg == null) return;
-        homeAmbientBg.setGlowColor(topColor, true);
-    }
-
-    private int extractAmbientColor(Bitmap bmp) {
-        try {
-            if (bmp == null || bmp.isRecycled()) return Color.parseColor("#1B2D45");
-            int w = bmp.getWidth(), h = bmp.getHeight();
-            if (w <= 0 || h <= 0) return Color.parseColor("#1B2D45");
-            // Amostragem ponderada por saturação na metade superior/central do pôster (cor vibrante e limpa!)
-            double rSum = 0, gSum = 0, bSum = 0, wSum = 0;
-            float[] hsv = new float[3];
-            int stepX = Math.max(1, w / 12);
-            int stepY = Math.max(1, h / 12);
-            int maxY = (int) (h * 0.72f);
-            for (int y = stepY / 2; y < maxY; y += stepY) {
-                for (int x = stepX / 2; x < w; x += stepX) {
-                    int px = bmp.getPixel(x, y);
-                    int r = Color.red(px), g = Color.green(px), b = Color.blue(px);
-                    Color.RGBToHSV(r, g, b, hsv);
-                    // Ignora pixels quase pretos ou estourados brancos; valoriza tons ricos do pôster
-                    if (hsv[2] < 0.12f || (hsv[2] > 0.94f && hsv[1] < 0.12f)) continue;
-                    double weight = 0.35 + (hsv[1] * 2.4);
-                    rSum += r * weight;
-                    gSum += g * weight;
-                    bSum += b * weight;
-                    wSum += weight;
-                }
-            }
-            if (wSum <= 0.01) return Color.parseColor("#1B2D45");
-            int avgR = (int) Math.min(255, Math.max(0, rSum / wSum));
-            int avgG = (int) Math.min(255, Math.max(0, gSum / wSum));
-            int avgB = (int) Math.min(255, Math.max(0, bSum / wSum));
-            // Calibração cinematográfica HSV: saturação viva e luminância equilibrada para OLED
-            Color.RGBToHSV(avgR, avgG, avgB, hsv);
-            hsv[1] = Math.min(0.72f, Math.max(0.28f, hsv[1] * 1.18f));
-            hsv[2] = Math.min(0.42f, Math.max(0.24f, hsv[2] * 0.62f));
-            return Color.HSVToColor(hsv);
-        } catch (Exception ignored) {
-            return Color.parseColor("#1B2D45");
-        }
-    }
-
-    private static final Pattern CLEAN_TITLE_PREFIX_RE = Pattern.compile(
-            "^(?:\\[(?:BR|PT|PT[\\s-]?BR|BRA|NAC|4K|HD|FHD|DUB|LEG)\\]\\s*|(?i:(?:BR|PT|PT[\\s-]?BR|BRA|NAC|4K|HD|FHD))\\s*[-:|]\\s*)+");
-    private static final Pattern CLEAN_TITLE_SUFFIX_RE = Pattern.compile(
-            "\\s*(?:\\[[^\\]]*\\]|\\(\\s*(?:CINEMA|CAM|HD|FHD|4K|UHD|DUB|LEG|DUBLADO|LEGENDADO|NACIONAL|DUAL|MULTI[^)]*)\\s*\\)|\\b(?:MULTI[-\\s]?AUDIO|DUBLADO|LEGENDADO|4K|UHD|FHD)\\b)\\s*",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern CLEAN_TITLE_SPACES_RE = Pattern.compile("\\s{2,}");
-    private static final Pattern CLEAN_TITLE_TRAIL_RE = Pattern.compile("[\\-:|]+$");
-
-    private static String cleanDisplayTitle(String raw) {
-        if (raw == null) return "";
-        String s = raw.trim();
-        if (s.isEmpty()) return "";
-        String c = CLEAN_TITLE_PREFIX_RE.matcher(s).replaceFirst("").trim();
-        c = CLEAN_TITLE_SUFFIX_RE.matcher(c).replaceAll(" ");
-        c = CLEAN_TITLE_SPACES_RE.matcher(c).replaceAll(" ").trim();
-        c = CLEAN_TITLE_TRAIL_RE.matcher(c).replaceAll("").trim();
-        return c.isEmpty() ? s : c;
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -4875,7 +3498,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin = dp(86) + cachedBottomInset;
+        lp.bottomMargin = Math.round(78 * getResources().getDisplayMetrics().density);
         pill.setAlpha(0f);
         content.addView(pill, lp);
         pill.animate().alpha(1f).setDuration(260).start();
