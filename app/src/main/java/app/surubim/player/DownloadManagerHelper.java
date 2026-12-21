@@ -124,7 +124,6 @@ public class DownloadManagerHelper {
         rec.poster = poster != null ? poster : "";
         rec.grp = grp != null ? grp : "";
         rec.localPath = target.getAbsolutePath();
-        rec.profileId = ProfileManager.getActiveProfileId(appCtx);
         rec.status = CatalogDb.DownloadRecord.STATUS_QUEUED;
         rec.bytesDone = 0;
         rec.bytesTotal = 0;

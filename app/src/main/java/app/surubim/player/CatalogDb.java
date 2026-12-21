@@ -111,8 +111,7 @@ public class CatalogDb extends SQLiteOpenHelper {
                 "status INTEGER DEFAULT 0," +
                 "bytes_done INTEGER DEFAULT 0," +
                 "bytes_total INTEGER DEFAULT 0," +
-                "updated_at INTEGER," +
-                "profile_id TEXT DEFAULT '')");
+                "updated_at INTEGER)");
     }
 
     @Override
@@ -1203,7 +1202,7 @@ public class CatalogDb extends SQLiteOpenHelper {
         public static final int STATUS_COMPLETED = 2;
         public static final int STATUS_FAILED = 3;
 
-        public String url, title, seriesName, poster, grp, localPath, profileId;
+        public String url, title, seriesName, poster, grp, localPath;
         public int type, season, episode, status;
         public long bytesDone, bytesTotal, updatedAt;
 
@@ -1242,22 +1241,10 @@ public class CatalogDb extends SQLiteOpenHelper {
         return out;
     }
 
-    private static volatile boolean downloadsProfileColChecked = false;
-
-    private void ensureDownloadsProfileColumn(SQLiteDatabase db) {
-        if (downloadsProfileColChecked) return;
-        synchronized (CatalogDb.class) {
-            if (downloadsProfileColChecked) return;
-            try { db.execSQL("ALTER TABLE downloads ADD COLUMN profile_id TEXT DEFAULT ''"); } catch (Exception ignored) {}
-            downloadsProfileColChecked = true;
-        }
-    }
-
     public void upsertDownload(DownloadRecord r) {
         try {
             SQLiteDatabase db = getWritableDatabase();
             createSeriesIndexTable(db);
-            ensureDownloadsProfileColumn(db);
             ContentValues cv = new ContentValues();
             cv.put("url", r.url);
             cv.put("type", r.type);
@@ -1272,7 +1259,6 @@ public class CatalogDb extends SQLiteOpenHelper {
             cv.put("bytes_done", r.bytesDone);
             cv.put("bytes_total", r.bytesTotal);
             cv.put("updated_at", System.currentTimeMillis());
-            cv.put("profile_id", r.profileId != null ? r.profileId : "");
             db.insertWithOnConflict("downloads", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
         } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
     }
@@ -1280,11 +1266,9 @@ public class CatalogDb extends SQLiteOpenHelper {
     public DownloadRecord getDownload(String url) {
         if (url == null || url.isEmpty()) return null;
         try {
-            SQLiteDatabase db = getWritableDatabase();
-            createSeriesIndexTable(db);
-            ensureDownloadsProfileColumn(db);
+            SQLiteDatabase db = getReadableDatabase();
             try (Cursor c = db.rawQuery(
-                    "SELECT url,type,title,series_name,season,episode,poster,grp,local_path,status,bytes_done,bytes_total,updated_at,profile_id FROM downloads WHERE url=? LIMIT 1",
+                    "SELECT url,type,title,series_name,season,episode,poster,grp,local_path,status,bytes_done,bytes_total,updated_at FROM downloads WHERE url=? LIMIT 1",
                     new String[]{url})) {
                 if (c.moveToFirst()) return downloadFromCursor(c);
             }
@@ -1297,50 +1281,13 @@ public class CatalogDb extends SQLiteOpenHelper {
         try {
             SQLiteDatabase db = getWritableDatabase();
             createSeriesIndexTable(db);
-            ensureDownloadsProfileColumn(db);
             try (Cursor c = db.rawQuery(
-                    "SELECT url,type,title,series_name,season,episode,poster,grp,local_path,status,bytes_done,bytes_total,updated_at,profile_id FROM downloads ORDER BY status ASC, updated_at DESC",
+                    "SELECT url,type,title,series_name,season,episode,poster,grp,local_path,status,bytes_done,bytes_total,updated_at FROM downloads ORDER BY status ASC, updated_at DESC",
                     null)) {
                 while (c.moveToNext()) out.add(downloadFromCursor(c));
             }
         } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
         return out;
-    }
-
-    public List<DownloadRecord> getDownloadsForProfile(String profileId, boolean isKids) {
-        List<DownloadRecord> all = getAllDownloads();
-        if (profileId == null || profileId.isEmpty()) return all;
-        List<DownloadRecord> out = new ArrayList<>();
-        for (DownloadRecord r : all) {
-            if (r == null) continue;
-            String owner = r.profileId != null ? r.profileId : "";
-            if (profileId.equals(owner)) {
-                out.add(r);
-            } else if (!isKids && owner.isEmpty()) {
-                // Preserva downloads legados (anteriores a v2.9.2) apenas para perfis nao-Kids
-                out.add(r);
-            }
-        }
-        return out;
-    }
-
-    public java.util.Map<String, Integer> getCompletedDownloadCountsByProfile(String fallbackNonKidsProfileId) {
-        java.util.Map<String, Integer> map = new java.util.HashMap<>();
-        List<DownloadRecord> all = getAllDownloads();
-        for (DownloadRecord r : all) {
-            if (r == null || r.status != DownloadRecord.STATUS_COMPLETED) continue;
-            if (r.localPath == null || r.localPath.isEmpty()) continue;
-            try {
-                if (!new java.io.File(r.localPath).exists()) continue;
-            } catch (Throwable ignored) {}
-            String owner = (r.profileId != null && !r.profileId.isEmpty())
-                    ? r.profileId
-                    : (fallbackNonKidsProfileId != null ? fallbackNonKidsProfileId : "");
-            if (owner.isEmpty()) continue;
-            Integer cur = map.get(owner);
-            map.put(owner, (cur != null ? cur : 0) + 1);
-        }
-        return map;
     }
 
     public void deleteDownloadRecord(String url) {
@@ -1365,7 +1312,6 @@ public class CatalogDb extends SQLiteOpenHelper {
         r.bytesDone = c.getLong(10);
         r.bytesTotal = c.getLong(11);
         r.updatedAt = c.getLong(12);
-        r.profileId = (c.getColumnCount() > 13 && !c.isNull(13)) ? c.getString(13) : "";
         return r;
     }
 
