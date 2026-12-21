@@ -586,19 +586,31 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         tLp.bottomMargin = dp(10);
         sheet.addView(tvHead, tLp);
 
-        Dialog dlg = new Dialog(this);
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dlg.setContentView(sheet);
+        FrameLayout scrim = new FrameLayout(this);
+        scrim.setBackgroundColor(0x8C000000);
+        scrim.setOnClickListener(v -> dlg.dismiss());
+        sheet.setClickable(true);
+        FrameLayout.LayoutParams cLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        scrim.addView(sheet, cLp);
+        dlg.setContentView(scrim);
         Window w = dlg.getWindow();
         if (w != null) {
+            WindowCompat.setDecorFitsSystemWindows(w, false);
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            w.setGravity(Gravity.BOTTOM);
-            WindowManager.LayoutParams lp = w.getAttributes();
-            lp.dimAmount = 0.55f;
-            w.setAttributes(lp);
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(COLOR_SHEET_BG);
         }
+        ViewCompat.setOnApplyWindowInsetsListener(sheet, (v, insets) -> {
+            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            int b = Math.max(navBarInset, sys.bottom);
+            v.setPadding(dp(20), dp(10), dp(20), dp(24) + b);
+            return insets;
+        });
 
         if (rec.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) {
             sheet.addView(makeSheetActionRow(R.drawable.ic_play_filled_clean, "Assistir offline", COLOR_TEXT_MAIN, v -> {
@@ -879,7 +891,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             LinearLayout actionStrip = new LinearLayout(MovieDetailActivity.this);
             actionStrip.setOrientation(LinearLayout.HORIZONTAL);
             actionStrip.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            actionStrip.setPadding(dp(20), dp(18), dp(20), dp(16));
+            actionStrip.setPadding(dp(16), dp(18), dp(20), dp(16));
             container.addView(actionStrip, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1330,8 +1342,8 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER_HORIZONTAL);
-        item.setMinimumWidth(dp(68));
-        item.setPadding(dp(6), dp(4), dp(6), dp(4));
+        item.setMinimumWidth(dp(72));
+        item.setPadding(dp(4), dp(4), dp(4), dp(4));
         TypedValue out = new TypedValue();
         getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true);
         item.setBackgroundResource(out.resourceId);
@@ -1340,18 +1352,23 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         iv.setColorFilter(Color.WHITE);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(24), dp(24));
+        iLp.gravity = Gravity.CENTER_HORIZONTAL;
         iLp.bottomMargin = dp(6);
         item.addView(iv, iLp);
 
         tv.setText(label);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        tv.setMaxLines(1);
-        item.addView(tv);
+        tv.setGravity(Gravity.CENTER_HORIZONTAL);
+        tv.setSingleLine(true);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.gravity = Gravity.CENTER_HORIZONTAL;
+        item.addView(tv, tLp);
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(18);
+        lp.rightMargin = dp(20);
         item.setLayoutParams(lp);
         return item;
     }
