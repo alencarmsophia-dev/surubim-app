@@ -184,6 +184,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     // Downloads Tab
     private TextView tvDlStorage;
     private LinearLayout dlEmptyBox;
+    private LinearLayout dlOfflineBanner;
     private RecyclerView rvDownloads;
     private TextView btnCleanDl;
     private DownloadsAdapter dlAdapter;
@@ -304,24 +305,32 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (CatalogSyncManager.isSyncing()) {
             catalogSyncListener.onCatalogSyncProgress(CatalogSyncManager.getLastPercent(), CatalogSyncManager.getLastStage());
         }
-        checkVersionAsync();
-        checkMobileUpdateAsync();
+        final boolean startedOffline = ProfilePickerHelper.isOffline(this);
+        if (!startedOffline) {
+            checkVersionAsync();
+            checkMobileUpdateAsync();
+        }
         loadHomeContent();
         handlePairDeepLink(getIntent());
-        CloudSyncHelper.pullAsync(this, () -> runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            loadHomeContent();
-            if (startupCurtainDismissed) maybeShowProfilePicker();
-            else if (ProfileManager.hasDualProfiles(this)) ProfilePickerHelper.warmupBanners(this);
-        }));
+        if (!startedOffline) {
+            CloudSyncHelper.pullAsync(this, () -> runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                loadHomeContent();
+                if (startupCurtainDismissed) maybeShowProfilePicker();
+                else if (ProfileManager.hasDualProfiles(this)) ProfilePickerHelper.warmupBanners(this);
+            }));
+        }
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
+        if (startedOffline) startTab = 4; // Modo offline estilo Netflix: abre direto em Downloads
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
-        // Pre-aquecimento silencioso da aba Ao Vivo fora da fila AppExecutors.io
-        handler.postDelayed(() -> {
-            if (!isFinishing() && !isDestroyed() && liveCategories.isEmpty() && currentLiveCategory == null && activeTab != 1) {
-                loadLiveCategoryHub();
-            }
-        }, 1200L);
+        if (!startedOffline) {
+            // Pre-aquecimento silencioso da aba Ao Vivo fora da fila AppExecutors.io
+            handler.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed() && liveCategories.isEmpty() && currentLiveCategory == null && activeTab != 1) {
+                    loadLiveCategoryHub();
+                }
+            }, 1200L);
+        }
     }
 
 
@@ -2082,7 +2091,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             ProfilePickerHelper.waitUntilBannerReady(this, 3500L, () -> {
                 if (isFinishing() || isDestroyed()) return;
                 profilePickedThisSession = true;
-                ProfilePickerHelper.showPickerDialog(this, this::loadHomeContent);
+                ProfilePickerHelper.showPickerDialog(this, () -> {
+                    loadHomeContent();
+                    if (ProfilePickerHelper.isOffline(this)) selectTab(4);
+                    else if (activeTab == 4) refreshDownloads();
+                });
                 handler.postDelayed(() -> {
                     if (startupCurtain == null) return;
                     View iv = startupCurtain.findViewWithTag("sb_intro_view");
@@ -2257,6 +2270,27 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
         wrap.addView(hdr);
 
+        // Banner elegante de Modo Offline (visivel apenas sem internet)
+        dlOfflineBanner = new LinearLayout(this);
+        dlOfflineBanner.setOrientation(LinearLayout.HORIZONTAL);
+        dlOfflineBanner.setGravity(Gravity.CENTER_VERTICAL);
+        dlOfflineBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable offBg = new GradientDrawable();
+        offBg.setColor(Color.parseColor("#1ED9A441"));
+        offBg.setStroke(dp(1), Color.parseColor("#55D9A441"));
+        offBg.setCornerRadius(dp(12));
+        dlOfflineBanner.setBackground(offBg);
+        TextView tvOff = new TextView(this);
+        tvOff.setText("Modo offline ativo · Assista aos seus vídeos baixados sem internet");
+        tvOff.setTextColor(Color.parseColor("#F5E2B8"));
+        tvOff.setTextSize(12.5f);
+        tvOff.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        dlOfflineBanner.addView(tvOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        dlOfflineBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams offLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        offLp.setMargins(dp(16), dp(2), dp(16), dp(10));
+        wrap.addView(dlOfflineBanner, offLp);
+
         FrameLayout body = new FrameLayout(this);
 
         rvDownloads = new RecyclerView(this);
@@ -2305,11 +2339,15 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
     private void refreshDownloads() {
+        final String activePid = ProfileManager.getActiveProfileId(this);
+        final boolean isKids = ProfileManager.isKidsMode(this);
+        final boolean offlineNow = ProfilePickerHelper.isOffline(this);
         AppExecutors.io(() -> {
-            List<CatalogDb.DownloadRecord> list = CatalogDb.get(this).getAllDownloads();
+            List<CatalogDb.DownloadRecord> list = CatalogDb.get(this).getDownloadsForProfile(activePid, isKids);
             long bytes = DownloadManagerHelper.get(this).getTotalStorageBytes();
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
+                if (dlOfflineBanner != null) dlOfflineBanner.setVisibility(offlineNow ? View.VISIBLE : View.GONE);
                 downloadList.clear();
                 downloadList.addAll(list);
                 dlAdapter.notifyDataSetChanged();
@@ -3462,7 +3500,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (profilePickedThisSession || isFinishing() || isDestroyed()) return;
         if (!ProfileManager.hasDualProfiles(this)) return;
         profilePickedThisSession = true;
-        ProfilePickerHelper.showPickerDialog(this, this::loadHomeContent);
+        ProfilePickerHelper.showPickerDialog(this, () -> {
+            loadHomeContent();
+            if (ProfilePickerHelper.isOffline(this)) selectTab(4);
+            else if (activeTab == 4) refreshDownloads();
+        });
     }
 
 
