@@ -790,9 +790,9 @@ public class LiveTvHubActivity extends AppCompatActivity {
     // =========================================================================
 
     private void loadLiveCatalogAsync() {
-        AppExecutors.io().execute(() -> {
+        AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(getApplicationContext());
-            List<CatalogDb.Item> rawLive = db.getAllByType(0);
+            List<CatalogDb.Item> rawLive = db.queryPage(0, null, 2000, 0);
             List<CatalogDb.Item> safeLive = new ArrayList<>();
             for (CatalogDb.Item it : rawLive) {
                 if (it == null) continue;
@@ -800,16 +800,16 @@ public class LiveTvHubActivity extends AppCompatActivity {
                 safeLive.add(it);
             }
             List<ChannelGrouper.GroupedChannel> grouped = ChannelGrouper.group(safeLive);
-            List<CatalogDb.CategoryCount> cats = db.getCategoriesWithCount(0);
+            List<CatalogDb.CategoryCount> cats = db.getLiveCategoryCounts();
             List<CatalogDb.CategoryCount> safeCats = new ArrayList<>();
             for (CatalogDb.CategoryCount cc : cats) {
                 if (cc == null || TextUtils.isEmpty(cc.name)) continue;
-                if (AdultContentFilter.isAdult(cc.name, cc.name)) continue;
+                if (AdultContentFilter.isAdultGroup(cc.name)) continue;
                 safeCats.add(cc);
             }
 
             List<CatalogDb.Item> recents = new ArrayList<>();
-            for (CatalogDb.Item it : db.getHistory(0, 12)) {
+            for (CatalogDb.Item it : db.getLiveRecent(12)) {
                 if (it != null && !AdultContentFilter.isAdultItem(it)) recents.add(it);
             }
             List<CatalogDb.Item> favs = new ArrayList<>();
@@ -843,6 +843,14 @@ public class LiveTvHubActivity extends AppCompatActivity {
         });
     }
 
+    private static String gcLogo(ChannelGrouper.GroupedChannel gc) {
+        return (gc != null && gc.primary != null && gc.primary.logo != null) ? gc.primary.logo : "";
+    }
+
+    private static String gcGroup(ChannelGrouper.GroupedChannel gc) {
+        return (gc != null && gc.primary != null && gc.primary.grp != null) ? gc.primary.grp : "";
+    }
+
     private static String norm(String raw) {
         if (raw == null) return "";
         String n = Normalizer.normalize(raw, Normalizer.Form.NFD);
@@ -868,7 +876,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         List<ChannelGrouper.GroupedChannel> out = new ArrayList<>();
         for (ChannelGrouper.GroupedChannel gc : all) {
             String n = norm(gc.displayName);
-            String g = norm(gc.groupName);
+            String g = norm(gcGroup(gc));
             if (n.contains("bbb 27") || n.contains("bbb27") || n.contains("big brother brasil 27")
                     || g.contains("bbb 27") || g.contains("bbb27")) {
                 out.add(gc);
@@ -888,7 +896,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         for (ChannelGrouper.GroupedChannel gc : all) {
             String n = norm(gc.displayName);
-            String g = norm(gc.groupName);
+            String g = norm(gcGroup(gc));
             if (n.contains("bbb") || g.contains("bbb")) continue;
 
             if (containsAny(g, "esport", "sport", "futebol", "premiere", "combate", "dazn", "nba", "nfl", "ufc", "ppv")
@@ -933,13 +941,13 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
     private int scoreChannel(ChannelGrouper.GroupedChannel gc) {
         int s = 0;
-        if (hasValidLogo(gc.logo)) s += 50;
+        if (hasValidLogo(gcLogo(gc))) s += 50;
         if (EpgHelper.getNowInfo(gc.displayName) != null) s += 35;
         String n = norm(gc.displayName);
         if (containsAny(n, "globo", "sportv", "premiere", "espn", "hbo", "telecine", "cnn", "globonews", "discovery", "tnt", "multishow", "sbt", "record")) {
             s += 25;
         }
-        if (gc.variants != null && gc.variants.size() > 1) s += 5;
+        if (gc.qualLabels != null && gc.qualLabels.length > 1) s += 5;
         return s;
     }
 
@@ -1028,11 +1036,11 @@ public class LiveTvHubActivity extends AppCompatActivity {
             heroPrimaryBtn.setText("▶ Assistir agora");
             heroSecondaryBtn.setText("+ Favoritar");
 
-            if (s.channel != null && hasValidLogo(s.channel.logo)) {
+            if (s.channel != null && hasValidLogo(gcLogo(s.channel))) {
                 heroLogoWrap.setVisibility(View.VISIBLE);
                 heroLogoIv.setVisibility(View.VISIBLE);
                 heroLogoFallback.setVisibility(View.GONE);
-                ImageLoader.load(s.channel.logo, heroLogoIv, R.drawable.logo_mark);
+                ImageLoader.get(this).load(gcLogo(s.channel), heroLogoIv);
             } else {
                 heroLogoWrap.setVisibility(View.GONE);
             }
@@ -1086,8 +1094,8 @@ public class LiveTvHubActivity extends AppCompatActivity {
         }
         if (s.channel != null && s.channel.primary != null) {
             final CatalogDb.Item primary = s.channel.primary;
-            AppExecutors.io().execute(() -> {
-                boolean added = CatalogDb.get(getApplicationContext()).toggleFavorite(primary.url);
+            AppExecutors.io(() -> {
+                boolean added = CatalogDb.get(getApplicationContext()).toggleFavorite(primary);
                 mainHandler.post(() -> {
                     if (isDestroyedFlag) return;
                     Toast.makeText(this,
@@ -1145,7 +1153,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
             int picked = 0;
             for (ChannelGrouper.GroupedChannel gc : list) {
                 if (picked >= 3) break;
-                if (!hasValidLogo(gc.logo) && EpgHelper.getNowInfo(gc.displayName) == null) continue;
+                if (!hasValidLogo(gcLogo(gc)) && EpgHelper.getNowInfo(gc.displayName) == null) continue;
                 String k = norm(gc.displayName);
                 if (seen.add(k)) {
                     out.add(gc);
@@ -1573,7 +1581,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
 
-        top.addView(makeLogoBadge(gc.logo, gc.displayName, 44, C_GOLD));
+        top.addView(makeLogoBadge(gcLogo(gc), gc.displayName, 44, C_GOLD));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -1709,7 +1717,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         List<ChannelGrouper.GroupedChannel> matches = new ArrayList<>();
         for (ChannelGrouper.GroupedChannel gc : allGrouped) {
-            if (norm(gc.displayName).contains(q) || norm(gc.groupName).contains(q)) {
+            if (norm(gc.displayName).contains(q) || norm(gcGroup(gc)).contains(q)) {
                 matches.add(gc);
             } else {
                 EpgHelper.NowInfo epg = EpgHelper.getNowInfo(gc.displayName);
@@ -2084,7 +2092,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
     private void openRawCategorySheet(String grpName) {
         List<ChannelGrouper.GroupedChannel> filtered = new ArrayList<>();
         for (ChannelGrouper.GroupedChannel gc : allGrouped) {
-            if (grpName.equalsIgnoreCase(gc.groupName)) filtered.add(gc);
+            if (grpName.equalsIgnoreCase(gcGroup(gc))) filtered.add(gc);
         }
         showCategorySheet(grpName, filtered, R.drawable.art_live_tv_aberta);
     }
@@ -2104,7 +2112,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         lp.bottomMargin = dp(8);
         row.setLayoutParams(lp);
 
-        row.addView(makeLogoBadge(gc.logo, gc.displayName, 44, C_GOLD));
+        row.addView(makeLogoBadge(gcLogo(gc), gc.displayName, 44, C_GOLD));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -2126,7 +2134,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         TextView sub = new TextView(this);
         sub.setText(epg != null && !TextUtils.isEmpty(epg.title)
                 ? "Agora: " + epg.title
-                : (TextUtils.isEmpty(gc.groupName) ? "Ao vivo" : gc.groupName));
+                : (TextUtils.isEmpty(gcGroup(gc)) ? "Ao vivo" : gcGroup(gc)));
         sub.setTextColor(C_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         sub.setMaxLines(1);
@@ -2135,8 +2143,8 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         row.addView(col);
 
-        if (gc.variants != null && !gc.variants.isEmpty()) {
-            String bestQ = gc.variants.get(0).qualityLabel;
+        if (gc.qualLabels != null && gc.qualLabels.length > 0) {
+            String bestQ = gc.qualLabels[0];
             if (!TextUtils.isEmpty(bestQ)) {
                 TextView qBadge = new TextView(this);
                 qBadge.setText(bestQ);
@@ -2196,7 +2204,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             iv.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            ImageLoader.load(logoUrl, iv, R.drawable.logo_mark);
+            ImageLoader.get(this).load(logoUrl, iv);
             box.addView(iv);
         } else {
             TextView tv = new TextView(this);
@@ -2255,17 +2263,11 @@ public class LiveTvHubActivity extends AppCompatActivity {
         it.putExtra("title", gc.displayName);
         it.putExtra("url", gc.primary.url);
         it.putExtra("type", 0);
-        it.putExtra("group", gc.groupName);
-        it.putExtra("logo", gc.logo);
-        if (gc.variants != null && gc.variants.size() > 1) {
-            String[] qLabels = new String[gc.variants.size()];
-            String[] qUrls = new String[gc.variants.size()];
-            for (int i = 0; i < gc.variants.size(); i++) {
-                qLabels[i] = gc.variants.get(i).qualityLabel;
-                qUrls[i] = gc.variants.get(i).item.url;
-            }
-            it.putExtra("qual_labels", qLabels);
-            it.putExtra("qual_urls", qUrls);
+        it.putExtra("group", gcGroup(gc));
+        it.putExtra("logo", gcLogo(gc));
+        if (gc.qualLabels != null && gc.qualUrls != null && gc.qualLabels.length > 1) {
+            it.putExtra("qual_labels", gc.qualLabels);
+            it.putExtra("qual_urls", gc.qualUrls);
         }
         startActivity(it);
     }
@@ -2276,7 +2278,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         it.putExtra("title", item.name);
         it.putExtra("url", item.url);
         it.putExtra("type", 0);
-        it.putExtra("group", item.groupName);
+        it.putExtra("group", item.grp);
         it.putExtra("logo", item.logo);
         startActivity(it);
     }
