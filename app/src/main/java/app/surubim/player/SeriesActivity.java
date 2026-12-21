@@ -652,7 +652,11 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
         }
         DownloadManagerHelper.ensureNotificationPermission(this);
         dm.enqueue(2, epLabel, ep.url, seriesLogo, ep.grp, seriesName, ep.season, ep.episode);
-        Toast.makeText(this, "Baixando " + epLabel, Toast.LENGTH_SHORT).show();
+        int qPos = dm.getQueuePosition(ep.url);
+        String msg = qPos > 0
+                ? (epLabel + " na fila (#" + qPos + ") — acompanhe em Downloads")
+                : ("Baixando " + epLabel + " — acompanhe em Downloads");
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
     private String cleanEpTitle(CatalogDb.Item ep) {

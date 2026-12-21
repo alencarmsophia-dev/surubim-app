@@ -583,7 +583,11 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         }
         DownloadManagerHelper.ensureNotificationPermission(this);
         dm.enqueue(1, movieTitle, movieUrl, movieLogo, movieGroup, "", 0, 0);
-        Toast.makeText(this, "Download iniciado — acompanhe em Downloads", Toast.LENGTH_SHORT).show();
+        int qPos = dm.getQueuePosition(movieUrl);
+        String msg = qPos > 0
+                ? ("Adicionado à fila (#" + qPos + ") — acompanhe em Downloads")
+                : "Download iniciado — acompanhe em Downloads";
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
     private void toggleFav() {

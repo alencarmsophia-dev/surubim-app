@@ -52,8 +52,14 @@ public class DownloadManagerHelper {
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
     private final Set<String> cancelledUrls = Collections.synchronizedSet(new HashSet<>());
     private final Set<String> activeUrls = Collections.synchronizedSet(new HashSet<>());
+    private final CopyOnWriteArrayList<String> orderedQueue = new CopyOnWriteArrayList<>();
     private final AtomicInteger pendingCount = new AtomicInteger(0);
     private volatile String currentUrl = null;
+    private volatile String currentTitle = "";
+    private volatile String currentSub = "";
+    private volatile int currentPct = -1;
+    private volatile String currentSpeedText = "";
+    private volatile String currentEtaText = "";
 
     public static synchronized DownloadManagerHelper get(Context ctx) {
         if (instance == null) instance = new DownloadManagerHelper(ctx.getApplicationContext());
@@ -87,6 +93,41 @@ public class DownloadManagerHelper {
         listeners.remove(l);
     }
 
+    /** Retorna 1, 2, 3... se o vídeo estiver aguardando na fila; 0 se já estiver baixando ou não estiver na fila. */
+    public int getQueuePosition(String url) {
+        if (url == null || url.isEmpty()) return 0;
+        if (url.equals(currentUrl)) return 0;
+        int pos = 0;
+        for (String u : orderedQueue) {
+            if (u.equals(currentUrl)) continue;
+            pos++;
+            if (u.equals(url)) return pos;
+        }
+        return 0;
+    }
+
+    public boolean isActiveOrQueued(String url) {
+        return url != null && activeUrls.contains(url);
+    }
+
+    public String getLiveSpeedText(String url) {
+        if (url != null && url.equals(currentUrl)) return currentSpeedText != null ? currentSpeedText : "";
+        return "";
+    }
+
+    public String getLiveEtaText(String url) {
+        if (url != null && url.equals(currentUrl)) return currentEtaText != null ? currentEtaText : "";
+        return "";
+    }
+
+    public int getWaitingCount() {
+        int c = 0;
+        for (String u : orderedQueue) {
+            if (!u.equals(currentUrl)) c++;
+        }
+        return c;
+    }
+
     public boolean isHlsStream(String url) {
         if (url == null) return false;
         return url.toLowerCase(Locale.ROOT).contains(".m3u8");
@@ -109,6 +150,7 @@ public class DownloadManagerHelper {
         if (activeUrls.contains(url)) return;
         cancelledUrls.remove(url);
         activeUrls.add(url);
+        if (!orderedQueue.contains(url)) orderedQueue.add(url);
         int count = pendingCount.incrementAndGet();
 
         String ext = guessExtension(url);
@@ -131,10 +173,16 @@ public class DownloadManagerHelper {
         notifyListeners(rec);
 
         if (!DownloadService.isServiceRunning()) {
+            currentTitle = rec.title;
+            currentSub = "Iniciando download...";
+            currentPct = -1;
             startForegroundService(rec.url, rec.title, "Iniciando download...", -1, Math.max(0, count - 1));
         } else {
+            // Mantém o título/progresso do download ativo na notificação e só atualiza a contagem da fila
+            String activeT = (currentTitle != null && !currentTitle.isEmpty()) ? currentTitle : rec.title;
+            String activeS = (currentSub != null && !currentSub.isEmpty()) ? currentSub : "Baixando...";
             DownloadService.updateLiveProgress(appCtx, currentUrl != null ? currentUrl : rec.url,
-                    rec.title, "Na fila de download...", -1, Math.max(0, count - 1));
+                    activeT, activeS, currentPct, Math.max(0, getWaitingCount()));
         }
 
         queue.execute(() -> runDownload(rec, target));
@@ -143,6 +191,11 @@ public class DownloadManagerHelper {
     private void runDownload(CatalogDb.DownloadRecord rec, File target) {
         HttpURLConnection conn = null;
         currentUrl = rec.url;
+        currentTitle = rec.title;
+        currentSub = "Conectando ao servidor...";
+        currentPct = -1;
+        currentSpeedText = "";
+        currentEtaText = "";
         try {
             if (cancelledUrls.remove(rec.url)) {
                 cleanupCancelled(rec, target);
@@ -151,62 +204,109 @@ public class DownloadManagerHelper {
             rec.status = CatalogDb.DownloadRecord.STATUS_DOWNLOADING;
             CatalogDb.get(appCtx).upsertDownload(rec);
             notifyListeners(rec);
-            DownloadService.updateLiveProgress(appCtx, rec.url, rec.title, "Conectando ao servidor...", -1, Math.max(0, pendingCount.get() - 1));
+            DownloadService.updateLiveProgress(appCtx, rec.url, rec.title, currentSub, -1, Math.max(0, getWaitingCount()));
 
-            conn = openWithRedirects(rec.url, 5);
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
-            long total = conn.getContentLengthLong();
-            if (total > 0) rec.bytesTotal = total;
+            long done = 0L;
+            if (target.exists()) target.delete();
+            int maxAttempts = 3;
+            Exception lastErr = null;
 
-            long lastNotify = System.currentTimeMillis();
-            long lastBytes = 0L;
-            double smoothSpeed = 0.0;
-
-            try (InputStream in = conn.getInputStream();
-                 BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(target), 262144)) {
-                byte[] buf = new byte[262144];
-                int n;
-                long done = 0;
-                while ((n = in.read(buf)) > 0) {
-                    if (cancelledUrls.remove(rec.url)) {
-                        cleanupCancelled(rec, target);
-                        return;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                if (cancelledUrls.remove(rec.url)) {
+                    cleanupCancelled(rec, target);
+                    return;
+                }
+                try {
+                    if (conn != null) { conn.disconnect(); conn = null; }
+                    boolean tryResume = (attempt > 1 && done > 0 && target.exists() && target.length() == done);
+                    conn = openWithRedirects(rec.url, 6, tryResume ? done : 0L);
+                    int code = conn.getResponseCode();
+                    boolean appendMode = false;
+                    if (code == 206 && tryResume) {
+                        appendMode = true;
+                        long remLen = conn.getContentLengthLong();
+                        if (remLen > 0 && rec.bytesTotal <= 0) rec.bytesTotal = done + remLen;
+                    } else if (code >= 200 && code < 300) {
+                        done = 0L;
+                        long total = conn.getContentLengthLong();
+                        if (total > 0) rec.bytesTotal = total;
+                    } else {
+                        throw new Exception("HTTP " + code);
                     }
-                    out.write(buf, 0, n);
-                    done += n;
-                    rec.bytesDone = done;
-                    long now = System.currentTimeMillis();
-                    long dt = now - lastNotify;
-                    if (dt >= 700) {
-                        double instSpeed = ((done - lastBytes) * 1000.0) / Math.max(1L, dt);
-                        smoothSpeed = (smoothSpeed <= 0.0) ? instSpeed : (smoothSpeed * 0.6 + instSpeed * 0.4);
-                        lastNotify = now;
-                        lastBytes = done;
 
-                        CatalogDb.get(appCtx).upsertDownload(rec);
-                        notifyListeners(rec);
+                    long lastNotify = System.currentTimeMillis();
+                    long lastBytes = done;
+                    double smoothSpeed = 0.0;
 
-                        int pct = rec.getPercent();
-                        String speedStr = formatSpeed(smoothSpeed);
-                        String sub;
-                        if (rec.bytesTotal > 0) {
-                            String etaStr = formatEta(rec.bytesTotal - rec.bytesDone, smoothSpeed);
-                            sub = formatBytes(rec.bytesDone) + " / " + formatBytes(rec.bytesTotal)
-                                    + " · " + speedStr
-                                    + (etaStr.isEmpty() ? "" : (" · " + etaStr));
-                        } else {
-                            sub = formatBytes(rec.bytesDone) + " · " + speedStr;
+                    try (InputStream in = conn.getInputStream();
+                         BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(target, appendMode), 262144)) {
+                        byte[] buf = new byte[262144];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            if (cancelledUrls.remove(rec.url)) {
+                                cleanupCancelled(rec, target);
+                                return;
+                            }
+                            out.write(buf, 0, n);
+                            done += n;
+                            rec.bytesDone = done;
+                            long now = System.currentTimeMillis();
+                            long dt = now - lastNotify;
+                            if (dt >= 700) {
+                                double instSpeed = ((done - lastBytes) * 1000.0) / Math.max(1L, dt);
+                                smoothSpeed = (smoothSpeed <= 0.0) ? instSpeed : (smoothSpeed * 0.6 + instSpeed * 0.4);
+                                lastNotify = now;
+                                lastBytes = done;
+
+                                int pct = rec.getPercent();
+                                String speedStr = formatSpeed(smoothSpeed);
+                                String etaStr = rec.bytesTotal > 0 ? formatEta(rec.bytesTotal - rec.bytesDone, smoothSpeed) : "";
+                                currentSpeedText = speedStr;
+                                currentEtaText = etaStr;
+                                String sub;
+                                if (rec.bytesTotal > 0) {
+                                    sub = formatBytes(rec.bytesDone) + " / " + formatBytes(rec.bytesTotal)
+                                            + " · " + speedStr
+                                            + (etaStr.isEmpty() ? "" : (" · " + etaStr));
+                                } else {
+                                    sub = formatBytes(rec.bytesDone) + " · " + speedStr;
+                                }
+                                currentSub = sub;
+                                currentPct = rec.bytesTotal > 0 ? pct : -1;
+
+                                CatalogDb.get(appCtx).upsertDownload(rec);
+                                notifyListeners(rec);
+                                DownloadService.updateLiveProgress(
+                                        appCtx, rec.url, rec.title, sub,
+                                        currentPct,
+                                        Math.max(0, getWaitingCount())
+                                );
+                            }
                         }
-                        DownloadService.updateLiveProgress(
-                                appCtx, rec.url, rec.title, sub,
-                                rec.bytesTotal > 0 ? pct : -1,
-                                Math.max(0, pendingCount.get() - 1)
-                        );
+                        out.flush();
+                    }
+                    lastErr = null;
+                    break;
+                } catch (Exception ex) {
+                    lastErr = ex;
+                    if (cancelledUrls.contains(rec.url)) break;
+                    if (attempt < maxAttempts) {
+                        currentSub = "Reconectando (" + (attempt + 1) + "/" + maxAttempts + ")...";
+                        currentSpeedText = "";
+                        currentEtaText = "";
+                        notifyListeners(rec);
+                        DownloadService.updateLiveProgress(appCtx, rec.url, rec.title, currentSub, currentPct, Math.max(0, getWaitingCount()));
+                        try { Thread.sleep(1400L * attempt); } catch (InterruptedException ignored) {}
                     }
                 }
-                out.flush();
             }
+
+            if (cancelledUrls.remove(rec.url)) {
+                cleanupCancelled(rec, target);
+                return;
+            }
+            if (lastErr != null) throw lastErr;
+
             if (rec.bytesTotal <= 0) rec.bytesTotal = target.length();
             rec.bytesDone = target.length();
             rec.status = CatalogDb.DownloadRecord.STATUS_COMPLETED;
@@ -224,11 +324,17 @@ public class DownloadManagerHelper {
                 DownloadService.notifyFailed(appCtx, rec.title);
             }
         } finally {
-            if (rec.url.equals(currentUrl)) currentUrl = null;
+            orderedQueue.remove(rec.url);
+            if (rec.url.equals(currentUrl)) {
+                currentUrl = null;
+                currentSpeedText = "";
+                currentEtaText = "";
+            }
             activeUrls.remove(rec.url);
             if (conn != null) conn.disconnect();
             if (pendingCount.decrementAndGet() <= 0) {
                 pendingCount.set(0);
+                orderedQueue.clear();
                 stopForegroundService();
             }
         }
@@ -273,6 +379,7 @@ public class DownloadManagerHelper {
 
     public void cancelOrDelete(String url) {
         if (url == null || url.isEmpty()) return;
+        orderedQueue.remove(url);
         if (activeUrls.contains(url)) cancelledUrls.add(url);
         CatalogDb.DownloadRecord rec = CatalogDb.get(appCtx).getDownload(url);
         if (rec != null && rec.localPath != null && !rec.localPath.isEmpty()) {
@@ -325,7 +432,7 @@ public class DownloadManagerHelper {
         return "~" + hrs + "h " + String.format(Locale.US, "%02dm", remMins);
     }
 
-    private HttpURLConnection openWithRedirects(String urlStr, int maxRedirects) throws Exception {
+    private HttpURLConnection openWithRedirects(String urlStr, int maxRedirects, long resumeFromByte) throws Exception {
         String current = urlStr;
         for (int i = 0; i <= maxRedirects; i++) {
             HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
@@ -334,6 +441,9 @@ public class DownloadManagerHelper {
             c.setReadTimeout(30000);
             c.setRequestProperty("Accept-Encoding", "identity");
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Surubim/2.15");
+            if (resumeFromByte > 0) {
+                c.setRequestProperty("Range", "bytes=" + resumeFromByte + "-");
+            }
             int code = c.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = c.getHeaderField("Location");

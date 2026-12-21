@@ -483,7 +483,18 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     @Override
     public void onDownloadUpdated(CatalogDb.DownloadRecord record) {
-        if (activeTab == 4) refreshDownloads();
+        if (activeTab != 4 || isFinishing() || isDestroyed()) return;
+        if (record != null && record.url != null && record.status == CatalogDb.DownloadRecord.STATUS_DOWNLOADING) {
+            for (int i = 0; i < downloadList.size(); i++) {
+                CatalogDb.DownloadRecord cur = downloadList.get(i);
+                if (cur != null && record.url.equals(cur.url) && cur.status == CatalogDb.DownloadRecord.STATUS_DOWNLOADING) {
+                    downloadList.set(i, record);
+                    dlAdapter.notifyItemChanged(i, "progress");
+                    return;
+                }
+            }
+        }
+        refreshDownloads();
     }
 
     private static final Pattern CAT_PREFIX_RE = Pattern.compile("(?i)^(?:canais|canal|filmes|filme|s[eé]ries|s[eé]rie|tv|ao\\s+vivo)\\s*(?:[|\\-–—:•·/]+\\s*)+");
@@ -2941,23 +2952,59 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void refreshDownloads() {
         AppExecutors.io(() -> {
             List<CatalogDb.DownloadRecord> list = CatalogDb.get(this).getAllDownloads();
-            long bytes = DownloadManagerHelper.get(this).getTotalStorageBytes();
+            DownloadManagerHelper dm = DownloadManagerHelper.get(this);
+            // Ordena: Baixando agora -> Na fila (#1, #2...) -> Concluídos -> Falhas
+            java.util.Collections.sort(list, (a, b) -> {
+                int ra = downloadSortRank(a);
+                int rb = downloadSortRank(b);
+                if (ra != rb) return Integer.compare(ra, rb);
+                if (a.status == CatalogDb.DownloadRecord.STATUS_QUEUED && b.status == CatalogDb.DownloadRecord.STATUS_QUEUED) {
+                    int pa = dm.getQueuePosition(a.url);
+                    int pb = dm.getQueuePosition(b.url);
+                    if (pa > 0 && pb > 0 && pa != pb) return Integer.compare(pa, pb);
+                }
+                return Long.compare(b.updatedAt, a.updatedAt);
+            });
+            long bytes = dm.getTotalStorageBytes();
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 downloadList.clear();
                 downloadList.addAll(list);
                 dlAdapter.notifyDataSetChanged();
                 int completedCount = 0;
+                int queuedCount = 0;
+                boolean hasActive = false;
                 for (CatalogDb.DownloadRecord r : list) {
                     if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) completedCount++;
+                    else if (r.status == CatalogDb.DownloadRecord.STATUS_DOWNLOADING) hasActive = true;
+                    else if (r.status == CatalogDb.DownloadRecord.STATUS_QUEUED) queuedCount++;
                 }
-                String qtyTxt = list.isEmpty() ? "" : ("  ·  " + list.size() + (list.size() == 1 ? " vídeo" : " vídeos"));
-                tvDlStorage.setText(DownloadManagerHelper.formatBytes(bytes) + " usados no aparelho" + qtyTxt);
+                StringBuilder info = new StringBuilder();
+                info.append(DownloadManagerHelper.formatBytes(bytes)).append(" usados no aparelho");
+                if (!list.isEmpty()) {
+                    info.append("  ·  ").append(list.size()).append(list.size() == 1 ? " vídeo" : " vídeos");
+                }
+                if (hasActive && queuedCount > 0) {
+                    info.append("  ·  1 baixando, ").append(queuedCount).append(" na fila");
+                } else if (hasActive) {
+                    info.append("  ·  baixando agora");
+                } else if (queuedCount > 0) {
+                    info.append("  ·  ").append(queuedCount).append(" na fila");
+                }
+                tvDlStorage.setText(info.toString());
                 if (btnCleanDl != null) btnCleanDl.setVisibility(completedCount > 0 ? View.VISIBLE : View.GONE);
                 dlEmptyBox.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
                 rvDownloads.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
             });
         });
+    }
+
+    private static int downloadSortRank(CatalogDb.DownloadRecord r) {
+        if (r == null) return 9;
+        if (r.status == CatalogDb.DownloadRecord.STATUS_DOWNLOADING) return 0;
+        if (r.status == CatalogDb.DownloadRecord.STATUS_QUEUED) return 1;
+        if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) return 2;
+        return 3;
     }
 
 
@@ -3872,38 +3919,70 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             return new VH(card, iv, tvTitle, tvStatus, pb, tvPlay, ivDel);
         }
 
+        private void bindStatusUi(@NonNull VH h, CatalogDb.DownloadRecord r) {
+            DownloadManagerHelper dm = DownloadManagerHelper.get(MainActivity.this);
+            if (r.status == CatalogDb.DownloadRecord.STATUS_DOWNLOADING) {
+                h.pb.setVisibility(View.VISIBLE);
+                boolean knownTotal = r.bytesTotal > 0;
+                h.pb.setIndeterminate(!knownTotal && r.bytesDone == 0);
+                h.pb.setProgress(knownTotal ? r.getPercent() : 0);
+                h.tvPlay.setVisibility(View.GONE);
+                if (r.bytesDone <= 0) {
+                    h.tvStatus.setText("Conectando ao servidor...");
+                } else {
+                    String sizeTxt = knownTotal
+                            ? (DownloadManagerHelper.formatBytes(r.bytesDone) + " / " + DownloadManagerHelper.formatBytes(r.bytesTotal))
+                            : DownloadManagerHelper.formatBytes(r.bytesDone);
+                    String spd = dm.getLiveSpeedText(r.url);
+                    String eta = dm.getLiveEtaText(r.url);
+                    StringBuilder st = new StringBuilder();
+                    st.append(knownTotal ? ("Baixando " + r.getPercent() + "%") : "Baixando");
+                    st.append("  ·  ").append(sizeTxt);
+                    if (!spd.isEmpty()) st.append("  ·  ").append(spd);
+                    if (!eta.isEmpty()) st.append("  ·  ").append(eta);
+                    h.tvStatus.setText(st.toString());
+                }
+                h.tvStatus.setTextColor(Color.parseColor("#D9A441"));
+            } else if (r.status == CatalogDb.DownloadRecord.STATUS_QUEUED) {
+                h.pb.setVisibility(View.VISIBLE);
+                h.pb.setIndeterminate(false);
+                h.pb.setProgress(0);
+                h.tvPlay.setVisibility(View.GONE);
+                int qPos = dm.getQueuePosition(r.url);
+                h.tvStatus.setText(qPos > 0 ? ("Na fila (#" + qPos + ")  ·  Aguardando vez...") : "Na fila de download...");
+                h.tvStatus.setTextColor(Color.parseColor("#9BA5B8"));
+            } else if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) {
+                h.pb.setVisibility(View.GONE);
+                h.pb.setIndeterminate(false);
+                h.tvPlay.setVisibility(View.VISIBLE);
+                h.tvPlay.setText("Assistir offline");
+                h.tvStatus.setText("Pronto offline  ·  " + DownloadManagerHelper.formatBytes(r.bytesDone));
+                h.tvStatus.setTextColor(Color.parseColor("#34D399"));
+            } else {
+                h.pb.setVisibility(View.GONE);
+                h.pb.setIndeterminate(false);
+                h.tvPlay.setVisibility(View.VISIBLE);
+                h.tvPlay.setText("Tentar novamente");
+                h.tvStatus.setText("Falha no download — toque para tentar novamente");
+                h.tvStatus.setTextColor(Color.parseColor("#F87171"));
+            }
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH h, int pos, @NonNull List<Object> payloads) {
+            if (!payloads.isEmpty() && pos >= 0 && pos < downloadList.size()) {
+                bindStatusUi(h, downloadList.get(pos));
+                return;
+            }
+            onBindViewHolder(h, pos);
+        }
+
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
             CatalogDb.DownloadRecord r = downloadList.get(pos);
             h.tvTitle.setText(r.title);
             TmdbClient.loadCardPoster(MainActivity.this, r.type, r.seriesName != null && !r.seriesName.isEmpty() ? r.seriesName : r.title, r.poster, h.ivPoster, null);
-
-            if (r.status == CatalogDb.DownloadRecord.STATUS_DOWNLOADING) {
-                h.pb.setVisibility(View.VISIBLE);
-                h.pb.setProgress(r.getPercent());
-                h.tvPlay.setVisibility(View.GONE);
-                String sizeTxt = r.bytesTotal > 0
-                        ? (DownloadManagerHelper.formatBytes(r.bytesDone) + " / " + DownloadManagerHelper.formatBytes(r.bytesTotal))
-                        : DownloadManagerHelper.formatBytes(r.bytesDone);
-                h.tvStatus.setText("Baixando " + r.getPercent() + "%  ·  " + sizeTxt);
-                h.tvStatus.setTextColor(Color.parseColor("#D9A441"));
-            } else if (r.status == CatalogDb.DownloadRecord.STATUS_QUEUED) {
-                h.pb.setVisibility(View.VISIBLE);
-                h.pb.setProgress(5);
-                h.tvPlay.setVisibility(View.GONE);
-                h.tvStatus.setText("Na fila de download...");
-                h.tvStatus.setTextColor(Color.parseColor("#9BA5B8"));
-            } else if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) {
-                h.pb.setVisibility(View.GONE);
-                h.tvPlay.setVisibility(View.VISIBLE);
-                h.tvStatus.setText("Pronto offline  ·  " + DownloadManagerHelper.formatBytes(r.bytesDone));
-                h.tvStatus.setTextColor(Color.parseColor("#34D399"));
-            } else {
-                h.pb.setVisibility(View.GONE);
-                h.tvPlay.setVisibility(View.GONE);
-                h.tvStatus.setText("Falha no download — remova e tente novamente");
-                h.tvStatus.setTextColor(Color.parseColor("#F87171"));
-            }
+            bindStatusUi(h, r);
 
             View.OnClickListener playOffline = v -> AppExecutors.io(() -> {
                 String uri = DownloadManagerHelper.get(MainActivity.this).getCompletedPlayableUri(r.url);
@@ -3923,7 +4002,17 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     startActivity(i);
                 });
             });
-            h.tvPlay.setOnClickListener(playOffline);
+            h.tvPlay.setOnClickListener(v -> {
+                if (r.status == CatalogDb.DownloadRecord.STATUS_FAILED) {
+                    DownloadManagerHelper dm = DownloadManagerHelper.get(MainActivity.this);
+                    dm.enqueue(r.type, r.title, r.url, r.poster, r.grp, r.seriesName, r.season, r.episode);
+                    int qPos = dm.getQueuePosition(r.url);
+                    Toast.makeText(MainActivity.this, qPos > 0 ? ("Adicionado à fila (#" + qPos + ")") : "Reiniciando download...", Toast.LENGTH_SHORT).show();
+                    refreshDownloads();
+                } else {
+                    playOffline.onClick(v);
+                }
+            });
             h.itemView.setOnClickListener(v -> {
                 if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) playOffline.onClick(v);
             });
