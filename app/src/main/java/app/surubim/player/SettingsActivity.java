@@ -282,27 +282,6 @@ public class SettingsActivity extends AppCompatActivity {
         addNativeNavRow(col, "Sair", null, true, v -> ProfileSheetHelper.confirmLogout(this));
         addHairlineDivider(col, 0);
 
-        // Rodapé silencioso nativo
-        SharedPreferences sp = ApiClient.prefs(this);
-        String username = sp.getString("username", "").trim();
-        String exp = formatExpiry(sp.getString("expires_at", ""));
-
-        TextView tvVer = new TextView(this);
-        tvVer.setText("Versão do aplicativo " + getAppVersionName());
-        tvVer.setTextColor(Color.parseColor("#737987"));
-        tvVer.setTextSize(12.5f);
-        tvVer.setPadding(dp(22), dp(26), dp(22), dp(3));
-        col.addView(tvVer);
-
-        if (!username.isEmpty()) {
-            TextView tvSub = new TextView(this);
-            tvSub.setText("@" + username + "  •  Válido até " + exp);
-            tvSub.setTextColor(Color.parseColor("#4F5563"));
-            tvSub.setTextSize(11.5f);
-            tvSub.setPadding(dp(22), 0, dp(22), dp(8));
-            col.addView(tvSub);
-        }
-
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
     }
