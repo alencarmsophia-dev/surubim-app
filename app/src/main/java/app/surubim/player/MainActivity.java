@@ -246,13 +246,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setContentDescription("Canais ao Vivo");
-        pill.setPadding(dp(10), dp(6), dp(11), dp(6));
+        pill.setPadding(dp(9), dp(4), dp(10), dp(4));
 
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setColor(Color.parseColor("#4D181B23"));
-        bg.setCornerRadius(dp(99));
-        bg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        bg.setColor(Color.parseColor("#5C14171F"));
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1), Color.parseColor("#2EFFFFFF"));
         bg.setDither(true);
         pill.setBackground(bg);
 
@@ -275,7 +275,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         TextView tv = new TextView(this);
         tv.setText("Ao Vivo");
         tv.setTextColor(Color.WHITE);
-        tv.setTextSize(12f);
+        tv.setTextSize(11.5f);
         tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tv.setSingleLine(true);
         pill.addView(tv);
@@ -767,7 +767,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         LinearLayout livePill = makeTopLiveTvPill();
         LinearLayout.LayoutParams lplp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(33));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(29));
         lplp.rightMargin = dp(6);
         homeTopBar.addView(livePill, lplp);
 
@@ -787,7 +787,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         homeTopBar.addView(dlBtn, dllp);
 
         FrameLayout avatarBtn = makeTopProfileBtn();
-        homeTopBar.addView(avatarBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        homeTopBar.addView(avatarBtn, new LinearLayout.LayoutParams(dp(28), dp(28)));
         topOverlayWrap.addView(homeTopBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -2604,7 +2604,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         LinearLayout expLivePill = makeTopLiveTvPill();
         LinearLayout.LayoutParams elplp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(33));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(29));
         elplp.rightMargin = dp(6);
         exploreTopHdr.addView(expLivePill, elplp);
 
@@ -2624,7 +2624,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         exploreTopHdr.addView(dBtn, sblp);
 
         FrameLayout prof = makeTopProfileBtn();
-        exploreTopHdr.addView(prof, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        exploreTopHdr.addView(prof, new LinearLayout.LayoutParams(dp(28), dp(28)));
         topOverlayWrap.addView(exploreTopHdr, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
