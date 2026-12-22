@@ -4188,43 +4188,49 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // ==================== NAVEGAÇÃO ENTRE ABAS (TRANSIÇÃO SUAVE + BUSCA NATIVA) ====================
     private Runnable pendingTabReveal = null;
+    private int tabAnimToken = 0;
+
+    private View getTabView(int idx) {
+        if (idx == 0) return homeWrap;
+        if (idx == 1) return liveWrap;
+        if (idx == 2) return moviesExplore != null ? moviesExplore.root : null;
+        if (idx == 3) return seriesExplore != null ? seriesExplore.root : null;
+        if (idx == 4) return downloadsWrap;
+        if (idx == 5) return searchOverlay;
+        return null;
+    }
+
+    private void hideOtherTabViews(View keep) {
+        View[] all = new View[] {
+                homeWrap, liveWrap,
+                moviesExplore != null ? moviesExplore.root : null,
+                seriesExplore != null ? seriesExplore.root : null,
+                downloadsWrap, searchOverlay
+        };
+        for (View v : all) {
+            if (v == null) continue;
+            v.animate().cancel();
+            if (v != keep) {
+                v.setVisibility(View.GONE);
+                v.setAlpha(1f);
+                v.setTranslationY(0f);
+            }
+        }
+    }
 
     private void selectTab(int idx) {
         boolean kids = ProfileManager.isKidsMode(this);
         if (kids && idx == 1) idx = 0;
         if (idx != 5) hideKeyboard();
-        boolean changed = (activeTab != idx);
+        int prevIdx = activeTab;
+        boolean changed = (prevIdx != idx);
         activeTab = idx;
         updateDockVisuals();
 
+        final int token = ++tabAnimToken;
         if (pendingTabReveal != null) {
             handler.removeCallbacks(pendingTabReveal);
             pendingTabReveal = null;
-        }
-
-        homeWrap.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
-        liveWrap.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
-        if (moviesExplore != null) moviesExplore.root.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
-        if (seriesExplore != null) seriesExplore.root.setVisibility(idx == 3 ? View.VISIBLE : View.GONE);
-        downloadsWrap.setVisibility(idx == 4 ? View.VISIBLE : View.GONE);
-        searchOverlay.setVisibility(idx == 5 ? View.VISIBLE : View.GONE);
-
-        final View target = (idx == 0) ? homeWrap
-                : (idx == 1) ? liveWrap
-                : (idx == 2 && moviesExplore != null) ? moviesExplore.root
-                : (idx == 3 && seriesExplore != null) ? seriesExplore.root
-                : (idx == 4) ? downloadsWrap : searchOverlay;
-        if (changed && target != null) {
-            target.animate().cancel();
-            // Piscada suave Cinema OLED (270ms) ao alternar entre abas e menus
-            target.setAlpha(0f);
-            target.setTranslationY(dp(4));
-            target.animate()
-                    .alpha(1f)
-                    .translationY(0f)
-                    .setDuration(270)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
-                    .start();
         }
 
         if (idx == 1) {
@@ -4238,6 +4244,59 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             refreshDownloads();
         } else if (idx == 5) {
             if (maxSearchCtrl != null) maxSearchCtrl.onTabSelected();
+        }
+
+        final View prevView = getTabView(prevIdx);
+        final View target = getTabView(idx);
+
+        if (changed && prevView != null && prevView != target
+                && prevView.getVisibility() == View.VISIBLE && prevView.getAlpha() >= 0.15f) {
+            // Piscada Cinema OLED natural ao preto (#07090E): 150ms fade-out -> 35ms respiro preto -> 360ms fade-in suave
+            hideOtherTabViews(prevView);
+            prevView.animate()
+                    .alpha(0f)
+                    .setDuration(150)
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator(1.2f))
+                    .withEndAction(() -> {
+                        if (token != tabAnimToken) return;
+                        prevView.setVisibility(View.GONE);
+                        prevView.setAlpha(1f);
+                        prevView.setTranslationY(0f);
+                        if (target == null) return;
+                        pendingTabReveal = () -> {
+                            if (token != tabAnimToken) return;
+                            pendingTabReveal = null;
+                            target.setVisibility(View.VISIBLE);
+                            target.setAlpha(0f);
+                            target.setTranslationY(dp(5));
+                            target.animate()
+                                    .alpha(1f)
+                                    .translationY(0f)
+                                    .setDuration(360)
+                                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                                    .start();
+                        };
+                        handler.postDelayed(pendingTabReveal, 35);
+                    })
+                    .start();
+        } else {
+            hideOtherTabViews(target);
+            if (target != null) {
+                target.setVisibility(View.VISIBLE);
+                if (changed) {
+                    target.setAlpha(0f);
+                    target.setTranslationY(dp(5));
+                    target.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .setDuration(360)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                            .start();
+                } else {
+                    target.setAlpha(1f);
+                    target.setTranslationY(0f);
+                }
+            }
         }
     }
 
