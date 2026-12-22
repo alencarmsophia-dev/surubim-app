@@ -221,6 +221,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private final AtomicInteger searchSeq = new AtomicInteger(0);
     private int searchFilterType = -1; // -1=Tudo, 1=Filmes, 2=Séries, 0=Ao Vivo
     private Runnable pendingSearch;
+    private MaxSearchController maxSearchCtrl;
 
     // Bottom Navigation (4 abas em cápsula flutuante estilo Netflix)
     private final LinearLayout[] dockSlots = new LinearLayout[4];
@@ -403,6 +404,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             loadedExpType = -1;
             searchRecsLoaded = false;
             if (kids && searchFilterType == 0) searchFilterType = -1;
+            if (maxSearchCtrl != null) maxSearchCtrl.onKidsModeChanged();
         }
         if (tvHeroKicker != null) tvHeroKicker.setTextColor(Color.parseColor(kids ? "#38BDF8" : "#E8BC66"));
         if (kids && activeTab == 1) {
@@ -526,6 +528,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     @Override
     protected void onDestroy() {
         CatalogSyncManager.removeListener(catalogSyncListener);
+        if (maxSearchCtrl != null) maxSearchCtrl.destroy();
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
     }
@@ -533,6 +536,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     @Override
     public void onBackPressed() {
         if (activeTab == 5) {
+            if (maxSearchCtrl != null && maxSearchCtrl.handleBackPress()) return;
             closeSearchOverlay();
             return;
         }
@@ -3116,116 +3120,24 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 .show();
     }
 
-    // ==================== 5. BUSCA NATIVA (ESTILO NETFLIX COM RECOMENDADOS E DOCK VISÍVEL) ====================
+    // ==================== 5. BUSCA NATIVA (ESTILO MAX OLED CINEMA — 60 FPS) ====================
     private LinearLayout buildSearchOverlay() {
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setBackgroundColor(Color.parseColor("#07090E"));
-        wrap.setClickable(true);
-        wrap.setFocusable(true);
-
-        // Barra superior full-width estilo Netflix (encostada sob a Status Bar)
-        searchTopHdr = new LinearLayout(this);
-        LinearLayout top = searchTopHdr;
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setBackgroundColor(Color.parseColor("#1B1F2A"));
-        top.setPadding(dp(12), dp(12), dp(12), dp(10));
-
-        ImageButton back = new ImageButton(this);
-        back.setImageResource(R.drawable.ic_back);
-        back.setBackgroundColor(Color.TRANSPARENT);
-        back.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-        back.setScaleType(ImageView.ScaleType.CENTER);
-        back.setOnClickListener(v -> closeSearchOverlay());
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        blp.rightMargin = dp(4);
-        top.addView(back, blp);
-
-        etSearch = new EditText(this);
-        etSearch.setHint("Busque séries, filmes, canais...");
-        etSearch.setHintTextColor(Color.parseColor("#9AA3B5"));
-        etSearch.setTextColor(Color.WHITE);
-        etSearch.setTextSize(16);
-        etSearch.setBackground(null);
-        etSearch.setSingleLine(true);
-        etSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        etSearch.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
-                hideKeyboard();
-                return true;
+        maxSearchCtrl = new MaxSearchController(this, new MaxSearchController.HostCallbacks() {
+            @Override
+            public void onOpenItem(CatalogDb.Item item) {
+                openItem(item);
             }
-            return false;
+
+            @Override
+            public void onRequestCloseTab() {
+                closeSearchOverlay();
+            }
         });
-        etSearch.setPadding(dp(6), 0, dp(6), 0);
-        etSearch.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { scheduleSearch(s.toString()); }
-            @Override public void afterTextChanged(Editable s) {}
-        });
-        top.addView(etSearch, new LinearLayout.LayoutParams(0, dp(42), 1f));
-
-        ImageButton clr = new ImageButton(this);
-        clr.setImageResource(R.drawable.ic_close);
-        clr.setBackgroundColor(Color.TRANSPARENT);
-        clr.setColorFilter(Color.parseColor("#CBD5E1"), PorterDuff.Mode.SRC_IN);
-        clr.setScaleType(ImageView.ScaleType.CENTER);
-        clr.setOnClickListener(v -> {
-            etSearch.setText("");
-            hideKeyboard();
-        });
-        top.addView(clr, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        wrap.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // Filtros limpos da busca: Tudo | Filmes | Séries | Ao Vivo
-        searchFilterRow = new LinearLayout(this);
-        searchFilterRow.setOrientation(LinearLayout.HORIZONTAL);
-        searchFilterRow.setPadding(dp(16), dp(10), dp(16), dp(6));
-        renderSearchFilterPills();
-        wrap.addView(searchFilterRow);
-
-        tvSearchHint = new TextView(this);
-        tvSearchHint.setText("");
-        tvSearchHint.setTextColor(Color.parseColor("#8F98A8"));
-        tvSearchHint.setTextSize(13);
-        tvSearchHint.setPadding(dp(16), dp(4), dp(16), dp(6));
-        tvSearchHint.setVisibility(View.GONE);
-        wrap.addView(tvSearchHint);
-
-        // Container que alterna entre "Séries e filmes recomendados" (vazio) e Grade de Resultados (digitando)
-        FrameLayout searchBody = new FrameLayout(this);
-
-        searchRecsWrap = new LinearLayout(this);
-        searchRecsWrap.setOrientation(LinearLayout.VERTICAL);
-        TextView tvRecsTitle = new TextView(this);
-        tvRecsTitle.setText("Séries e filmes recomendados");
-        tvRecsTitle.setTextColor(Color.WHITE);
-        tvRecsTitle.setTextSize(18);
-        tvRecsTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tvRecsTitle.setPadding(dp(16), dp(10), dp(16), dp(10));
-        searchRecsWrap.addView(tvRecsTitle);
-
-        rvSearchRecs = new RecyclerView(this);
-        rvSearchRecs.setLayoutManager(new LinearLayoutManager(this));
-        rvSearchRecs.setPadding(dp(14), dp(2), dp(14), dp(104));
-        rvSearchRecs.setClipToPadding(false);
-        searchRecAdapter = new SearchRecAdapter(searchRecItems);
-        rvSearchRecs.setAdapter(searchRecAdapter);
-        searchRecsWrap.addView(rvSearchRecs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        searchBody.addView(searchRecsWrap, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        rvSearchGrid = new RecyclerView(this);
-        rvSearchGrid.setLayoutManager(new GridLayoutManager(this, 3));
-        rvSearchGrid.setPadding(dp(12), dp(4), dp(12), dp(104));
-        rvSearchGrid.setClipToPadding(false);
-        rvSearchGrid.setVisibility(View.GONE);
-        searchAdapter = new GridAdapter(searchItems);
-        rvSearchGrid.setAdapter(searchAdapter);
-        searchBody.addView(rvSearchGrid, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        wrap.addView(searchBody, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout wrap = maxSearchCtrl.buildView();
+        searchTopHdr = maxSearchCtrl.getTopHeader();
+        etSearch = maxSearchCtrl.getEditText();
+        rvSearchRecs = maxSearchCtrl.getEditorialRecycler();
+        rvSearchGrid = maxSearchCtrl.getResultsRecycler();
         return wrap;
     }
 
@@ -3462,12 +3374,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         } else if (idx == 4) {
             refreshDownloads();
         } else if (idx == 5) {
-            renderSearchFilterPills();
-            if (etSearch == null || etSearch.getText().toString().trim().length() < 2) {
-                if (searchRecsWrap != null) searchRecsWrap.setVisibility(View.VISIBLE);
-                if (rvSearchGrid != null) rvSearchGrid.setVisibility(View.GONE);
-                loadSearchRecommendations();
-            }
+            if (maxSearchCtrl != null) maxSearchCtrl.onTabSelected();
         }
     }
 
@@ -4746,7 +4653,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             expTopSpacer.requestLayout();
         }
         if (downloadsTopHdr != null) downloadsTopHdr.setPadding(dp(18), top + dp(14), dp(18), dp(12));
-        if (searchTopHdr != null) searchTopHdr.setPadding(dp(10), top + dp(8), dp(10), dp(8));
+        if (maxSearchCtrl != null) maxSearchCtrl.applyInsets(top, bottom);
 
         if (floatingDock != null && floatingDock.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams dlp = (FrameLayout.LayoutParams) floatingDock.getLayoutParams();
@@ -4759,8 +4666,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (rvLiveCats != null) rvLiveCats.setPadding(dp(12), dp(2), dp(12), clearance);
         if (rvLiveChannels != null) rvLiveChannels.setPadding(dp(16), dp(4), dp(16), clearance);
         if (rvDownloads != null) rvDownloads.setPadding(dp(14), dp(4), dp(14), clearance);
-        if (rvSearchGrid != null) rvSearchGrid.setPadding(dp(12), dp(4), dp(12), clearance);
-        if (rvSearchRecs != null) rvSearchRecs.setPadding(dp(14), dp(2), dp(14), clearance);
+
     }
 
     private void updateDockVisuals() {
