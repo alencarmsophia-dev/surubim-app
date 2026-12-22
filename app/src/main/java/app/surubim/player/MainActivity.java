@@ -2747,7 +2747,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             return false;
         });
 
-        LinearLayout.LayoutParams heroCardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiScale.heroHeightPx(this, 486));
+        LinearLayout.LayoutParams heroCardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiScale.heroHeightPx(MainActivity.this, 486));
         heroCardLp.setMargins(dp(16), dp(6), dp(16), dp(8));
         col.addView(hero, heroCardLp);
 
