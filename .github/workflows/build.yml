@@ -1,28 +1,33 @@
 name: Build & Publish Surubim Android APK
 
 on:
-  push:
-    branches: [ main ]
-    paths-ignore:
-      - 'README.md'
-      - '*.md'
-      - 'docs/**'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publicar APK na Release publica e atualizar app-version.json?'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: surubim-app-android-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Pre-flight estatico Java e regras (falha rapida antes do Gradle)
-        if: hashFiles('.github/scripts/auditor-android.js') != ''
-        run: node .github/scripts/auditor-android.js
+      - name: Pre-flight estatico Android (economiza minutos antes do Gradle)
+        run: |
+          if [ -f .github/scripts/auditor-android.js ]; then
+            node .github/scripts/auditor-android.js
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -38,8 +43,8 @@ jobs:
             echo "$KEY_B64" | base64 -d > app/surubim.keystore
           fi
 
-      - name: Setup Gradle (com cache persistente)
-        uses: gradle/actions/setup-gradle@v4
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
 
@@ -53,7 +58,15 @@ jobs:
       - name: Renomear APK
         run: cp app/build/outputs/apk/release/app-release.apk Surubim.apk
 
+      - name: Upload APK como artefato (fallback)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Surubim-APK
+          path: Surubim.apk
+          retention-days: 7
+
       - name: Publish Surubim.apk na Release publica e atualizar app-version.json
+        if: ${{ inputs.publish_release != 'false' }}
         env:
           GH_TOKEN: ${{ secrets.ONLINE_PUSH_TOKEN }}
           ONLINE_TOKEN: ${{ secrets.ONLINE_PUSH_TOKEN }}
@@ -61,11 +74,11 @@ jobs:
           RELEASE_TAG: android-latest
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "AVISO: ONLINE_PUSH_TOKEN nao configurado"
+            echo "AVISO: ONLINE_PUSH_TOKEN nao configurado — APK disponivel nos Artifacts do workflow"
             exit 0
           fi
           VER_NAME=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle | head -1)
-          VER_CODE=$((GITHUB_RUN_NUMBER + 100))
+          VER_CODE=$((GITHUB_RUN_NUMBER + 400))
           AUTHOR_NAME=$(git log -1 --format='%an')
           AUTHOR_EMAIL=$(git log -1 --format='%ae')
 
@@ -85,7 +98,7 @@ jobs:
               --notes "Aplicativo oficial do Surubim para celular Android."
           fi
 
-          git clone --depth 1 "https://x-access-token:${ONLINE_TOKEN}@github.com/alencarmsophia-dev/surubim-online.git" online_repo
+          git clone "https://x-access-token:${ONLINE_TOKEN}@github.com/alencarmsophia-dev/surubim-online.git" online_repo
           printf '{"versionCode":%s,"versionName":"%s","apkUrl":"https://github.com/alencarmsophia-dev/surubim-downloads/releases/download/android-latest/Surubim.apk"}\n' "$VER_CODE" "$VER_NAME" > online_repo/public/app-version.json
           cd online_repo
           git config user.name "$AUTHOR_NAME"
@@ -93,24 +106,22 @@ jobs:
           git add public/app-version.json
           git diff --cached --quiet || (git commit -m "Auto-publish Surubim Android v${VER_NAME} (build ${VER_CODE}) -> surubim-downloads" && (git pull --rebase origin main && git push || (sleep 3 && git pull --rebase origin main && git push)))
 
-      - name: Notificar resultado no Telegram (sem VM extra)
+      - name: Notificar Telegram (mesmo runner, zero minuto extra)
         if: always()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           JOB_STATUS: ${{ job.status }}
-          BRANCH: ${{ github.ref_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then exit 0; fi
           if [ "$JOB_STATUS" = "success" ]; then
             MSG="✅ BUILD CONCLUÍDO — surubim-app ($BRANCH)\nDetalhes: $RUN_URL"
-          elif [ "$JOB_STATUS" = "failure" ]; then
-            MSG="❌ BUILD FALHOU — surubim-app ($BRANCH)\nLog: $RUN_URL"
           else
-            exit 0
+            MSG="❌ BUILD FALHOU — surubim-app ($BRANCH)\nStatus: $JOB_STATUS\nLog: $RUN_URL"
           fi
-          MSG="$MSG" node -e '
+          node -e '
             fetch("https://api.telegram.org/bot" + process.env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
               method: "POST",
               headers: {"Content-Type":"application/json"},

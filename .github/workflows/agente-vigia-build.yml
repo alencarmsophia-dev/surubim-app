@@ -1,0 +1,12 @@
+name: Agente Vigia de Build (surubim-app)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  vigia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Status
+        run: echo "Notificacao Telegram integrada diretamente no build.yml para economizar minutos."
