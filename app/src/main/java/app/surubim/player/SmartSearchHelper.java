@@ -24,41 +24,51 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Busca Inteligente Suave & Anti-Ruido em Camadas (R$ 0, <50ms em 25k itens):
- *  - Camada T1 (Exato / Prefixo / Frase em borda / Todos os tokens exatos):
- *    normalizacao PT-BR (sem acentos/pontuacao), equivalencia romanos <-> arabicos
- *    (I..XX <-> 1..20) e remocao de stopwords.
- *  - Camada T2 (Fonetica Suave PT-BR/EN — somente Filmes e Series quando T1 < 3):
- *    dobra letras duplicadas (tt->t, ll->l, pp->p, ss->s, rr->r), ph->f, ck/k->c,
- *    y->i e z<->s secundario com piso de similaridade bruta.
- *  - Camada T3 (Damerau-Levenshtein Adaptativo — somente Filmes e Series quando T1 < 3):
- *    len 1..3 = exato (0 edicoes); len 4 = max 1 (sim >= 0.75); len 5..6 = max 1 (sim >= 0.78);
- *    len 7+ = max 2 (sim >= 0.78), guarda de inicial/transposicao, cobertura >= 80%-100%
- *    e teto rigido (12 itens / max 8 fuzzy puro) apos deduplicacao para zero ruido.
- *  - Camada TMDB (sob demanda gratuita): acionada quando T1 de Filmes/Series == 0,
- *    traduzindo EN <-> PT-BR e recuperando titulos canonicos no catalogo local.
+ * Busca Inteligente Suave, Expansao de Franquias & Anti-Ruido em 4 Camadas (R$ 0):
+ *  - T1 (Exato / Prefixo / Frase em borda / Todos os tokens exatos): sempre em #1,
+ *    comparando tambem o titulo limpo (sem [4K]/(2021)/DUB) para igualdade entre Filmes e Series.
+ *  - T2 (Fonetica Suave PT-BR/EN — somente Filmes/Series quando T1 global < 3).
+ *  - T3 (Damerau-Levenshtein Adaptativo — somente Filmes/Series quando T1 global < 3).
+ *  - T4 (Expansao Inteligente de Franquia/Saga — somente Filmes/Series):
+ *    ao buscar um titulo especifico (ex: "Homem-Aranha: Sem Volta Para Casa"), coloca
+ *    o titulo pesquisado em #1 e preenche abaixo outros titulos da mesma saga/franquia
+ *    com teto global rigido de 18 itens VOD (aplicado APOS filtro Kids/Adulto).
+ *  - Camada TMDB (sob demanda gratuita): acionada quando exactVodCount == 0.
  */
 public final class SmartSearchHelper {
 
-    public static final int TIER_NONE     = 0;
-    public static final int TIER_EXACT    = 1;
-    public static final int TIER_PHONETIC = 2;
-    public static final int TIER_FUZZY    = 3;
+    public static final int TIER_NONE      = 0;
+    public static final int TIER_EXACT     = 1;
+    public static final int TIER_PHONETIC  = 2;
+    public static final int TIER_FUZZY     = 3;
+    public static final int TIER_FRANCHISE = 4;
+
+    public interface ItemFilter {
+        boolean accept(CatalogDb.Item item);
+    }
 
     public static final class SearchResult {
         public final List<CatalogDb.Item> items;
         public final int exactVodCount;
         public final int phoneticVodCount;
         public final int fuzzyVodCount;
+        public final int franchiseVodCount;
 
         public SearchResult(List<CatalogDb.Item> items, int exactVodCount, int phoneticVodCount, int fuzzyVodCount) {
+            this(items, exactVodCount, phoneticVodCount, fuzzyVodCount, 0);
+        }
+
+        public SearchResult(List<CatalogDb.Item> items, int exactVodCount, int phoneticVodCount,
+                            int fuzzyVodCount, int franchiseVodCount) {
             this.items = items != null ? items : Collections.emptyList();
             this.exactVodCount = exactVodCount;
             this.phoneticVodCount = phoneticVodCount;
             this.fuzzyVodCount = fuzzyVodCount;
+            this.franchiseVodCount = franchiseVodCount;
         }
     }
 
@@ -75,8 +85,48 @@ public final class SmartSearchHelper {
     private static final Pattern LOW_QUAL = Pattern.compile("(?i)\\b(cam|hdcam|ts|telesync|cinema|qualidade)\\b");
     private static final Pattern HIGH_QUAL = Pattern.compile("(?i)\\b(4k|uhd|fhd|1080)\\b");
 
-    private static final int MAX_GENTLE_RESULTS = 12;
-    private static final int MAX_PURE_FUZZY_RESULTS = 8;
+    private static final Pattern FRANCHISE_SEP = Pattern.compile("\\s*(?::|\\s[-\\u2013\\u2014]\\s|\\|)\\s*");
+    private static final Pattern FRANCHISE_SEQUEL = Pattern.compile(
+            "(?i)\\s+(?:\\d+|ii|iii|iv|v|vi|vii|viii|ix|x|parte|part|capitulo|chapter|vol\\.?|volume|temporada|season)\\b.*$"
+    );
+
+    private static final int MAX_GENTLE_RESULTS      = 12;
+    private static final int MAX_PURE_FUZZY_RESULTS  = 8;
+    private static final int MAX_FRANCHISE_TOTAL_VOD = 18; // Faixa 15-20 solicitada
+
+    private static final Map<String, String> ROMAN_MAP = new HashMap<>();
+    private static final Set<String> STOP_WORDS = new HashSet<>();
+    private static final Set<String> GENERIC_SINGLE_BLOCKLIST = new HashSet<>();
+
+    static {
+        ROMAN_MAP.put("i", "1");   ROMAN_MAP.put("ii", "2");   ROMAN_MAP.put("iii", "3");
+        ROMAN_MAP.put("iv", "4");  ROMAN_MAP.put("v", "5");    ROMAN_MAP.put("vi", "6");
+        ROMAN_MAP.put("vii", "7"); ROMAN_MAP.put("viii", "8"); ROMAN_MAP.put("ix", "9");
+        ROMAN_MAP.put("x", "10");  ROMAN_MAP.put("xi", "11");  ROMAN_MAP.put("xii", "12");
+        ROMAN_MAP.put("xiii", "13"); ROMAN_MAP.put("xiv", "14"); ROMAN_MAP.put("xv", "15");
+        ROMAN_MAP.put("xvi", "16"); ROMAN_MAP.put("xvii", "17"); ROMAN_MAP.put("xviii", "18");
+        ROMAN_MAP.put("xix", "19"); ROMAN_MAP.put("xx", "20");
+
+        Collections.addAll(STOP_WORDS,
+                "o", "a", "os", "as", "de", "da", "do", "das", "dos", "e", "em",
+                "no", "na", "um", "uma", "para", "pra", "por", "com",
+                "the", "of", "and", "in", "to", "an"
+        );
+
+        Collections.addAll(GENERIC_SINGLE_BLOCKLIST,
+                // PT-BR genericos
+                "homem", "mulher", "amor", "vida", "noite", "dia", "mundo", "cidade",
+                "casa", "guerra", "tempo", "historia", "ultimo", "ultima", "novo", "nova",
+                "grande", "super", "menino", "menina", "pai", "mae", "filho", "filha",
+                "rei", "rainha", "terra", "fogo", "agua", "morte", "jogo", "jogos",
+                "filme", "serie", "saga", "parte", "temporada",
+                // EN genericos
+                "dark", "dead", "star", "man", "king", "world", "love", "night",
+                "black", "white", "red", "blue", "big", "little", "bad", "good",
+                "fast", "last", "first", "house", "city", "time", "story", "war",
+                "life", "day", "new", "great", "american", "secret", "movie", "collection"
+        );
+    }
 
     private static String canonicalDedupKey(String raw) {
         if (raw == null || raw.isEmpty()) return "";
@@ -96,41 +146,25 @@ public final class SmartSearchHelper {
         return 6;
     }
 
-    private static final Map<String, String> ROMAN_MAP = new HashMap<>();
-    private static final Set<String> STOP_WORDS = new HashSet<>();
-
-    static {
-        ROMAN_MAP.put("i", "1");   ROMAN_MAP.put("ii", "2");   ROMAN_MAP.put("iii", "3");
-        ROMAN_MAP.put("iv", "4");  ROMAN_MAP.put("v", "5");    ROMAN_MAP.put("vi", "6");
-        ROMAN_MAP.put("vii", "7"); ROMAN_MAP.put("viii", "8"); ROMAN_MAP.put("ix", "9");
-        ROMAN_MAP.put("x", "10");  ROMAN_MAP.put("xi", "11");  ROMAN_MAP.put("xii", "12");
-        ROMAN_MAP.put("xiii", "13"); ROMAN_MAP.put("xiv", "14"); ROMAN_MAP.put("xv", "15");
-        ROMAN_MAP.put("xvi", "16"); ROMAN_MAP.put("xvii", "17"); ROMAN_MAP.put("xviii", "18");
-        ROMAN_MAP.put("xix", "19"); ROMAN_MAP.put("xx", "20");
-
-        String[] stops = {
-                "o", "a", "os", "as", "de", "da", "do", "das", "dos", "e", "em",
-                "no", "na", "um", "uma", "para", "pra", "por", "com",
-                "the", "of", "and", "in", "to", "an"
-        };
-        Collections.addAll(STOP_WORDS, stops);
-    }
-
     private static final class IndexEntry {
         final long id;
         final String rawName;
         final String norm;
         final String canon;
+        final String cleanNorm;
+        final String sigNorm;
         final String[] tokens;
         final String[] phonPrimary;
         final String[] phonSoftZs;
 
-        IndexEntry(long id, String rawName, String norm, String canon,
-                   String[] tokens, String[] phonPrimary, String[] phonSoftZs) {
+        IndexEntry(long id, String rawName, String norm, String canon, String cleanNorm,
+                   String sigNorm, String[] tokens, String[] phonPrimary, String[] phonSoftZs) {
             this.id = id;
             this.rawName = rawName;
             this.norm = norm;
             this.canon = canon;
+            this.cleanNorm = cleanNorm;
+            this.sigNorm = sigNorm;
             this.tokens = tokens;
             this.phonPrimary = phonPrimary;
             this.phonSoftZs = phonSoftZs;
@@ -166,24 +200,38 @@ public final class SmartSearchHelper {
         }
     }
 
-    private static final class ScoredEntry implements Comparable<ScoredEntry> {
+    private static final class TypedScoredEntry implements Comparable<TypedScoredEntry> {
+        final int type;
         final IndexEntry entry;
         final int score;
         final int tier;
 
-        ScoredEntry(IndexEntry entry, int score, int tier) {
+        TypedScoredEntry(int type, IndexEntry entry, int score, int tier) {
+            this.type = type;
             this.entry = entry;
             this.score = score;
             this.tier = tier;
         }
 
         @Override
-        public int compareTo(ScoredEntry o) {
+        public int compareTo(TypedScoredEntry o) {
             if (this.tier != o.tier) return Integer.compare(this.tier, o.tier);
             if (o.score != this.score) return Integer.compare(o.score, this.score);
             int qa = qualityRank(this.entry.rawName), qb = qualityRank(o.entry.rawName);
             if (qb != qa) return Integer.compare(qb, qa);
-            return Integer.compare(this.entry.norm.length(), o.entry.norm.length());
+            int la = this.entry.cleanNorm.length(), lb = o.entry.cleanNorm.length();
+            if (la != lb) return Integer.compare(la, lb);
+            return Integer.compare(this.type, o.type);
+        }
+    }
+
+    private static final class FranchiseRoot {
+        final String rootNorm;
+        final String rootSig;
+
+        FranchiseRoot(String rootNorm, String rootSig) {
+            this.rootNorm = rootNorm;
+            this.rootSig = rootSig;
         }
     }
 
@@ -217,12 +265,6 @@ public final class SmartSearchHelper {
         return true;
     }
 
-    /**
-     * Dobra fonetica suave PT-BR/EN:
-     * - Nunca dobra palavras curtas (<= 2) ou numeros.
-     * - Primario: ph->f, ck->c, y->i, k->c + colapso de consoantes duplas comuns.
-     * - Secundario (softZs): z->s apenas para tokens de tamanho >= 4.
-     */
     private static String phoneticFold(String tok, boolean softZs) {
         if (tok == null) return "";
         int n = tok.length();
@@ -286,11 +328,9 @@ public final class SmartSearchHelper {
         char q0 = qt.charAt(0);
         char i0 = it.charAt(0);
         if (q0 == i0) return true;
-        // Transposicao inicial (ex.: tohr <-> thor, ohmem <-> homem)
         if (qt.length() >= 2 && it.length() >= 2 && q0 == it.charAt(1) && qt.charAt(1) == i0) {
             return true;
         }
-        // Iniciais foneticamente equivalentes em PT-BR/EN
         if ((q0 == 'k' && i0 == 'c') || (q0 == 'c' && i0 == 'k')) return true;
         if ((q0 == 'f' && it.startsWith("ph")) || (i0 == 'f' && qt.startsWith("ph"))) return true;
         if ((q0 == 'y' && i0 == 'i') || (q0 == 'i' && i0 == 'y')) return true;
@@ -351,22 +391,123 @@ public final class SmartSearchHelper {
         return p1[lb];
     }
 
-    /**
-     * Calcula pontuacao e tier (TIER_EXACT, TIER_PHONETIC ou TIER_FUZZY).
-     * Retorna packed: (tier << 20) | score, ou 0 se nao pontuar.
-     */
+    // ==================== EXTRACAO DE RAIZ DE FRANQUIA (T4) ====================
+
+    private static String trimLeadingStops(String normPhrase) {
+        if (normPhrase == null || normPhrase.isEmpty()) return "";
+        String[] parts = normPhrase.split(" ");
+        int start = 0;
+        while (start < parts.length - 1 && STOP_WORDS.contains(parts[start])) start++;
+        if (start == 0) return normPhrase;
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < parts.length; i++) {
+            if (i > start) sb.append(' ');
+            sb.append(parts[i]);
+        }
+        return sb.toString();
+    }
+
+    private static boolean isValidFranchiseRoot(String[] sigToks) {
+        if (sigToks == null || sigToks.length == 0) return false;
+        if (sigToks.length >= 2) {
+            int combined = 0;
+            for (String t : sigToks) combined += t.length();
+            return combined >= 7;
+        }
+        String tok = sigToks[0];
+        return tok.length() >= 6 && !GENERIC_SINGLE_BLOCKLIST.contains(tok);
+    }
+
+    private static FranchiseRoot extractRootFromText(String rawText) {
+        if (rawText == null || rawText.trim().isEmpty()) return null;
+        String noBrackets = DEDUP_BRACKETS.matcher(rawText).replaceAll(" ").trim();
+        String noAcc = DIACRITICS.matcher(Normalizer.normalize(noBrackets, Normalizer.Form.NFD)).replaceAll("");
+
+        // S1: Separador explicito de subtitulo (":", " - ", " – ", "|") + S2 encadeado ("John Wick 4: Baba Yaga" -> "john wick")
+        String[] sep = FRANCHISE_SEP.split(noAcc, 2);
+        if (sep.length == 2 && !sep[0].trim().isEmpty()) {
+            String pRaw = sep[0].trim();
+            Matcher mSeq = FRANCHISE_SEQUEL.matcher(pRaw);
+            if (mSeq.find() && mSeq.start() > 0) pRaw = pRaw.substring(0, mSeq.start()).trim();
+            String pNorm = trimLeadingStops(normalize(pRaw));
+            String[] sig = tokenize(pNorm, true);
+            if (isValidFranchiseRoot(sig)) return new FranchiseRoot(pNorm, joinSpace(sig));
+        }
+
+        // S2: Fronteira de sequencia/numeracao ("Velozes e Furiosos 9", "Toy Story 3", "Duna Parte II")
+        Matcher mSeq = FRANCHISE_SEQUEL.matcher(noAcc);
+        if (mSeq.find() && mSeq.start() > 0) {
+            String pRaw = noAcc.substring(0, mSeq.start()).trim();
+            String pNorm = trimLeadingStops(normalize(pRaw));
+            String[] sig = tokenize(pNorm, true);
+            if (isValidFranchiseRoot(sig)) return new FranchiseRoot(pNorm, joinSpace(sig));
+        }
+
+        // S3: 3+ tokens significativos sem separador ("Harry Potter e a Pedra Filosofal" -> "harry potter")
+        String normFull = trimLeadingStops(normalize(noAcc));
+        String[] sigAll = tokenize(normFull, true);
+        if (sigAll.length >= 3) {
+            String[] first2 = new String[] { sigAll[0], sigAll[1] };
+            if (isValidFranchiseRoot(first2)) {
+                String p2 = first2[0] + " " + first2[1];
+                return new FranchiseRoot(p2, p2);
+            }
+        }
+
+        // S4: 1 ou 2 tokens significativos -> nunca trunca 2 para 1 (evita "A Vida Bela" -> "vida")
+        if (isValidFranchiseRoot(sigAll)) return new FranchiseRoot(normFull, joinSpace(sigAll));
+        return null;
+    }
+
+    private static FranchiseRoot extractFranchiseRoot(String rawQuery, String topMatchedRaw) {
+        if (topMatchedRaw != null && !topMatchedRaw.isEmpty()) {
+            FranchiseRoot r = extractRootFromText(topMatchedRaw);
+            if (r != null) return r;
+        }
+        return extractRootFromText(rawQuery);
+    }
+
+    private static int wordBoundaryMatch(String text, String root) {
+        if (text == null || root == null || text.isEmpty() || root.isEmpty()) return 0;
+        int rlen = root.length();
+        int tlen = text.length();
+        if (text.startsWith(root) && (tlen == rlen || text.charAt(rlen) == ' ')) return 2;
+        String needle = " " + root;
+        int idx = text.indexOf(needle);
+        while (idx >= 0) {
+            int end = idx + needle.length();
+            if (end == tlen || text.charAt(end) == ' ') return 1;
+            idx = text.indexOf(needle, idx + 1);
+        }
+        return 0;
+    }
+
+    private static int matchFranchiseStrength(IndexEntry e, FranchiseRoot root) {
+        int best = Math.max(
+                wordBoundaryMatch(e.norm, root.rootNorm),
+                wordBoundaryMatch(e.canon, root.rootNorm)
+        );
+        if (!root.rootSig.isEmpty()) {
+            best = Math.max(best, wordBoundaryMatch(e.sigNorm, root.rootSig));
+        }
+        return best;
+    }
+
+    // ==================== PONTUACAO EM CAMADAS (T1 / T2 / T3) ====================
+
     private static int scoreEntryPacked(IndexEntry e, PreparedQuery pq, boolean allowGentle,
                                         int[] p2, int[] p1, int[] cur) {
         String sn = e.norm;
         if (sn.isEmpty()) return 0;
         String sc = e.canon;
-        int lenBonus = Math.max(0, 40 - Math.min(40, sn.length() >> 1));
+        String clean = e.cleanNorm;
+        int lenBonus = Math.max(0, 40 - Math.min(40, clean.length() >> 1));
 
         // --- TIER 1: Correspondencia direta (exata, prefixo, frase em borda) ---
-        if (sn.equals(pq.qNorm) || sc.equals(pq.qCanon)) {
+        if (sn.equals(pq.qNorm) || sc.equals(pq.qCanon) || clean.equals(pq.qCanon) || clean.equals(pq.qNorm)) {
             return (TIER_EXACT << 20) | (1000 + lenBonus + pq.bonus);
         }
-        if (sn.startsWith(pq.qNorm) || sc.startsWith(pq.qCanon)) {
+        if (sn.startsWith(pq.qNorm) || sc.startsWith(pq.qCanon) || clean.startsWith(pq.qCanon)) {
             return (TIER_EXACT << 20) | (900 + lenBonus + pq.bonus);
         }
         if (pq.qNorm.length() >= 3 && (sn.contains(" " + pq.qNorm) || sc.contains(" " + pq.qCanon))) {
@@ -379,7 +520,6 @@ public final class SmartSearchHelper {
         int qLen = qts.length;
         if (its.length == 0 || qLen == 0) return 0;
 
-        // 1..4 palavras significativas: exige 100%; 5+ palavras: exige >= 80%
         int need = (qLen <= 4) ? qLen : (int) Math.ceil(0.80 * qLen);
         int matched = 0;
         int tokenPts = 0;
@@ -411,7 +551,7 @@ public final class SmartSearchHelper {
                 }
                 if (!allowGentle) continue;
 
-                // TIER 2: Fonetica suave PT-BR/EN (somente tokens >= 3)
+                // TIER 2: Fonetica suave PT-BR/EN
                 if (qtLen >= 3 && itLen >= 3 && bestPts < 80) {
                     if (qPh1.equals(e.phonPrimary[ii])) {
                         int maxL = Math.max(qtLen, itLen);
@@ -437,8 +577,7 @@ public final class SmartSearchHelper {
                     }
                 }
 
-                // TIER 3: Damerau-Levenshtein adaptativo com guarda rigorosa
-                // len 1..3: 0 edicoes (nunca fuzzy); len 4..6: max 1; len 7+: max 2
+                // TIER 3: Damerau-Levenshtein adaptativo
                 if (qtLen >= 4 && itLen >= 4 && bestPts < 68 && !isAllDigits(qt) && !isAllDigits(it)) {
                     int budget = (qtLen >= 7) ? 2 : 1;
                     int lenDiff = qtLen - itLen;
@@ -516,9 +655,11 @@ public final class SmartSearchHelper {
             String rawName = (String) r[1];
             String n = normalize(rawName);
             String[] toks = tokenize(n, false);
+            String[] sigToks = tokenize(n, true);
+            String clean = canonicalDedupKey(rawName);
             String[] ph1 = foldTokens(toks, false);
             String[] ph2 = foldTokens(toks, true);
-            entries.add(new IndexEntry(id, rawName, n, joinSpace(toks), toks, ph1, ph2));
+            entries.add(new IndexEntry(id, rawName, n, joinSpace(toks), clean, joinSpace(sigToks), toks, ph1, ph2));
         }
         INDEX_CACHE.put(type, new SoftReference<>(new CachedIndex(currentCount, entries)));
         return entries;
@@ -529,7 +670,6 @@ public final class SmartSearchHelper {
         for (int i = 0; i < queries.size(); i++) {
             String qn = normalize(queries.get(i));
             if (qn.length() < 2) continue;
-            // Bloqueia stopword isolada ("de", "the", "da", "do", etc.) para evitar lixo
             if (STOP_WORDS.contains(qn)) continue;
             String[] allToks = tokenize(qn, false);
             String[] qToks = tokenize(qn, true);
@@ -545,66 +685,277 @@ public final class SmartSearchHelper {
         return pqs;
     }
 
-    private static final class TypeSearchOutcome {
-        final List<CatalogDb.Item> items;
-        final int exactCount;
-        final int phoneticCount;
-        final int fuzzyCount;
-
-        TypeSearchOutcome(List<CatalogDb.Item> items, int exactCount, int phoneticCount, int fuzzyCount) {
-            this.items = items;
-            this.exactCount = exactCount;
-            this.phoneticCount = phoneticCount;
-            this.fuzzyCount = fuzzyCount;
-        }
+    private static String entryIdentityKey(int type, IndexEntry e) {
+        return type == 2 ? ("2:" + e.rawName) : (type + ":" + e.id);
     }
 
-    private static TypeSearchOutcome searchByTypeInternal(CatalogDb db, int type, List<String> queries,
-                                                          int limit, boolean allowGentleForVod) {
+    private static String dedupKeyFor(int type, String rawName) {
+        String dk = canonicalDedupKey(rawName);
+        return dk.isEmpty() ? "" : (type + ":" + dk);
+    }
+
+    private static List<CatalogDb.Item> hydrateUnified(CatalogDb db, List<TypedScoredEntry> ordered) {
+        if (ordered.isEmpty()) return Collections.emptyList();
+        List<Long> movieIds = new ArrayList<>();
+        List<String> seriesNames = new ArrayList<>();
+        List<Long> liveIds = new ArrayList<>();
+
+        for (TypedScoredEntry te : ordered) {
+            if (te.type == 1) movieIds.add(te.entry.id);
+            else if (te.type == 2) seriesNames.add(te.entry.rawName);
+            else liveIds.add(te.entry.id);
+        }
+
+        Map<Long, CatalogDb.Item> movieMap = new HashMap<>();
+        if (!movieIds.isEmpty()) {
+            for (CatalogDb.Item it : db.fetchItemsByIds(1, movieIds)) {
+                if (it != null) movieMap.put(it.id, it);
+            }
+        }
+        Map<String, CatalogDb.Item> seriesMap = new HashMap<>();
+        if (!seriesNames.isEmpty()) {
+            for (CatalogDb.Item it : db.fetchSeriesByNames(seriesNames)) {
+                if (it != null) {
+                    String k = (it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+                    if (k != null) seriesMap.put(k, it);
+                }
+            }
+        }
+        Map<Long, CatalogDb.Item> liveMap = new HashMap<>();
+        if (!liveIds.isEmpty()) {
+            for (CatalogDb.Item it : db.fetchItemsByIds(0, liveIds)) {
+                if (it != null) liveMap.put(it.id, it);
+            }
+        }
+
+        List<CatalogDb.Item> out = new ArrayList<>(ordered.size());
+        for (TypedScoredEntry te : ordered) {
+            CatalogDb.Item it = null;
+            if (te.type == 1) it = movieMap.get(te.entry.id);
+            else if (te.type == 2) it = seriesMap.get(te.entry.rawName);
+            else it = liveMap.get(te.entry.id);
+            if (it != null) out.add(it);
+        }
+        return out;
+    }
+
+    // ==================== MOTOR UNIFICADO CROSS-TYPE (FILMES + SERIES) ====================
+
+    public static SearchResult searchAllDetailed(CatalogDb db, List<String> queries, int limit,
+                                                 boolean allowGentleVod, boolean allowFranchiseVod,
+                                                 ItemFilter itemFilter) {
         if (db == null || queries == null || queries.isEmpty() || limit <= 0) {
-            return new TypeSearchOutcome(Collections.emptyList(), 0, 0, 0);
+            return new SearchResult(Collections.emptyList(), 0, 0, 0, 0);
         }
         List<PreparedQuery> pqs = prepareQueries(queries);
         if (pqs.isEmpty()) {
-            return new TypeSearchOutcome(Collections.emptyList(), 0, 0, 0);
+            return new SearchResult(Collections.emptyList(), 0, 0, 0, 0);
         }
 
-        List<IndexEntry> pool = getOrBuildIndex(db, type);
-        if (pool.isEmpty()) {
-            return new TypeSearchOutcome(Collections.emptyList(), 0, 0, 0);
-        }
+        List<IndexEntry> moviePool = getOrBuildIndex(db, 1);
+        List<IndexEntry> seriesPool = getOrBuildIndex(db, 2);
 
         int[] p2 = new int[64];
         int[] p1 = new int[64];
         int[] cur = new int[64];
 
-        // Passo 1: TIER 1 (correspondencia direta exata/prefixo/tokens)
-        List<ScoredEntry> tier1List = new ArrayList<>();
-        Set<Long> matchedIds = new HashSet<>();
-        Set<String> matchedSeries = new HashSet<>();
+        // 1. TIER 1 global (Filmes + Series juntos)
+        List<TypedScoredEntry> t1Vod = new ArrayList<>();
+        Set<String> matchedIds = new HashSet<>();
 
-        for (IndexEntry e : pool) {
-            int bestScore = 0;
+        for (IndexEntry e : moviePool) {
+            int best = 0;
             for (PreparedQuery pq : pqs) {
-                int packed = scoreEntryPacked(e, pq, false, p2, p1, cur);
-                int sc = packed & 0xFFFFF;
-                if (sc > bestScore) bestScore = sc;
+                int sc = scoreEntryPacked(e, pq, false, p2, p1, cur) & 0xFFFFF;
+                if (sc > best) best = sc;
             }
-            if (bestScore > 0) {
-                tier1List.add(new ScoredEntry(e, bestScore, TIER_EXACT));
-                if (type == 2) matchedSeries.add(e.rawName);
-                else matchedIds.add(e.id);
+            if (best > 0) {
+                t1Vod.add(new TypedScoredEntry(1, e, best, TIER_EXACT));
+                matchedIds.add(entryIdentityKey(1, e));
+            }
+        }
+        for (IndexEntry e : seriesPool) {
+            int best = 0;
+            for (PreparedQuery pq : pqs) {
+                int sc = scoreEntryPacked(e, pq, false, p2, p1, cur) & 0xFFFFF;
+                if (sc > best) best = sc;
+            }
+            if (best > 0) {
+                t1Vod.add(new TypedScoredEntry(2, e, best, TIER_EXACT));
+                matchedIds.add(entryIdentityKey(2, e));
+            }
+        }
+        Collections.sort(t1Vod);
+
+        // 2. TIER 2 (Fonetica) + TIER 3 (Fuzzy suave) — apenas se T1 global VOD < 3
+        List<TypedScoredEntry> gentleVod = new ArrayList<>();
+        if (allowGentleVod && t1Vod.size() < 3) {
+            for (int type = 1; type <= 2; type++) {
+                List<IndexEntry> pool = (type == 1) ? moviePool : seriesPool;
+                for (IndexEntry e : pool) {
+                    if (matchedIds.contains(entryIdentityKey(type, e))) continue;
+                    int bestTier = Integer.MAX_VALUE;
+                    int bestScore = 0;
+                    for (PreparedQuery pq : pqs) {
+                        int packed = scoreEntryPacked(e, pq, true, p2, p1, cur);
+                        if (packed == 0) continue;
+                        int t = packed >>> 20;
+                        int sc = packed & 0xFFFFF;
+                        if (t < bestTier || (t == bestTier && sc > bestScore)) {
+                            bestTier = t;
+                            bestScore = sc;
+                        }
+                    }
+                    if (bestScore > 0 && bestTier >= TIER_PHONETIC) {
+                        gentleVod.add(new TypedScoredEntry(type, e, bestScore, bestTier));
+                        matchedIds.add(entryIdentityKey(type, e));
+                    }
+                }
+            }
+            Collections.sort(gentleVod);
+        }
+
+        // 3. TIER 4 (Expansao Inteligente de Franquia/Saga — teto global de 18 itens VOD)
+        List<TypedScoredEntry> franchiseVod = new ArrayList<>();
+        boolean franchiseActive = false;
+        if (allowFranchiseVod && t1Vod.size() < MAX_FRANCHISE_TOTAL_VOD) {
+            String topRaw = !t1Vod.isEmpty() ? t1Vod.get(0).entry.rawName
+                    : (!gentleVod.isEmpty() ? gentleVod.get(0).entry.rawName : null);
+            FranchiseRoot root = extractFranchiseRoot(queries.get(0), topRaw);
+            if (root != null) {
+                for (int type = 1; type <= 2; type++) {
+                    List<IndexEntry> pool = (type == 1) ? moviePool : seriesPool;
+                    for (IndexEntry e : pool) {
+                        if (matchedIds.contains(entryIdentityKey(type, e))) continue;
+                        int strength = matchFranchiseStrength(e, root);
+                        if (strength == 0) continue;
+                        int lenBonus = Math.max(0, 40 - Math.min(40, e.cleanNorm.length() >> 1));
+                        int sc = (strength == 2 ? 220 : 120) + lenBonus;
+                        franchiseVod.add(new TypedScoredEntry(type, e, sc, TIER_FRANCHISE));
+                    }
+                }
+                if (!franchiseVod.isEmpty()) {
+                    Collections.sort(franchiseVod);
+                    franchiseActive = true;
+                }
             }
         }
 
-        // Passo 2: TIER 2 (fonetica suave) + TIER 3 (fuzzy adaptativo)
-        // Focado EXCLUSIVAMENTE em Filmes (1) e Series (2), e somente quando T1 tiver < 3 hits
-        List<ScoredEntry> gentleList = new ArrayList<>();
+        // 4. Montagem deduplicada com margem de seguranca para filtro Kids/Adulto antes do corte final
+        int finalVodCap = franchiseActive
+                ? Math.min(limit, MAX_FRANCHISE_TOTAL_VOD)
+                : (t1Vod.isEmpty() ? Math.min(limit, MAX_GENTLE_RESULTS) : limit);
+        int hydrateCap = (itemFilter != null) ? Math.max(finalVodCap * 3, 54) : finalVodCap;
+
+        Set<String> seenDedup = new HashSet<>();
+        List<TypedScoredEntry> vodCandidates = new ArrayList<>(Math.min(hydrateCap, t1Vod.size() + gentleVod.size() + franchiseVod.size()));
+
+        for (TypedScoredEntry te : t1Vod) {
+            if (vodCandidates.size() >= hydrateCap) break;
+            String dk = dedupKeyFor(te.type, te.entry.rawName);
+            if (!dk.isEmpty() && !seenDedup.add(dk)) continue;
+            vodCandidates.add(te);
+        }
+        int gentleAdded = 0;
+        int fuzzyAdded = 0;
+        int gentleHydrateCap = (itemFilter != null) ? MAX_GENTLE_RESULTS * 3 : MAX_GENTLE_RESULTS;
+        int fuzzyHydrateCap = (itemFilter != null) ? MAX_PURE_FUZZY_RESULTS * 3 : MAX_PURE_FUZZY_RESULTS;
+        for (TypedScoredEntry te : gentleVod) {
+            if (vodCandidates.size() >= hydrateCap || gentleAdded >= gentleHydrateCap) break;
+            if (te.tier == TIER_FUZZY && fuzzyAdded >= fuzzyHydrateCap) continue;
+            String dk = dedupKeyFor(te.type, te.entry.rawName);
+            if (!dk.isEmpty() && !seenDedup.add(dk)) continue;
+            vodCandidates.add(te);
+            gentleAdded++;
+            if (te.tier == TIER_FUZZY) fuzzyAdded++;
+        }
+        for (TypedScoredEntry te : franchiseVod) {
+            if (vodCandidates.size() >= hydrateCap) break;
+            String dk = dedupKeyFor(te.type, te.entry.rawName);
+            if (!dk.isEmpty() && !seenDedup.add(dk)) continue;
+            vodCandidates.add(te);
+        }
+
+        // 5. Hidrata VOD mantendo ordem exata de (tier, score) e aplica filtro Kids/Adulto ANTES do teto
+        List<CatalogDb.Item> hydratedVod = hydrateUnified(db, vodCandidates);
+        List<CatalogDb.Item> finalItems = new ArrayList<>(finalVodCap + 10);
+
+        int exactCount = 0;
+        int phonCount = 0;
+        int fuzzyCount = 0;
+        int franCount = 0;
+
+        // Mapeia tier por identidade para contabilizar com precisao apos hidratacao
+        Map<String, Integer> tierById = new HashMap<>(vodCandidates.size());
+        for (TypedScoredEntry te : vodCandidates) {
+            tierById.put(entryIdentityKey(te.type, te.entry), te.tier);
+        }
+
+        for (CatalogDb.Item it : hydratedVod) {
+            if (finalItems.size() >= finalVodCap) break;
+            if (itemFilter != null && !itemFilter.accept(it)) continue;
+            String idKey = (it.type == 2)
+                    ? ("2:" + ((it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name))
+                    : (it.type + ":" + it.id);
+            Integer tObj = tierById.get(idKey);
+            int t = tObj != null ? tObj : TIER_EXACT;
+            if (t == TIER_FUZZY && fuzzyCount >= MAX_PURE_FUZZY_RESULTS) continue;
+            if ((t == TIER_PHONETIC || t == TIER_FUZZY) && (phonCount + fuzzyCount) >= MAX_GENTLE_RESULTS) continue;
+
+            finalItems.add(it);
+            if (t == TIER_EXACT) exactCount++;
+            else if (t == TIER_PHONETIC) phonCount++;
+            else if (t == TIER_FUZZY) fuzzyCount++;
+            else if (t == TIER_FRANCHISE) franCount++;
+        }
+
+        // 6. Canais ao vivo (type == 0) apenas TIER 1 (fora do teto de franquia VOD)
+        int liveLimit = Math.max(8, limit / 4);
+        List<CatalogDb.Item> liveItems = searchByTypeInternal(db, 0, pqs, liveLimit, false);
+        for (CatalogDb.Item it : liveItems) {
+            if (itemFilter != null && !itemFilter.accept(it)) continue;
+            finalItems.add(it);
+        }
+
+        return new SearchResult(finalItems, exactCount, phonCount, fuzzyCount, franCount);
+    }
+
+    public static SearchResult searchAllDetailed(CatalogDb db, List<String> queries, int limit, boolean allowGentleVod) {
+        return searchAllDetailed(db, queries, limit, allowGentleVod, true, null);
+    }
+
+    public static SearchResult searchAllDetailed(CatalogDb db, String query, int limit) {
+        return searchAllDetailed(db, Collections.singletonList(query), limit, true, true, null);
+    }
+
+    private static List<CatalogDb.Item> searchByTypeInternal(CatalogDb db, int type, List<PreparedQuery> pqs,
+                                                             int limit, boolean allowGentle) {
+        List<IndexEntry> pool = getOrBuildIndex(db, type);
+        if (pool.isEmpty()) return Collections.emptyList();
+
+        int[] p2 = new int[64];
+        int[] p1 = new int[64];
+        int[] cur = new int[64];
         boolean isVod = (type == 1 || type == 2);
-        if (allowGentleForVod && isVod && tier1List.size() < 3) {
+
+        List<TypedScoredEntry> tier1List = new ArrayList<>();
+        Set<String> matchedIds = new HashSet<>();
+        for (IndexEntry e : pool) {
+            int best = 0;
+            for (PreparedQuery pq : pqs) {
+                int sc = scoreEntryPacked(e, pq, false, p2, p1, cur) & 0xFFFFF;
+                if (sc > best) best = sc;
+            }
+            if (best > 0) {
+                tier1List.add(new TypedScoredEntry(type, e, best, TIER_EXACT));
+                matchedIds.add(entryIdentityKey(type, e));
+            }
+        }
+
+        List<TypedScoredEntry> gentleList = new ArrayList<>();
+        if (allowGentle && isVod && tier1List.size() < 3) {
             for (IndexEntry e : pool) {
-                if (type == 2 ? matchedSeries.contains(e.rawName) : matchedIds.contains(e.id)) continue;
-                int bestPacked = 0;
+                if (matchedIds.contains(entryIdentityKey(type, e))) continue;
                 int bestTier = Integer.MAX_VALUE;
                 int bestScore = 0;
                 for (PreparedQuery pq : pqs) {
@@ -615,105 +966,58 @@ public final class SmartSearchHelper {
                     if (t < bestTier || (t == bestTier && sc > bestScore)) {
                         bestTier = t;
                         bestScore = sc;
-                        bestPacked = packed;
                     }
                 }
-                if (bestPacked != 0 && bestTier >= TIER_PHONETIC) {
-                    gentleList.add(new ScoredEntry(e, bestScore, bestTier));
+                if (bestScore > 0 && bestTier >= TIER_PHONETIC) {
+                    gentleList.add(new TypedScoredEntry(type, e, bestScore, bestTier));
                 }
             }
         }
 
-        if (tier1List.isEmpty() && gentleList.isEmpty()) {
-            return new TypeSearchOutcome(Collections.emptyList(), 0, 0, 0);
-        }
-
+        if (tier1List.isEmpty() && gentleList.isEmpty()) return Collections.emptyList();
         Collections.sort(tier1List);
         Collections.sort(gentleList);
 
-        // Mescla T1 primeiro; depois T2/T3 com deduplicacao ANTES do teto suave (max 12 / 8 fuzzy puro)
         int effLimit = tier1List.isEmpty() ? Math.min(limit, MAX_GENTLE_RESULTS) : limit;
         Set<String> seenDedup = new HashSet<>();
-        List<ScoredEntry> chosen = new ArrayList<>(Math.min(effLimit, tier1List.size() + gentleList.size()));
+        List<TypedScoredEntry> chosen = new ArrayList<>(Math.min(effLimit, tier1List.size() + gentleList.size()));
 
-        int exactCount = 0;
-        int phonCount = 0;
-        int fuzzyCount = 0;
-
-        for (ScoredEntry se : tier1List) {
+        for (TypedScoredEntry te : tier1List) {
             if (chosen.size() >= effLimit) break;
             if (isVod) {
-                String dk = canonicalDedupKey(se.entry.rawName);
+                String dk = dedupKeyFor(type, te.entry.rawName);
                 if (!dk.isEmpty() && !seenDedup.add(dk)) continue;
             }
-            chosen.add(se);
-            exactCount++;
+            chosen.add(te);
         }
-
+        int fuzzyCount = 0;
         int gentleCap = Math.min(effLimit, MAX_GENTLE_RESULTS);
-        for (ScoredEntry se : gentleList) {
+        for (TypedScoredEntry te : gentleList) {
             if (chosen.size() >= gentleCap) break;
-            if (se.tier == TIER_FUZZY && fuzzyCount >= MAX_PURE_FUZZY_RESULTS) break;
+            if (te.tier == TIER_FUZZY && fuzzyCount >= MAX_PURE_FUZZY_RESULTS) break;
             if (isVod) {
-                String dk = canonicalDedupKey(se.entry.rawName);
+                String dk = dedupKeyFor(type, te.entry.rawName);
                 if (!dk.isEmpty() && !seenDedup.add(dk)) continue;
             }
-            chosen.add(se);
-            if (se.tier == TIER_PHONETIC) phonCount++;
-            else fuzzyCount++;
+            chosen.add(te);
+            if (te.tier == TIER_FUZZY) fuzzyCount++;
         }
-
-        if (chosen.isEmpty()) {
-            return new TypeSearchOutcome(Collections.emptyList(), 0, 0, 0);
-        }
-
-        List<CatalogDb.Item> hydrated;
-        if (type == 2) {
-            List<String> names = new ArrayList<>(chosen.size());
-            for (ScoredEntry se : chosen) names.add(se.entry.rawName);
-            hydrated = db.fetchSeriesByNames(names);
-        } else {
-            List<Long> ids = new ArrayList<>(chosen.size());
-            for (ScoredEntry se : chosen) ids.add(se.entry.id);
-            hydrated = db.fetchItemsByIds(type, ids);
-        }
-        return new TypeSearchOutcome(hydrated, exactCount, phonCount, fuzzyCount);
+        return hydrateUnified(db, chosen);
     }
 
     public static List<CatalogDb.Item> searchByType(CatalogDb db, int type, List<String> queries, int limit) {
-        return searchByTypeInternal(db, type, queries, limit, true).items;
+        if (db == null || queries == null || queries.isEmpty() || limit <= 0) return Collections.emptyList();
+        List<PreparedQuery> pqs = prepareQueries(queries);
+        if (pqs.isEmpty()) return Collections.emptyList();
+        return searchByTypeInternal(db, type, pqs, limit, type == 1 || type == 2);
     }
 
     public static List<CatalogDb.Item> searchByType(CatalogDb db, int type, String query, int limit) {
         return searchByType(db, type, Collections.singletonList(query), limit);
     }
 
-    public static SearchResult searchAllDetailed(CatalogDb db, List<String> queries, int limit, boolean allowGentleVod) {
-        List<CatalogDb.Item> out = new ArrayList<>();
-        if (db == null || queries == null || queries.isEmpty()) {
-            return new SearchResult(out, 0, 0, 0);
-        }
-        TypeSearchOutcome movies = searchByTypeInternal(db, 1, queries, Math.max(12, limit / 2), allowGentleVod);
-        TypeSearchOutcome series = searchByTypeInternal(db, 2, queries, Math.max(12, limit / 3), allowGentleVod);
-        TypeSearchOutcome live   = searchByTypeInternal(db, 0, queries, Math.max(8, limit / 4), false);
-
-        out.addAll(movies.items);
-        out.addAll(series.items);
-        out.addAll(live.items);
-
-        return new SearchResult(
-                out,
-                movies.exactCount + series.exactCount,
-                movies.phoneticCount + series.phoneticCount,
-                movies.fuzzyCount + series.fuzzyCount);
-    }
-
-    public static SearchResult searchAllDetailed(CatalogDb db, String query, int limit) {
-        return searchAllDetailed(db, Collections.singletonList(query), limit, true);
-    }
-
     public static List<CatalogDb.Item> searchAll(CatalogDb db, List<String> queries, int limit) {
-        return searchAllDetailed(db, queries, limit, true).items;
+        return searchAllDetailed(db, queries, limit, true, true, null).items;
     }
 
     public static List<CatalogDb.Item> searchAll(CatalogDb db, String query, int limit) {

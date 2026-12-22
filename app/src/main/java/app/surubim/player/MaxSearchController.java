@@ -523,21 +523,31 @@ public class MaxSearchController {
         AppExecutors.io(() -> {
             if (seq != searchSeq.get()) return;
             CatalogDb db = CatalogDb.get(activity.getApplicationContext());
-            boolean kids = ProfileManager.isKidsMode(activity);
+            final boolean kids = ProfileManager.isKidsMode(activity);
+            final boolean hideAdult = AdultContentFilter.isEnabled(activity);
 
-            // Camada 1: busca local em 3 tiers (T1 Exato > T2 Fonética PT-BR/EN > T3 Fuzzy suave VOD)
-            SmartSearchHelper.SearchResult local = SmartSearchHelper.searchAllDetailed(db, q, 90);
-            List<CatalogDb.Item> filtered = filterItems(local.items, kids);
+            // Filtro pré-teto (Kids blindado + Adulto) para que itens bloqueados nunca consumam vagas do teto de 18 itens
+            final SmartSearchHelper.ItemFilter itemFilter = it -> {
+                if (it == null) return false;
+                if (kids) {
+                    return it.type != 0 && KidsContentFilter.isAllowed(it);
+                }
+                return !(hideAdult && AdultContentFilter.isAdultItem(it));
+            };
 
-            // Prioriza filmes e séries (como no Max), deixando canais ao vivo por último se não for Kids
-            List<CatalogDb.Item> ordered = orderSearchResults(filtered, kids);
+            // Camada 1: busca local unificada Filmes+Séries (T1 Exato > T2 Fonética > T3 Fuzzy > T4 Franquia cap 18)
+            SmartSearchHelper.SearchResult local = SmartSearchHelper.searchAllDetailed(
+                    db, Collections.singletonList(q), 90, true, true, itemFilter);
+
+            // Mantém a ordem unificada de Filmes+Séries (T1 sempre em #1) e deixa Ao Vivo por último
+            List<CatalogDb.Item> ordered = orderSearchResults(local.items, kids);
 
             // Pré-calcula contagem real de temporadas das séries nos top 25 resultados
             prefetchSeasonCounts(db, ordered, 25);
 
             if (seq != searchSeq.get()) return;
 
-            // Entrega imediatamente os resultados locais (exatos ou suaves) para resposta instantânea
+            // Entrega imediatamente os resultados locais (exatos, suaves ou franquia)
             if (!ordered.isEmpty()) {
                 final List<CatalogDb.Item> snap = new ArrayList<>(ordered);
                 mainHandler.post(() -> {
@@ -550,40 +560,30 @@ public class MaxSearchController {
             if (local.exactVodCount > 0) return;
 
             // Camada 2: Smart TMDB Alias Trigger — dispara quando não há match exato local em VOD
-            // (mesmo que haja 1-2 matches fuzzy ou um canal ao vivo), buscando títulos canônicos PT-BR <-> EN
             if (q.length() >= 3) {
                 List<String> aliases = SmartSearchHelper.fetchTmdbAliasesSync(activity.getApplicationContext(), q);
                 if (seq != searchSeq.get()) return;
-                List<CatalogDb.Item> merged = new ArrayList<>();
-                Set<String> seen = new HashSet<>();
-                for (String alias : aliases) {
-                    if (seq != searchSeq.get()) return;
-                    // Busca canônica estrita (allowGentleVod = false) para não gerar ruído com aliases
-                    SmartSearchHelper.SearchResult subRes = SmartSearchHelper.searchAllDetailed(
-                            db, Collections.singletonList(alias), 40, false);
-                    List<CatalogDb.Item> sub = filterItems(subRes.items, kids);
-                    for (CatalogDb.Item it : sub) {
-                        if (it.type == 0) continue; // Aliases TMDB são exclusivamente Filmes/Séries
-                        String key = itemStableKey(it);
-                        if (seen.add(key)) merged.add(it);
-                    }
-                    if (merged.size() >= 36) break;
-                }
-                if (!merged.isEmpty()) {
-                    // Coloca os acertos canônicos do TMDB no topo, mantendo os suaves locais abaixo sem duplicar
-                    for (CatalogDb.Item prev : ordered) {
-                        String key = itemStableKey(prev);
-                        if (seen.add(key)) merged.add(prev);
-                    }
-                    List<CatalogDb.Item> finalOrdered = orderSearchResults(merged, kids);
+                if (!aliases.isEmpty()) {
+                    // Unifica query original (índice 0, bônus primário) + aliases canônicos TMDB em 1 única passagem
+                    // mantendo ranking global (T1 > T2 > T3 > T4) e o mesmo teto rigoroso de 18 itens VOD
+                    List<String> allQueries = new ArrayList<>(1 + aliases.size());
+                    allQueries.add(q);
+                    allQueries.addAll(aliases);
+                    SmartSearchHelper.SearchResult mergedRes = SmartSearchHelper.searchAllDetailed(
+                            db, allQueries, 90, true, true, itemFilter);
+                    List<CatalogDb.Item> finalOrdered = orderSearchResults(mergedRes.items, kids);
                     prefetchSeasonCounts(db, finalOrdered, 20);
                     if (seq != searchSeq.get()) return;
-                    final List<CatalogDb.Item> snap = new ArrayList<>(finalOrdered);
-                    mainHandler.post(() -> {
-                        if (seq != searchSeq.get() || activity.isFinishing() || activity.isDestroyed()) return;
-                        showResultsState(snap, q);
-                    });
-                } else if (ordered.isEmpty()) {
+                    if (!finalOrdered.isEmpty()) {
+                        final List<CatalogDb.Item> snap = new ArrayList<>(finalOrdered);
+                        mainHandler.post(() -> {
+                            if (seq != searchSeq.get() || activity.isFinishing() || activity.isDestroyed()) return;
+                            showResultsState(snap, q);
+                        });
+                        return;
+                    }
+                }
+                if (ordered.isEmpty()) {
                     mainHandler.post(() -> {
                         if (seq != searchSeq.get() || activity.isFinishing() || activity.isDestroyed()) return;
                         showResultsState(Collections.emptyList(), q);
