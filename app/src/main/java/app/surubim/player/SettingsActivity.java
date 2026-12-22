@@ -205,29 +205,61 @@ public class SettingsActivity extends AppCompatActivity {
 
         renderHubProfiles();
 
-        // Botão único centralizado "Gerenciar perfis" (abre a tela inicial de perfis direto em modo edição)
-        TextView btnManage = new TextView(this);
-        btnManage.setText("Gerenciar perfis");
-        btnManage.setTextColor(Color.WHITE);
-        btnManage.setTextSize(14f);
-        btnManage.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        btnManage.setGravity(Gravity.CENTER);
-        btnManage.setPadding(dp(26), dp(12), dp(26), dp(12));
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(Color.parseColor("#24262E"));
-        pillBg.setCornerRadius(dp(10));
-        btnManage.setBackground(pillBg);
-        btnManage.setOnClickListener(v -> ProfilePickerHelper.showPickerDialog(this, true, () -> {
-            if (!isFinishing() && !isDestroyed()) {
-                renderHubProfiles();
-            }
-        }));
+        // Botões nativos "Editar perfil" + "Gerenciar perfis"
+        LinearLayout profActions = new LinearLayout(this);
+        profActions.setOrientation(LinearLayout.HORIZONTAL);
+        profActions.setGravity(Gravity.CENTER);
+
+        TextView btnEditNow = new TextView(this);
+        btnEditNow.setText("Editar perfil");
+        btnEditNow.setTextColor(Color.parseColor("#05070C"));
+        btnEditNow.setTextSize(13.5f);
+        btnEditNow.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnEditNow.setGravity(Gravity.CENTER);
+        btnEditNow.setPadding(dp(22), dp(11), dp(22), dp(11));
+        GradientDrawable editPillBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#F6D98E"), Color.parseColor("#D9A441")}
+        );
+        editPillBg.setCornerRadius(dp(12));
+        btnEditNow.setBackground(editPillBg);
+        btnEditNow.setOnClickListener(v -> {
+            ProfileManager.Profile ap = ProfileManager.getActiveDisplayProfile(this);
+            ProfileEditActivity.launch(this, ap != null ? ap.id : "p1", () -> {
+                if (!isFinishing() && !isDestroyed()) renderHubProfiles();
+            });
+        });
+        profActions.addView(btnEditNow);
+
+        if (ProfileManager.hasDualProfiles(this)) {
+            TextView btnManage = new TextView(this);
+            btnManage.setText("Gerenciar perfis");
+            btnManage.setTextColor(Color.WHITE);
+            btnManage.setTextSize(13.5f);
+            btnManage.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            btnManage.setGravity(Gravity.CENTER);
+            btnManage.setPadding(dp(20), dp(11), dp(20), dp(11));
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setColor(Color.parseColor("#1D1F26"));
+            pillBg.setCornerRadius(dp(12));
+            btnManage.setBackground(pillBg);
+            btnManage.setOnClickListener(v -> ProfilePickerHelper.showPickerDialog(this, () -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    renderHubProfiles();
+                }
+            }));
+            LinearLayout.LayoutParams mgLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mgLp.leftMargin = dp(10);
+            profActions.addView(btnManage, mgLp);
+        }
+
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mlp.gravity = Gravity.CENTER_HORIZONTAL;
         mlp.topMargin = dp(18);
         mlp.bottomMargin = dp(28);
-        col.addView(btnManage, mlp);
+        col.addView(profActions, mlp);
 
         // Lista nativa limpa full-bleed (sem caixas pesadas com bordas)
         addHairlineDivider(col, 0);
@@ -249,6 +281,27 @@ public class SettingsActivity extends AppCompatActivity {
         addHairlineDivider(col, 22);
         addNativeNavRow(col, "Sair", null, true, v -> ProfileSheetHelper.confirmLogout(this));
         addHairlineDivider(col, 0);
+
+        // Rodapé silencioso nativo
+        SharedPreferences sp = ApiClient.prefs(this);
+        String username = sp.getString("username", "").trim();
+        String exp = formatExpiry(sp.getString("expires_at", ""));
+
+        TextView tvVer = new TextView(this);
+        tvVer.setText("Versão do aplicativo " + getAppVersionName());
+        tvVer.setTextColor(Color.parseColor("#737987"));
+        tvVer.setTextSize(12.5f);
+        tvVer.setPadding(dp(22), dp(26), dp(22), dp(3));
+        col.addView(tvVer);
+
+        if (!username.isEmpty()) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText("@" + username + "  •  Válido até " + exp);
+            tvSub.setTextColor(Color.parseColor("#4F5563"));
+            tvSub.setTextSize(11.5f);
+            tvSub.setPadding(dp(22), 0, dp(22), dp(8));
+            col.addView(tvSub);
+        }
 
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
@@ -576,7 +629,13 @@ public class SettingsActivity extends AppCompatActivity {
         row.setClickable(true);
         row.setFocusable(true);
         row.setBackground(null);
-        row.setOnClickListener(click);
+        row.setOnClickListener(v -> {
+            v.animate().cancel();
+            v.animate().alpha(0.52f).setDuration(85).withEndAction(() -> {
+                v.animate().alpha(1f).setDuration(170).start();
+                if (click != null) click.onClick(v);
+            }).start();
+        });
 
         TextView tv = new TextView(this);
         tv.setText(title);
@@ -753,7 +812,8 @@ public class SettingsActivity extends AppCompatActivity {
             w.setGravity(Gravity.BOTTOM);
             w.setDimAmount(0.65f);
         }
-        try { dlg.show(); } catch (Exception ignored) {}
+        try { if (dlg.getWindow() != null) dlg.getWindow().setWindowAnimations(R.style.SurubimDialogFadeAnim);
+        dlg.show(); } catch (Exception ignored) {}
     }
 
     private void refreshSettingsValues() {
@@ -912,7 +972,8 @@ public class SettingsActivity extends AppCompatActivity {
             w.setDimAmount(0.65f);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
         }
-        try { dlg.show(); } catch (Exception ignored) {}
+        try { if (dlg.getWindow() != null) dlg.getWindow().setWindowAnimations(R.style.SurubimDialogFadeAnim);
+        dlg.show(); } catch (Exception ignored) {}
     }
 
     /** Compatibilidade: abre a tela nativa Ativar TV em vez do AlertDialog antigo. */

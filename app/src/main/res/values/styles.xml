@@ -5,5 +5,18 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="colorAccent">#E8BC66</item>
+        <item name="android:windowAnimationStyle">@style/SurubimCinemaWindowAnim</item>
+    </style>
+
+    <style name="SurubimCinemaWindowAnim" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/cinema_fade_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/cinema_fade_out</item>
+        <item name="android:activityCloseEnterAnimation">@anim/cinema_fade_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/cinema_fade_out</item>
+    </style>
+
+    <style name="SurubimDialogFadeAnim" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/cinema_fade_in</item>
+        <item name="android:windowExitAnimation">@anim/cinema_fade_out</item>
     </style>
 </resources>

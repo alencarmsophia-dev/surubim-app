@@ -107,6 +107,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     // Hero Banner HD (dual layer crossfade + swipe + logo oficial TMDb)
     private ImageView ivHeroBack, ivHeroFront, ivHeroLogo;
     private TextView tvHeroKicker, tvHeroTitle, tvHeroMeta, tvHeroOver, tvHomeNotice, tvHeroFavLabel, tvLiveNoticeText;
+    private LinearLayout homeUpdateCard;
+    private TextView tvUpdateVerTag;
     private boolean showingSyncNotice = false;
     private final CatalogSyncManager.Listener catalogSyncListener = new CatalogSyncManager.Listener() {
         @Override
@@ -310,7 +312,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 return;
             }
             LiveTvHubActivity.open(this);
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            overridePendingTransition(R.anim.cinema_fade_in, R.anim.cinema_fade_out);
         });
         pill.setVisibility(ProfileManager.isKidsMode(this) ? View.GONE : View.VISIBLE);
         topLiveTvBtns.add(pill);
@@ -1030,17 +1032,103 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         lnlp.setMargins(dp(16), dp(8), dp(16), dp(6));
         col.addView(liveNoticeBar, lnlp);
 
-        // Aviso discreto de atualização
+        // Aviso discreto de sincronização / expiração
         tvHomeNotice = new TextView(this);
-        tvHomeNotice.setTextColor(Color.parseColor("#D9A441"));
+        tvHomeNotice.setTextColor(Color.parseColor("#E5B853"));
         tvHomeNotice.setBackgroundResource(R.drawable.bg_glass_btn);
         tvHomeNotice.setTextSize(12);
         tvHomeNotice.setGravity(Gravity.CENTER);
         tvHomeNotice.setPadding(dp(14), dp(10), dp(14), dp(10));
         tvHomeNotice.setVisibility(View.GONE);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nlp.setMargins(dp(18), dp(6), dp(18), dp(6));
+        nlp.setMargins(dp(16), dp(6), dp(16), dp(6));
         col.addView(tvHomeNotice, nlp);
+
+        // Card moderno SURUBIM Cinema OLED de Atualização do App
+        homeUpdateCard = new LinearLayout(this);
+        homeUpdateCard.setOrientation(LinearLayout.HORIZONTAL);
+        homeUpdateCard.setGravity(Gravity.CENTER_VERTICAL);
+        homeUpdateCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+        GradientDrawable updBg = new GradientDrawable();
+        updBg.setColor(Color.parseColor("#11131A"));
+        updBg.setCornerRadius(dp(16));
+        updBg.setStroke(dp(1), Color.parseColor("#33E5B853"));
+        homeUpdateCard.setBackground(updBg);
+        homeUpdateCard.setVisibility(View.GONE);
+
+        FrameLayout updIconCircle = new FrameLayout(this);
+        GradientDrawable updIcBg = new GradientDrawable();
+        updIcBg.setShape(GradientDrawable.OVAL);
+        updIcBg.setColor(Color.parseColor("#1FE5B853"));
+        updIcBg.setStroke(dp(1), Color.parseColor("#45E5B853"));
+        updIconCircle.setBackground(updIcBg);
+        ImageView ivUpdIc = new ImageView(this);
+        ivUpdIc.setImageResource(R.drawable.ic_download);
+        ivUpdIc.setColorFilter(Color.parseColor("#E5B853"), PorterDuff.Mode.SRC_IN);
+        updIconCircle.addView(ivUpdIc, new FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER));
+        LinearLayout.LayoutParams uiclp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        uiclp.rightMargin = dp(12);
+        homeUpdateCard.addView(updIconCircle, uiclp);
+
+        LinearLayout updTextCol = new LinearLayout(this);
+        updTextCol.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout updTitleRow = new LinearLayout(this);
+        updTitleRow.setOrientation(LinearLayout.HORIZONTAL);
+        updTitleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvUpdTitle = new TextView(this);
+        tvUpdTitle.setText("Atualização disponível");
+        tvUpdTitle.setTextColor(Color.WHITE);
+        tvUpdTitle.setTextSize(13.5f);
+        tvUpdTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        updTitleRow.addView(tvUpdTitle);
+
+        tvUpdateVerTag = new TextView(this);
+        tvUpdateVerTag.setText("v2.9");
+        tvUpdateVerTag.setTextColor(Color.parseColor("#E5B853"));
+        tvUpdateVerTag.setTextSize(10.5f);
+        tvUpdateVerTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvUpdateVerTag.setPadding(dp(7), dp(2), dp(7), dp(2));
+        GradientDrawable verTagBg = new GradientDrawable();
+        verTagBg.setColor(Color.parseColor("#1FE5B853"));
+        verTagBg.setCornerRadius(dp(8));
+        tvUpdateVerTag.setBackground(verTagBg);
+        LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vtlp.leftMargin = dp(7);
+        updTitleRow.addView(tvUpdateVerTag, vtlp);
+        updTextCol.addView(updTitleRow);
+
+        TextView tvUpdSub = new TextView(this);
+        tvUpdSub.setText("Novidades e melhorias prontas para instalar");
+        tvUpdSub.setTextColor(Color.parseColor("#8E98AB"));
+        tvUpdSub.setTextSize(11.5f);
+        tvUpdSub.setSingleLine(true);
+        tvUpdSub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams uslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        uslp.topMargin = dp(2);
+        updTextCol.addView(tvUpdSub, uslp);
+
+        LinearLayout.LayoutParams utclp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        utclp.rightMargin = dp(10);
+        homeUpdateCard.addView(updTextCol, utclp);
+
+        TextView btnUpdCta = new TextView(this);
+        btnUpdCta.setText("Atualizar");
+        btnUpdCta.setGravity(Gravity.CENTER);
+        btnUpdCta.setTextColor(Color.parseColor("#0A0B0F"));
+        btnUpdCta.setTextSize(12);
+        btnUpdCta.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnUpdCta.setPadding(dp(14), 0, dp(14), 0);
+        GradientDrawable uCtaBg = new GradientDrawable();
+        uCtaBg.setColor(Color.parseColor("#E5B853"));
+        uCtaBg.setCornerRadius(dp(18));
+        btnUpdCta.setBackground(uCtaBg);
+        homeUpdateCard.addView(btnUpdCta, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+
+        LinearLayout.LayoutParams ucardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ucardLp.setMargins(dp(16), dp(8), dp(16), dp(8));
+        col.addView(homeUpdateCard, ucardLp);
 
         homeRailsBox = new LinearLayout(this);
         homeRailsBox.setOrientation(LinearLayout.VERTICAL);
@@ -4128,13 +4216,14 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 : (idx == 4) ? downloadsWrap : searchOverlay;
         if (changed && target != null) {
             target.animate().cancel();
-            // Troca instantânea sem quadro preto: micro-transição suave de 110ms (60 fps nativo)
-            target.setAlpha(0.92f);
-            target.setTranslationY(0f);
+            // Piscada suave Cinema OLED (270ms) ao alternar entre abas e menus
+            target.setAlpha(0f);
+            target.setTranslationY(dp(4));
             target.animate()
                     .alpha(1f)
-                    .setDuration(110)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .translationY(0f)
+                    .setDuration(270)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
                     .start();
         }
 
@@ -4160,7 +4249,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             i.putExtra("series_name", it.seriesName != null && !it.seriesName.isEmpty() ? it.seriesName : it.name);
             i.putExtra("logo", it.logo);
             startActivity(i);
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            overridePendingTransition(R.anim.cinema_fade_in, R.anim.cinema_fade_out);
         } else if (it.type == 1) {
             Intent i = new Intent(this, MovieDetailActivity.class);
             i.putExtra("title", it.name);
@@ -4168,7 +4257,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             i.putExtra("logo", it.logo);
             i.putExtra("group", it.grp);
             startActivity(i);
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            overridePendingTransition(R.anim.cinema_fade_in, R.anim.cinema_fade_out);
         } else {
             Intent i = new Intent(this, PlayerActivity.class);
             i.putExtra("title", it.name);
@@ -4177,7 +4266,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             i.putExtra("group", it.grp);
             i.putExtra("logo", it.logo);
             startActivity(i);
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            overridePendingTransition(R.anim.cinema_fade_in, R.anim.cinema_fade_out);
         }
     }
 
@@ -4273,15 +4362,28 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 long localCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
                 if (remoteCode > localCode) {
                     runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed() || tvHomeNotice == null) return;
-                        tvHomeNotice.setText("Nova versão v" + remoteName + " disponível — toque para baixar");
-                        tvHomeNotice.setVisibility(View.VISIBLE);
-                        tvHomeNotice.setOnClickListener(v -> {
-                            try {
-                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
-                            } catch (ActivityNotFoundException e) {
-                                Toast.makeText(MainActivity.this, "Nenhum navegador disponível para abrir o link", Toast.LENGTH_SHORT).show();
-                            } catch (Exception ignored) {}
+                        if (isFinishing() || isDestroyed() || homeUpdateCard == null) return;
+                        if (tvUpdateVerTag != null && remoteName != null && !remoteName.isEmpty()) {
+                            tvUpdateVerTag.setText(remoteName.startsWith("v") ? remoteName : ("v" + remoteName));
+                        }
+                        if (homeUpdateCard.getVisibility() != View.VISIBLE) {
+                            homeUpdateCard.setAlpha(0f);
+                            homeUpdateCard.setVisibility(View.VISIBLE);
+                            homeUpdateCard.animate()
+                                    .alpha(1f)
+                                    .setDuration(260)
+                                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f))
+                                    .start();
+                        }
+                        homeUpdateCard.setOnClickListener(v -> {
+                            v.animate().alpha(0.65f).setDuration(80).withEndAction(() -> {
+                                v.animate().alpha(1f).setDuration(140).start();
+                                try {
+                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
+                                } catch (ActivityNotFoundException e) {
+                                    Toast.makeText(MainActivity.this, "Nenhum navegador disponível para abrir o link", Toast.LENGTH_SHORT).show();
+                                } catch (Exception ignored) {}
+                            }).start();
                         });
                     });
                 }
