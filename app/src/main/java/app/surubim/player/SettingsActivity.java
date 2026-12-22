@@ -67,7 +67,7 @@ public class SettingsActivity extends AppCompatActivity {
     private java.io.File pendingUpdateApk;
     private java.util.concurrent.atomic.AtomicBoolean updateCancelFlag;
     private boolean updateDownloading = false;
-    private TextView tvUpdStatus, tvUpdSub, tvUpdProgress, btnUpdAction;
+    private TextView tvUpdMark, tvUpdStatus, tvUpdSub, tvUpdProgress, btnUpdAction;
     private android.widget.ProgressBar pbUpdBar;
     private String updRemoteName = "", updApkUrl = "", updNotes = "";
     private int updRemoteCode = 0;
@@ -102,8 +102,12 @@ public class SettingsActivity extends AppCompatActivity {
         } else if ("settings".equals(mode)) {
             refreshSettingsValues();
         } else if ("update".equals(mode) && pendingUpdateApk != null && pendingUpdateApk.exists() && !updateDownloading) {
+            if (tvUpdMark != null) tvUpdMark.setTextColor(Color.parseColor("#E5B85C"));
             if (tvUpdStatus != null) tvUpdStatus.setText("Pronto para instalar");
-            if (btnUpdAction != null) btnUpdAction.setText("Instalar agora");
+            if (btnUpdAction != null) {
+                btnUpdAction.setText("Instalar agora");
+                applyUpdateButtonStyle(true);
+            }
         }
     }
 
@@ -1068,114 +1072,83 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void buildUpdateUi() {
         LinearLayout root = createOledRoot();
-        root.addView(buildHeader("Atualização do aplicativo"));
+        root.addView(buildHeader("Atualização"));
 
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
+        sv.setFillViewport(true);
+
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(dp(22), dp(24), dp(22), dp(36));
-        sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.setGravity(Gravity.CENTER);
+        col.setPadding(dp(32), dp(24), dp(32), dp(72));
+        sv.addView(col, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Card Cinema OLED principal
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(22), dp(26), dp(22), dp(24));
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.parseColor("#11131A"));
-        cardBg.setCornerRadius(dp(18));
-        cardBg.setStroke(dp(1), Color.parseColor("#33E5B853"));
-        card.setBackground(cardBg);
-
-        FrameLayout iconWrap = new FrameLayout(this);
-        GradientDrawable icBg = new GradientDrawable();
-        icBg.setShape(GradientDrawable.OVAL);
-        icBg.setColor(Color.parseColor("#241F14"));
-        icBg.setStroke(dp(1), Color.parseColor("#55E5B853"));
-        iconWrap.setBackground(icBg);
-        ImageView iv = new ImageView(this);
-        iv.setImageResource(R.drawable.ic_download);
-        iv.setColorFilter(Color.parseColor("#E5B853"), android.graphics.PorterDuff.Mode.SRC_IN);
-        iconWrap.addView(iv, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
-        card.addView(iconWrap, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        // Modelo 1 — OLED Puro: sem card, sem bordas, sem rodapé redundante
+        tvUpdMark = new TextView(this);
+        tvUpdMark.setText("S");
+        tvUpdMark.setTextColor(Color.parseColor("#F3F4F6"));
+        tvUpdMark.setTextSize(50f);
+        tvUpdMark.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        tvUpdMark.setGravity(Gravity.CENTER);
+        col.addView(tvUpdMark, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         tvUpdStatus = new TextView(this);
-        tvUpdStatus.setText("Verificando atualizações...");
+        tvUpdStatus.setText("Verificando...");
         tvUpdStatus.setTextColor(Color.WHITE);
-        tvUpdStatus.setTextSize(20f);
+        tvUpdStatus.setTextSize(21f);
         tvUpdStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvUpdStatus.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stLp.topMargin = dp(16);
-        card.addView(tvUpdStatus, stLp);
+        stLp.topMargin = dp(18);
+        col.addView(tvUpdStatus, stLp);
 
         tvUpdSub = new TextView(this);
-        tvUpdSub.setText("Versão instalada: v" + getAppVersionName());
-        tvUpdSub.setTextColor(Color.parseColor("#9BA2B0"));
+        tvUpdSub.setText("Versão " + getAppVersionName());
+        tvUpdSub.setTextColor(Color.parseColor("#8E95A5"));
         tvUpdSub.setTextSize(14f);
         tvUpdSub.setGravity(Gravity.CENTER);
         tvUpdSub.setLineSpacing(dp(4), 1f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(8);
-        card.addView(tvUpdSub, subLp);
+        subLp.topMargin = dp(6);
+        col.addView(tvUpdSub, subLp);
 
         pbUpdBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         pbUpdBar.setMax(100);
         pbUpdBar.setProgress(0);
         pbUpdBar.getProgressDrawable().setColorFilter(
-                Color.parseColor("#E5B853"), android.graphics.PorterDuff.Mode.SRC_IN);
+                Color.parseColor("#E5B85C"), android.graphics.PorterDuff.Mode.SRC_IN);
         pbUpdBar.setVisibility(View.GONE);
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
-        pbLp.topMargin = dp(20);
-        card.addView(pbUpdBar, pbLp);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(dp(220), dp(5));
+        pbLp.topMargin = dp(24);
+        col.addView(pbUpdBar, pbLp);
 
         tvUpdProgress = new TextView(this);
-        tvUpdProgress.setTextColor(Color.parseColor("#E5B853"));
-        tvUpdProgress.setTextSize(12.5f);
-        tvUpdProgress.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvUpdProgress.setTextColor(Color.parseColor("#E5B85C"));
+        tvUpdProgress.setTextSize(13f);
+        tvUpdProgress.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tvUpdProgress.setGravity(Gravity.CENTER);
         tvUpdProgress.setVisibility(View.GONE);
         LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prLp.topMargin = dp(8);
-        card.addView(tvUpdProgress, prLp);
+        prLp.topMargin = dp(10);
+        col.addView(tvUpdProgress, prLp);
 
         btnUpdAction = new TextView(this);
         btnUpdAction.setText("Verificando...");
-        btnUpdAction.setTextColor(Color.parseColor("#0A0C12"));
-        btnUpdAction.setTextSize(15f);
-        btnUpdAction.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnUpdAction.setTextSize(14.5f);
         btnUpdAction.setGravity(Gravity.CENTER);
-        btnUpdAction.setPadding(dp(20), dp(14), dp(20), dp(14));
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(Color.parseColor("#E5B853"));
-        btnBg.setCornerRadius(dp(12));
-        btnUpdAction.setBackground(btnBg);
+        btnUpdAction.setPadding(dp(28), dp(13), dp(28), dp(13));
+        applyUpdateButtonStyle(false);
         btnUpdAction.setEnabled(false);
         btnUpdAction.setAlpha(0.55f);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bLp.topMargin = dp(24);
-        card.addView(btnUpdAction, bLp);
-
-        col.addView(card, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView foot = new TextView(this);
-        foot.setText("O download e a instalação acontecem diretamente dentro do aplicativo SURUBIM, sem precisar abrir o navegador.");
-        foot.setTextColor(Color.parseColor("#6B7280"));
-        foot.setTextSize(12.5f);
-        foot.setGravity(Gravity.CENTER);
-        foot.setLineSpacing(dp(3), 1f);
-        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fLp.topMargin = dp(18);
-        col.addView(foot, fLp);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(236), ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.topMargin = dp(28);
+        col.addView(btnUpdAction, bLp);
 
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
@@ -1193,23 +1166,48 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
+    private void applyUpdateButtonStyle(boolean primaryGold) {
+        if (btnUpdAction == null) return;
+        if (primaryGold) {
+            GradientDrawable bg = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#F6D98E"), Color.parseColor("#D9A441")});
+            bg.setCornerRadius(dp(99));
+            btnUpdAction.setBackground(bg);
+            btnUpdAction.setTextColor(Color.parseColor("#05070C"));
+            btnUpdAction.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        } else {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#141926"));
+            bg.setCornerRadius(dp(99));
+            bg.setStroke(dp(1), Color.parseColor("#262E42"));
+            btnUpdAction.setBackground(bg);
+            btnUpdAction.setTextColor(Color.parseColor("#F3F4F6"));
+            btnUpdAction.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        }
+    }
+
     private void runUpdateCheckInScreen() {
         if (updateDownloading) return;
         pendingUpdateApk = null;
-        tvUpdStatus.setText("Verificando atualizações...");
-        tvUpdSub.setText("Versão instalada: v" + getAppVersionName());
+        tvUpdMark.setTextColor(Color.parseColor("#F3F4F6"));
+        tvUpdStatus.setText("Verificando...");
+        tvUpdSub.setText("Versão " + getAppVersionName());
         pbUpdBar.setVisibility(View.GONE);
         tvUpdProgress.setVisibility(View.GONE);
         btnUpdAction.setText("Verificando...");
+        applyUpdateButtonStyle(false);
         btnUpdAction.setEnabled(false);
         btnUpdAction.setAlpha(0.55f);
 
         MobileAppUpdater.checkForUpdateAsync(this, (info, err) -> {
             if (isFinishing() || isDestroyed()) return;
             if (err != null || info == null) {
-                tvUpdStatus.setText("Não foi possível verificar");
-                tvUpdSub.setText("Verifique sua conexão com a internet e tente novamente.");
+                tvUpdMark.setTextColor(Color.parseColor("#F3F4F6"));
+                tvUpdStatus.setText("Sem conexão");
+                tvUpdSub.setText("Não foi possível verificar agora.");
                 btnUpdAction.setText("Tentar novamente");
+                applyUpdateButtonStyle(false);
                 btnUpdAction.setEnabled(true);
                 btnUpdAction.setAlpha(1f);
                 btnUpdAction.setOnClickListener(v -> runUpdateCheckInScreen());
@@ -1222,9 +1220,11 @@ public class SettingsActivity extends AppCompatActivity {
                 updNotes = info.notes;
                 renderUpdateReadyState(info.remoteName, info.apkUrl, info.notes);
             } else {
-                tvUpdStatus.setText("Aplicativo atualizado");
-                tvUpdSub.setText("Você já está usando a versão mais recente (v" + info.localName + ").");
+                tvUpdMark.setTextColor(Color.parseColor("#F3F4F6"));
+                tvUpdStatus.setText("Tudo atualizado");
+                tvUpdSub.setText("Versão " + info.localName);
                 btnUpdAction.setText("Verificar novamente");
+                applyUpdateButtonStyle(false);
                 btnUpdAction.setEnabled(true);
                 btnUpdAction.setAlpha(1f);
                 btnUpdAction.setOnClickListener(v -> runUpdateCheckInScreen());
@@ -1236,18 +1236,18 @@ public class SettingsActivity extends AppCompatActivity {
         String verTag = (remoteName != null && !remoteName.isEmpty())
                 ? (remoteName.startsWith("v") ? remoteName : ("v" + remoteName))
                 : "Nova versão";
-        tvUpdStatus.setText("Nova versão " + verTag + " disponível");
+        tvUpdMark.setTextColor(Color.parseColor("#E5B85C"));
+        tvUpdStatus.setText("Versão " + verTag + " pronta");
         StringBuilder desc = new StringBuilder();
-        desc.append("Instalada: v").append(getAppVersionName()).append("  →  Nova: ").append(verTag);
+        desc.append("v").append(getAppVersionName()).append("  →  ").append(verTag);
         if (notes != null && !notes.trim().isEmpty()) {
             desc.append("\n\n").append(notes.trim());
-        } else {
-            desc.append("\n\nToque no botão abaixo para confirmar, baixar e instalar direto pelo app.");
         }
         tvUpdSub.setText(desc.toString());
         pbUpdBar.setVisibility(View.GONE);
         tvUpdProgress.setVisibility(View.GONE);
-        btnUpdAction.setText("Baixar e instalar");
+        btnUpdAction.setText("Atualizar agora");
+        applyUpdateButtonStyle(true);
         btnUpdAction.setEnabled(true);
         btnUpdAction.setAlpha(1f);
         btnUpdAction.setOnClickListener(v -> {
@@ -1265,12 +1265,14 @@ public class SettingsActivity extends AppCompatActivity {
         pendingUpdateApk = null;
         updateCancelFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
 
+        tvUpdMark.setTextColor(Color.parseColor("#E5B85C"));
         tvUpdStatus.setText("Baixando atualização...");
         pbUpdBar.setIndeterminate(true);
         pbUpdBar.setVisibility(View.VISIBLE);
-        tvUpdProgress.setText("Conectando ao servidor...");
+        tvUpdProgress.setText("Conectando...");
         tvUpdProgress.setVisibility(View.VISIBLE);
-        btnUpdAction.setText("Cancelar download");
+        btnUpdAction.setText("Cancelar");
+        applyUpdateButtonStyle(false);
         btnUpdAction.setEnabled(true);
         btnUpdAction.setAlpha(1f);
         btnUpdAction.setOnClickListener(v -> {
@@ -1288,7 +1290,7 @@ public class SettingsActivity extends AppCompatActivity {
                             + " / " + MobileAppUpdater.fmtMb(totalBytes));
                 } else {
                     pbUpdBar.setIndeterminate(true);
-                    tvUpdProgress.setText("Baixado: " + MobileAppUpdater.fmtMb(downloadedBytes));
+                    tvUpdProgress.setText(MobileAppUpdater.fmtMb(downloadedBytes));
                 }
             }
 
@@ -1299,9 +1301,11 @@ public class SettingsActivity extends AppCompatActivity {
                 pendingUpdateApk = apkFile;
                 pbUpdBar.setIndeterminate(false);
                 pbUpdBar.setProgress(100);
-                tvUpdStatus.setText("Download concluído");
+                tvUpdMark.setTextColor(Color.parseColor("#E5B85C"));
+                tvUpdStatus.setText("Pronto para instalar");
                 tvUpdProgress.setText("100%  ·  " + MobileAppUpdater.fmtMb(apkFile.length()));
                 btnUpdAction.setText("Instalar agora");
+                applyUpdateButtonStyle(true);
                 btnUpdAction.setOnClickListener(v -> MobileAppUpdater.installApk(SettingsActivity.this, pendingUpdateApk));
                 MobileAppUpdater.installApk(SettingsActivity.this, apkFile);
             }
@@ -1312,11 +1316,13 @@ public class SettingsActivity extends AppCompatActivity {
                 if (isFinishing() || isDestroyed()) return;
                 pbUpdBar.setVisibility(View.GONE);
                 tvUpdProgress.setVisibility(View.GONE);
+                tvUpdMark.setTextColor(Color.parseColor("#E5B85C"));
                 tvUpdStatus.setText(cancelled ? "Download cancelado" : "Erro no download");
                 if (!cancelled) {
                     Toast.makeText(SettingsActivity.this, errorMsg, Toast.LENGTH_LONG).show();
                 }
-                btnUpdAction.setText("Baixar e instalar");
+                btnUpdAction.setText("Atualizar agora");
+                applyUpdateButtonStyle(true);
                 btnUpdAction.setOnClickListener(v -> startInAppDownload(apkUrl));
             }
         });
