@@ -10,26 +10,40 @@ import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Seletor minimalista para assistir ou transmitir em player externo:
+ * Seletor minimalista OLED (padrao Max) para assistir ou transmitir em outro dispositivo:
+ * - Fire TV (Wi-Fi Local via IP + PIN)
  * - Web Video Caster (Chromecast / Smart TV / DLNA)
  * - VLC Player
  * - Outro player instalado no aparelho
- * - Copiar link do vídeo
+ * - Copiar link do video
  */
 public class ExternalPlayerHelper {
     private static final String PKG_WVC = "com.instantbits.cast.webvideo";
     private static final String PKG_VLC = "org.videolan.vlc";
+
+    private static final int C_SHEET_BG   = Color.parseColor("#121318");
+    private static final int C_ICON_BG    = Color.parseColor("#1D1F26");
+    private static final int C_ACCENT_BG  = Color.parseColor("#241F14");
+    private static final int C_GOLD       = Color.parseColor("#E5B853");
+    private static final int C_WHITE      = Color.WHITE;
+    private static final int C_TEXT_MUTED = Color.parseColor("#9CA3AF");
+    private static final int C_DIVIDER    = Color.parseColor("#14FFFFFF");
 
     public static void show(final Activity act, final String title, final String url) {
         show(act, title, url, 1, "", "", "");
@@ -42,125 +56,180 @@ public class ExternalPlayerHelper {
             return;
         }
         final String url = ProfileManager.rewriteUrl(act, rawUrl);
-        if (false) {
-            if (act != null) Toast.makeText(act, "Link indisponível para este conteúdo.", Toast.LENGTH_SHORT).show();
-            return;
-        }
+
         final Dialog dlg = new Dialog(act);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (dlg.getWindow() != null) {
-            dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        }
 
-        LinearLayout card = new LinearLayout(act);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_glass_card);
-        card.setPadding(dp(act, 20), dp(act, 20), dp(act, 20), dp(act, 14));
+        LinearLayout sheet = new LinearLayout(act);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(C_SHEET_BG);
+        float r = dp(act, 22);
+        sheetBg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
+        sheet.setBackground(sheetBg);
+        sheet.setPadding(0, dp(act, 10), 0, dp(act, 24));
 
-        TextView k = new TextView(act);
-        k.setText("TRANSMITIR OU ASSISTIR EXTERNO");
-        k.setTextColor(Color.parseColor("#D9A441"));
-        k.setTextSize(10.5f);
-        k.setLetterSpacing(0.16f);
-        k.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(k);
+        // Alca minimalista no topo
+        View handle = new View(act);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(Color.parseColor("#3DFFFFFF"));
+        handleBg.setCornerRadius(dp(act, 3));
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = dp(act, 14);
+        sheet.addView(handle, hlp);
+
+        // Cabecalho limpo
+        LinearLayout header = new LinearLayout(act);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(act, 20), 0, dp(act, 20), dp(act, 14));
+
+        TextView heading = new TextView(act);
+        heading.setText("Transmitir");
+        heading.setTextColor(C_WHITE);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        header.addView(heading);
 
         TextView sub = new TextView(act);
-        sub.setText(title != null && !title.isEmpty() ? title : "Escolha como deseja reproduzir");
-        sub.setTextColor(Color.parseColor("#B5BED0"));
-        sub.setTextSize(13.5f);
-        sub.setMaxLines(2);
-        sub.setPadding(0, dp(act, 4), 0, dp(act, 14));
-        card.addView(sub);
+        sub.setText(title != null && !title.trim().isEmpty() ? title.trim() : "Escolha onde deseja reproduzir");
+        sub.setTextColor(C_TEXT_MUTED);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        sub.setMaxLines(1);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setPadding(0, dp(act, 3), 0, 0);
+        header.addView(sub);
+
+        sheet.addView(header);
+
+        View topDiv = new View(act);
+        topDiv.setBackgroundColor(C_DIVIDER);
+        sheet.addView(topDiv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 1)));
 
         boolean tvReady = LocalTvClient.isConfigured(act);
         String tvSub = tvReady
-                ? ("Enviar direto para " + LocalTvClient.getSavedIp(act) + " (sem nuvem)")
-                : "Vincular IP + PIN da Fire TV na mesma rede Wi-Fi";
-        addOption(act, card, R.drawable.ic_cast, "Assistir na Fire TV (Wi-Fi Local)", tvSub, true, v -> {
+                ? ("Enviar direto para " + LocalTvClient.getSavedIp(act))
+                : "Vincular IP e PIN na mesma rede Wi-Fi";
+        addOption(act, sheet, R.drawable.ic_cast, "Fire TV (Wi-Fi Local)", tvSub, true, v -> {
             dlg.dismiss();
             TvRemoteSheetHelper.showSendPreview(act, title, url, type, grp, logo, seriesName, null);
         });
-        addDivider(act, card);
+        addInsetDivider(act, sheet);
 
-        addOption(act, card, R.drawable.ic_cast, "Web Video Caster", "Transmitir para TV, Chromecast ou DLNA", false, v -> {
+        addOption(act, sheet, R.drawable.ic_cast, "Web Video Caster", "Chromecast, Smart TV ou DLNA", false, v -> {
             dlg.dismiss();
             openInPackage(act, PKG_WVC, "Web Video Caster", title, url);
         });
-        addDivider(act, card);
+        addInsetDivider(act, sheet);
 
-        addOption(act, card, R.drawable.ic_play_circle, "VLC Player", "Abrir diretamente no player VLC", false, v -> {
+        addOption(act, sheet, R.drawable.ic_play_circle, "VLC Player", "Abrir diretamente no player VLC", false, v -> {
             dlg.dismiss();
             openInPackage(act, PKG_VLC, "VLC", title, url);
         });
-        addDivider(act, card);
+        addInsetDivider(act, sheet);
 
-        addOption(act, card, R.drawable.ic_external, "Outro aplicativo", "Escolher entre os players instalados", false, v -> {
+        addOption(act, sheet, R.drawable.ic_external, "Outro aplicativo", "Escolher entre os players instalados", false, v -> {
             dlg.dismiss();
             openChooser(act, title, url);
         });
-        addDivider(act, card);
+        addInsetDivider(act, sheet);
 
-        addOption(act, card, R.drawable.ic_copy, "Copiar link do vídeo", "Copiar endereço para colar onde quiser", false, v -> {
+        addOption(act, sheet, R.drawable.ic_copy, "Copiar link do vídeo", "Copiar endereço para a área de transferência", false, v -> {
             dlg.dismiss();
             copyLink(act, url);
         });
 
+        // Botao Fechar em pilula discreta
         TextView cancel = new TextView(act);
         cancel.setText("Fechar");
         cancel.setGravity(Gravity.CENTER);
-        cancel.setTextColor(Color.parseColor("#7D879C"));
-        cancel.setTextSize(13);
-        cancel.setPadding(0, dp(act, 14), 0, dp(act, 6));
+        cancel.setTextColor(Color.parseColor("#E5E7EB"));
+        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        cancel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        GradientDrawable cancelBg = new GradientDrawable();
+        cancelBg.setColor(C_ICON_BG);
+        cancelBg.setCornerRadius(dp(act, 8));
+        cancel.setBackground(cancelBg);
         cancel.setOnClickListener(v -> dlg.dismiss());
-        card.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 44));
+        clp.setMargins(dp(act, 20), dp(act, 14), dp(act, 20), 0);
+        sheet.addView(cancel, clp);
 
-        dlg.setContentView(card);
-        if (dlg.getWindow() != null) {
-            int w = Math.min(act.getResources().getDisplayMetrics().widthPixels - dp(act, 40), dp(act, 360));
-            dlg.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlg.setContentView(sheet, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(Gravity.BOTTOM);
+            w.setDimAmount(0.72f);
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
         }
         dlg.show();
+        if (w != null) {
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
     }
 
-    private static void addOption(Activity act, LinearLayout parent, int iconRes, String title, String desc, boolean accent, View.OnClickListener click) {
+    private static void addOption(Activity act, LinearLayout parent, int iconRes, String title,
+                                  String desc, boolean accent, View.OnClickListener click) {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(act, 4), dp(act, 12), dp(act, 4), dp(act, 12));
+        row.setPadding(dp(act, 20), dp(act, 12), dp(act, 20), dp(act, 12));
         row.setOnClickListener(click);
+
+        FrameLayout iconBox = new FrameLayout(act);
+        GradientDrawable ibg = new GradientDrawable();
+        ibg.setColor(accent ? C_ACCENT_BG : C_ICON_BG);
+        ibg.setCornerRadius(dp(act, 10));
+        if (accent) {
+            ibg.setStroke(dp(act, 1), Color.parseColor("#4DE5B853"));
+        }
+        iconBox.setBackground(ibg);
 
         ImageView iv = new ImageView(act);
         iv.setImageResource(iconRes);
-        iv.setColorFilter(accent ? Color.parseColor("#D9A441") : Color.parseColor("#C7D0E0"), PorterDuff.Mode.SRC_IN);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(act, 21), dp(act, 21));
+        iv.setColorFilter(accent ? C_GOLD : C_WHITE, PorterDuff.Mode.SRC_IN);
+        iconBox.addView(iv, new FrameLayout.LayoutParams(dp(act, 20), dp(act, 20), Gravity.CENTER));
+
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(act, 40), dp(act, 40));
         ilp.rightMargin = dp(act, 14);
-        row.addView(iv, ilp);
+        row.addView(iconBox, ilp);
 
         LinearLayout col = new LinearLayout(act);
         col.setOrientation(LinearLayout.VERTICAL);
+
         TextView t = new TextView(act);
         t.setText(title);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(14.5f);
-        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setTextColor(C_WHITE);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         col.addView(t);
 
         TextView d = new TextView(act);
         d.setText(desc);
-        d.setTextColor(Color.parseColor("#7D879C"));
-        d.setTextSize(11.5f);
+        d.setTextColor(C_TEXT_MUTED);
+        d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        d.setMaxLines(1);
+        d.setEllipsize(TextUtils.TruncateAt.END);
         d.setPadding(0, dp(act, 2), 0, 0);
         col.addView(d);
 
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        parent.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private static void addDivider(Activity act, LinearLayout parent) {
+    private static void addInsetDivider(Activity act, LinearLayout parent) {
         View v = new View(act);
-        v.setBackgroundColor(Color.parseColor("#182032"));
-        parent.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 1)));
+        v.setBackgroundColor(C_DIVIDER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 1));
+        lp.leftMargin = dp(act, 74);
+        lp.rightMargin = dp(act, 20);
+        parent.addView(v, lp);
     }
 
     private static void openInPackage(Activity act, String pkg, String appName, String title, String url) {

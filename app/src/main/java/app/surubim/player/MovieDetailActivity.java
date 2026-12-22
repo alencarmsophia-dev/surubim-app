@@ -1154,8 +1154,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             dlg.dismiss();
         }));
 
-        dlg.setContentView(sheet);
-        dlg.show();
+        showBottomSheet(dlg, sheet);
     }
 
     private void showRelatedQuickActionsSheet(final CatalogDb.Item it) {
@@ -1234,8 +1233,7 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
 
         sheet.addView(buildRatingControlsRow(it, dlg::dismiss));
 
-        dlg.setContentView(sheet);
-        dlg.show();
+        showBottomSheet(dlg, sheet);
     }
 
     private LinearLayout buildRatingControlsRow(final CatalogDb.Item it, final Runnable onSelected) {
@@ -1261,10 +1259,17 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
             col.setGravity(Gravity.CENTER_HORIZONTAL);
             col.setPadding(dp(8), dp(10), dp(8), dp(10));
 
+            FrameLayout badge = new FrameLayout(this);
+            GradientDrawable bbg = new GradientDrawable();
+            bbg.setShape(GradientDrawable.OVAL);
+            bbg.setColor(active ? Color.parseColor("#241F14") : Color.parseColor("#1D1F26"));
+            if (active) bbg.setStroke(dp(1), Color.parseColor("#80E5B853"));
+            badge.setBackground(bbg);
             ImageView iv = new ImageView(this);
             iv.setImageResource(icons[i]);
             iv.setColorFilter(active ? C_GOLD : C_TEXT_PRIMARY, PorterDuff.Mode.SRC_IN);
-            col.addView(iv, new LinearLayout.LayoutParams(dp(26), dp(26)));
+            badge.addView(iv, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+            col.addView(badge, new LinearLayout.LayoutParams(dp(50), dp(50)));
 
             TextView tv = new TextView(this);
             tv.setText(labels[i]);
@@ -1291,13 +1296,23 @@ public class MovieDetailActivity extends AppCompatActivity implements DownloadMa
         Dialog dlg = new Dialog(this);
         activeDialog = dlg;
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        return dlg;
+    }
+
+    private void showBottomSheet(Dialog dlg, View sheet) {
+        dlg.setContentView(sheet, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setGravity(Gravity.BOTTOM);
+            w.setDimAmount(0.72f);
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
         }
-        return dlg;
+        dlg.show();
+        if (w != null) {
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     private LinearLayout buildSheetContainer() {
