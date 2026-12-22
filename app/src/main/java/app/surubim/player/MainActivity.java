@@ -375,6 +375,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private FrameLayout makeTopProfileBtn() {
         FrameLayout btn = new FrameLayout(this);
+        btn.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, android.graphics.Outline outline) {
+                outline.setOval(0, 0, v.getWidth(), v.getHeight());
+            }
+        });
+        btn.setClipToOutline(true);
         btn.setOnClickListener(v -> ProfileSheetHelper.show(this));
         topProfileBtns.add(btn);
         bindProfileBtn(btn, ProfileManager.getActiveDisplayProfile(this));
@@ -387,7 +394,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (ap != null) {
             btn.setBackground(null);
             ProfilePickerHelper.AvatarCrestView av = new ProfilePickerHelper.AvatarCrestView(this, ap.color, ap.name, ap.avatar);
-            btn.addView(av, new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER));
+            av.setScaleX(1.08f);
+            av.setScaleY(1.08f);
+            btn.addView(av, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         } else {
             btn.setBackgroundResource(R.drawable.bg_avatar);
             ImageView ic = new ImageView(this);
