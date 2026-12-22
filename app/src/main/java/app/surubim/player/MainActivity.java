@@ -203,13 +203,28 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private int expType = 1;
     private int loadedExpType = -1;
 
-    // Downloads Tab
+    // Downloads Tab (2-Stage Cinema OLED + Download Inteligente)
     private TextView tvDlStorage;
     private LinearLayout dlEmptyBox;
     private RecyclerView rvDownloads;
     private TextView btnCleanDl;
     private DownloadsAdapter dlAdapter;
     private final List<CatalogDb.DownloadRecord> downloadList = new ArrayList<>();
+    private FrameLayout dlStageContainer;
+    private LinearLayout dlOnboardingView, dlOnboardingTopHdr, dlHubView, dlHubContent, dlSectionHdr;
+    private LinearLayout dlMoviesRailWrap, dlSeriesRailWrap;
+    private androidx.core.widget.NestedScrollView dlHubScroll;
+    private TextView tvDlFreeSpace, tvDlUsedSpace, tvDlExploreBtn;
+    private View dlStorageFillView;
+    private ImageView ivDlStorageIcon, ivDlOnboardLeft, ivDlOnboardCenter, ivDlOnboardRight;
+    private androidx.appcompat.widget.SwitchCompat swSmartDl;
+    private RecyclerView rvDlQuickMovies, rvDlQuickSeries;
+    private DownloadSuggestionAdapter dlMoviesSugAdapter, dlSeriesSugAdapter;
+    private final List<CatalogDb.Item> dlQuickMovies = new ArrayList<>();
+    private final List<CatalogDb.Item> dlQuickSeries = new ArrayList<>();
+    private final Set<String> dlCompletedUrlSet = new HashSet<>();
+    private boolean dlSuggestionsLoaded = false;
+    private boolean dlSuggestionsKidsState = false;
 
     // Search Overlay (acessível de qualquer aba pelo botão Buscar no topo)
     private EditText etSearch;
@@ -2940,102 +2955,524 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
     }
 
-    // ==================== 4. DOWNLOADS OFFLINE ====================
+    // ==================== 4. DOWNLOADS OFFLINE (2 ESTÁGIOS OLED + DOWNLOAD INTELIGENTE) ====================
     private LinearLayout buildDownloadsView() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setBackgroundColor(Color.BLACK);
+
+        dlStageContainer = new FrameLayout(this);
+        dlStageContainer.setBackgroundColor(Color.BLACK);
+
+        // ---------- ESTÁGIO 1: BOAS-VINDAS MINIMALISTA OLED (1ª VISITA) ----------
+        dlOnboardingView = new LinearLayout(this);
+        dlOnboardingView.setOrientation(LinearLayout.VERTICAL);
+        dlOnboardingView.setBackgroundColor(Color.BLACK);
+
+        dlOnboardingTopHdr = new LinearLayout(this);
+        dlOnboardingTopHdr.setOrientation(LinearLayout.HORIZONTAL);
+        dlOnboardingTopHdr.setGravity(Gravity.CENTER_VERTICAL);
+        dlOnboardingTopHdr.setPadding(dp(20), dp(18), dp(18), dp(12));
+
+        TextView tvOnbTitle = new TextView(this);
+        tvOnbTitle.setText("Downloads");
+        tvOnbTitle.setTextColor(Color.WHITE);
+        tvOnbTitle.setTextSize(26);
+        tvOnbTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        dlOnboardingTopHdr.addView(tvOnbTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        dlOnboardingTopHdr.addView(makeTopProfileBtn(), new LinearLayout.LayoutParams(dp(38), dp(38)));
+        dlOnboardingView.addView(dlOnboardingTopHdr, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout onbCenter = new LinearLayout(this);
+        onbCenter.setOrientation(LinearLayout.VERTICAL);
+        onbCenter.setGravity(Gravity.CENTER);
+        onbCenter.setPadding(dp(28), dp(8), dp(28), dp(104));
+        onbCenter.setClipChildren(false);
+        onbCenter.setClipToPadding(false);
+
+        // Estante matte minimalista de 3 cartazes reais (zero brilho dourado, zero aura)
+        FrameLayout fanBox = new FrameLayout(this);
+        fanBox.setClipChildren(false);
+        fanBox.setClipToPadding(false);
+
+        ivDlOnboardLeft = makeOnboardPosterCard(dp(102), dp(152), dp(14), "#22FFFFFF", 0.68f);
+        ivDlOnboardLeft.setRotation(-11f);
+        ivDlOnboardLeft.setTranslationX(-dp(54));
+        ivDlOnboardLeft.setTranslationY(dp(10));
+        FrameLayout.LayoutParams lpLeft = new FrameLayout.LayoutParams(dp(102), dp(152), Gravity.CENTER);
+        fanBox.addView(ivDlOnboardLeft, lpLeft);
+
+        ivDlOnboardRight = makeOnboardPosterCard(dp(102), dp(152), dp(14), "#22FFFFFF", 0.68f);
+        ivDlOnboardRight.setRotation(11f);
+        ivDlOnboardRight.setTranslationX(dp(54));
+        ivDlOnboardRight.setTranslationY(dp(10));
+        FrameLayout.LayoutParams lpRight = new FrameLayout.LayoutParams(dp(102), dp(152), Gravity.CENTER);
+        fanBox.addView(ivDlOnboardRight, lpRight);
+
+        ivDlOnboardCenter = makeOnboardPosterCard(dp(124), dp(184), dp(16), "#33FFFFFF", 1f);
+        ivDlOnboardCenter.setElevation(dp(10));
+        FrameLayout.LayoutParams lpCenter = new FrameLayout.LayoutParams(dp(124), dp(184), Gravity.CENTER);
+        fanBox.addView(ivDlOnboardCenter, lpCenter);
+
+        // Medalha circular discreta em vidro escuro fosco (sem dourado brilhante)
+        FrameLayout badgeCircle = new FrameLayout(this);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.OVAL);
+        badgeBg.setColor(Color.parseColor("#E614161E"));
+        badgeBg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+        badgeCircle.setBackground(badgeBg);
+        badgeCircle.setElevation(dp(14));
+        ImageView ivBadgeDl = new ImageView(this);
+        ivBadgeDl.setImageResource(R.drawable.ic_download);
+        ivBadgeDl.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        badgeCircle.addView(ivBadgeDl, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
+        FrameLayout.LayoutParams lpBadge = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER);
+        lpBadge.topMargin = dp(86);
+        fanBox.addView(badgeCircle, lpBadge);
+
+        LinearLayout.LayoutParams fanLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(232));
+        onbCenter.addView(fanBox, fanLp);
+
+        TextView tvOnbHeadline = new TextView(this);
+        tvOnbHeadline.setText("Assista onde não há sinal");
+        tvOnbHeadline.setGravity(Gravity.CENTER);
+        tvOnbHeadline.setTextColor(Color.WHITE);
+        tvOnbHeadline.setTextSize(21);
+        tvOnbHeadline.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlLp.topMargin = dp(20);
+        onbCenter.addView(tvOnbHeadline, hlLp);
+
+        TextView tvOnbSub = new TextView(this);
+        tvOnbSub.setText("Seus filmes e episódios favoritos ficam salvos aqui para tocar instantaneamente.");
+        tvOnbSub.setGravity(Gravity.CENTER);
+        tvOnbSub.setTextColor(Color.parseColor("#8E98AB"));
+        tvOnbSub.setTextSize(13.5f);
+        tvOnbSub.setLineSpacing(dp(4), 1f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(10);
+        onbCenter.addView(tvOnbSub, subLp);
+
+        TextView btnOnbCta = new TextView(this);
+        btnOnbCta.setText("Encontrar algo para baixar");
+        btnOnbCta.setGravity(Gravity.CENTER);
+        btnOnbCta.setTextColor(Color.parseColor("#0A0B0F"));
+        btnOnbCta.setTextSize(14.5f);
+        btnOnbCta.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnOnbCta.setPadding(dp(28), 0, dp(28), 0);
+        GradientDrawable ctaBg = new GradientDrawable();
+        ctaBg.setColor(Color.WHITE);
+        ctaBg.setCornerRadius(dp(26));
+        btnOnbCta.setBackground(ctaBg);
+        btnOnbCta.setOnClickListener(v -> {
+            SmartDownloadEngine.markOnboardingSeen(MainActivity.this);
+            transitionDownloadsOnboardingToHub();
+        });
+        LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
+        ctaLp.topMargin = dp(28);
+        ctaLp.gravity = Gravity.CENTER_HORIZONTAL;
+        onbCenter.addView(btnOnbCta, ctaLp);
+
+        dlOnboardingView.addView(onbCenter, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        dlStageContainer.addView(dlOnboardingView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // ---------- ESTÁGIO 2: HUB DOWNLOADS (FUSÃO 5 + 3, CABEÇALHO LIMPO) ----------
+        dlHubView = new LinearLayout(this);
+        dlHubView.setOrientation(LinearLayout.VERTICAL);
+        dlHubView.setBackgroundColor(Color.BLACK);
 
         downloadsTopHdr = new LinearLayout(this);
-        LinearLayout hdr = downloadsTopHdr;
-        hdr.setOrientation(LinearLayout.HORIZONTAL);
-        hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(dp(18), dp(18), dp(18), dp(12));
+        downloadsTopHdr.setOrientation(LinearLayout.HORIZONTAL);
+        downloadsTopHdr.setGravity(Gravity.CENTER_VERTICAL);
+        downloadsTopHdr.setPadding(dp(20), dp(18), dp(18), dp(12));
 
-        LinearLayout tCol = new LinearLayout(this);
-        tCol.setOrientation(LinearLayout.VERTICAL);
-        TextView tvT = new TextView(this);
-        tvT.setText("Downloads");
-        tvT.setTextColor(Color.WHITE);
-        tvT.setTextSize(23);
-        tvT.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        tCol.addView(tvT);
+        TextView tvHubTitle = new TextView(this);
+        tvHubTitle.setText("Downloads");
+        tvHubTitle.setTextColor(Color.WHITE);
+        tvHubTitle.setTextSize(25);
+        tvHubTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        downloadsTopHdr.addView(tvHubTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        tvDlStorage = new TextView(this);
-        tvDlStorage.setText("0 MB usados no aparelho");
-        tvDlStorage.setTextColor(Color.parseColor("#8A94A8"));
-        tvDlStorage.setTextSize(12);
-        tCol.addView(tvDlStorage);
-        hdr.addView(tCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // Botão engrenagem fino (abre configurações de Downloads: Wi-Fi, Inteligente, Limpar)
+        FrameLayout btnGear = new FrameLayout(this);
+        GradientDrawable gearBg = new GradientDrawable();
+        gearBg.setShape(GradientDrawable.OVAL);
+        gearBg.setColor(Color.parseColor("#14161E"));
+        gearBg.setStroke(dp(1), Color.parseColor("#1FFFFFFF"));
+        btnGear.setBackground(gearBg);
+        ImageView ivGear = new ImageView(this);
+        ivGear.setImageResource(R.drawable.ic_gear_24);
+        ivGear.setColorFilter(Color.parseColor("#D8DFEC"), PorterDuff.Mode.SRC_IN);
+        btnGear.addView(ivGear, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
+        btnGear.setOnClickListener(v -> showDownloadsSettingsDialog());
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        glp.rightMargin = dp(10);
+        downloadsTopHdr.addView(btnGear, glp);
+
+        downloadsTopHdr.addView(makeTopProfileBtn(), new LinearLayout.LayoutParams(dp(38), dp(38)));
+        dlHubView.addView(downloadsTopHdr, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dlHubScroll = new androidx.core.widget.NestedScrollView(this);
+        dlHubScroll.setClipToPadding(false);
+        dlHubScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        dlHubScroll.setPadding(0, dp(4), 0, dp(112));
+
+        dlHubContent = new LinearLayout(this);
+        dlHubContent.setOrientation(LinearLayout.VERTICAL);
+
+        // 1. Card modular unificado: Armazenamento + Download Inteligente
+        LinearLayout unifiedCard = new LinearLayout(this);
+        unifiedCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#11131A"));
+        cardBg.setCornerRadius(dp(16));
+        cardBg.setStroke(dp(1), Color.parseColor("#1AFFFFFF"));
+        unifiedCard.setBackground(cardBg);
+
+        // Metade superior: Armazenamento real (StatFs)
+        LinearLayout storageBlock = new LinearLayout(this);
+        storageBlock.setOrientation(LinearLayout.VERTICAL);
+        storageBlock.setPadding(dp(16), dp(15), dp(16), dp(14));
+
+        LinearLayout storageRow = new LinearLayout(this);
+        storageRow.setOrientation(LinearLayout.HORIZONTAL);
+        storageRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        ivDlStorageIcon = new ImageView(this);
+        ivDlStorageIcon.setImageResource(R.drawable.ic_storage_24);
+        ivDlStorageIcon.setColorFilter(Color.parseColor("#E5B853"), PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        silp.rightMargin = dp(10);
+        storageRow.addView(ivDlStorageIcon, silp);
+
+        tvDlFreeSpace = new TextView(this);
+        tvDlFreeSpace.setText("Calculando espaço...");
+        tvDlFreeSpace.setTextColor(Color.WHITE);
+        tvDlFreeSpace.setTextSize(14);
+        tvDlFreeSpace.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        storageRow.addView(tvDlFreeSpace, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        tvDlUsedSpace = new TextView(this);
+        tvDlUsedSpace.setText("0 MB usados");
+        tvDlUsedSpace.setTextColor(Color.parseColor("#8A94A8"));
+        tvDlUsedSpace.setTextSize(12.5f);
+        storageRow.addView(tvDlUsedSpace);
+        tvDlStorage = tvDlUsedSpace; // mantém referência legada segura
+        storageBlock.addView(storageRow);
+
+        // Barra fina de uso
+        FrameLayout barTrack = new FrameLayout(this);
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setColor(Color.parseColor("#222634"));
+        trackBg.setCornerRadius(dp(4));
+        barTrack.setBackground(trackBg);
+        dlStorageFillView = new View(this);
+        GradientDrawable fillBg = new GradientDrawable();
+        fillBg.setColor(Color.parseColor("#E5B853"));
+        fillBg.setCornerRadius(dp(4));
+        dlStorageFillView.setBackground(fillBg);
+        barTrack.addView(dlStorageFillView, new FrameLayout.LayoutParams(dp(6), ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams btlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        btlp.topMargin = dp(12);
+        storageBlock.addView(barTrack, btlp);
+        unifiedCard.addView(storageBlock);
+
+        // Divisor hairline
+        View cardDiv = new View(this);
+        cardDiv.setBackgroundColor(Color.parseColor("#14FFFFFF"));
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divLp.setMargins(dp(16), 0, dp(16), 0);
+        unifiedCard.addView(cardDiv, divLp);
+
+        // Metade inferior: Download Inteligente por afinidade real
+        LinearLayout smartRow = new LinearLayout(this);
+        smartRow.setOrientation(LinearLayout.HORIZONTAL);
+        smartRow.setGravity(Gravity.CENTER_VERTICAL);
+        smartRow.setPadding(dp(16), dp(14), dp(14), dp(15));
+
+        LinearLayout smartTextCol = new LinearLayout(this);
+        smartTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView tvSmartTitle = new TextView(this);
+        tvSmartTitle.setText("Download inteligente");
+        tvSmartTitle.setTextColor(Color.WHITE);
+        tvSmartTitle.setTextSize(14.5f);
+        tvSmartTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        smartTextCol.addView(tvSmartTitle);
+
+        TextView tvSmartSub = new TextView(this);
+        tvSmartSub.setText("Baixa o próximo ep. das séries que você realmente acompanha");
+        tvSmartSub.setTextColor(Color.parseColor("#8A94A8"));
+        tvSmartSub.setTextSize(12);
+        tvSmartSub.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sslp.topMargin = dp(3);
+        smartTextCol.addView(tvSmartSub, sslp);
+        LinearLayout.LayoutParams stclp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        stclp.rightMargin = dp(12);
+        smartRow.addView(smartTextCol, stclp);
+
+        swSmartDl = new androidx.appcompat.widget.SwitchCompat(this);
+        swSmartDl.setChecked(SmartDownloadEngine.isSmartDownloadEnabled(this));
+        styleSmartSwitch(swSmartDl, ProfileManager.isKidsMode(this));
+        swSmartDl.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            SmartDownloadEngine.setSmartDownloadEnabled(MainActivity.this, isChecked);
+            Toast.makeText(MainActivity.this,
+                    isChecked ? "Download inteligente ativado (Wi-Fi)" : "Download inteligente pausado",
+                    Toast.LENGTH_SHORT).show();
+        });
+        smartRow.addView(swSmartDl);
+        unifiedCard.addView(smartRow);
+
+        LinearLayout.LayoutParams uclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        uclp.setMargins(dp(16), dp(4), dp(16), dp(14));
+        dlHubContent.addView(unifiedCard, uclp);
+
+        // 2. Faixa compacta de biblioteca vazia (visível quando não há downloads)
+        dlEmptyBox = new LinearLayout(this);
+        dlEmptyBox.setOrientation(LinearLayout.HORIZONTAL);
+        dlEmptyBox.setGravity(Gravity.CENTER_VERTICAL);
+        dlEmptyBox.setPadding(dp(16), dp(14), dp(16), dp(14));
+        GradientDrawable emptyBg = new GradientDrawable();
+        emptyBg.setColor(Color.parseColor("#11131A"));
+        emptyBg.setCornerRadius(dp(14));
+        emptyBg.setStroke(dp(1), Color.parseColor("#1AFFFFFF"));
+        dlEmptyBox.setBackground(emptyBg);
+
+        ImageView icEmptyDl = new ImageView(this);
+        icEmptyDl.setImageResource(R.drawable.ic_download);
+        icEmptyDl.setColorFilter(Color.parseColor("#8E98AB"), PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams ielp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        ielp.rightMargin = dp(12);
+        dlEmptyBox.addView(icEmptyDl, ielp);
+
+        TextView tvEmptyLabel = new TextView(this);
+        tvEmptyLabel.setText("Sua biblioteca offline está vazia");
+        tvEmptyLabel.setTextColor(Color.parseColor("#D4DAE6"));
+        tvEmptyLabel.setTextSize(13.5f);
+        dlEmptyBox.addView(tvEmptyLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        tvDlExploreBtn = new TextView(this);
+        tvDlExploreBtn.setText("Explorar ›");
+        tvDlExploreBtn.setTextColor(Color.parseColor("#E5B853"));
+        tvDlExploreBtn.setTextSize(13.5f);
+        tvDlExploreBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvDlExploreBtn.setPadding(dp(8), dp(4), 0, dp(4));
+        tvDlExploreBtn.setOnClickListener(v -> selectTab(2));
+        dlEmptyBox.addView(tvDlExploreBtn);
+        dlEmptyBox.setOnClickListener(v -> selectTab(2));
+
+        LinearLayout.LayoutParams eblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        eblp.setMargins(dp(16), 0, dp(16), dp(20));
+        dlHubContent.addView(dlEmptyBox, eblp);
+
+        // 3. Lista de downloads ativos/concluídos (visível quando há downloads)
+        dlSectionHdr = new LinearLayout(this);
+        dlSectionHdr.setOrientation(LinearLayout.HORIZONTAL);
+        dlSectionHdr.setGravity(Gravity.CENTER_VERTICAL);
+        dlSectionHdr.setPadding(dp(18), dp(2), dp(18), dp(8));
+        dlSectionHdr.setVisibility(View.GONE);
+
+        TextView tvSecTitle = new TextView(this);
+        tvSecTitle.setText("Seus downloads");
+        tvSecTitle.setTextColor(Color.WHITE);
+        tvSecTitle.setTextSize(16);
+        tvSecTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        dlSectionHdr.addView(tvSecTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         btnCleanDl = new TextView(this);
         btnCleanDl.setText("Limpar concluídos");
-        btnCleanDl.setTextColor(Color.parseColor("#D9A441"));
-        btnCleanDl.setTextSize(12);
+        btnCleanDl.setTextColor(Color.parseColor("#E5B853"));
+        btnCleanDl.setTextSize(12.5f);
         btnCleanDl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        btnCleanDl.setPadding(dp(12), dp(7), dp(12), dp(7));
-        btnCleanDl.setBackgroundResource(R.drawable.bg_glass_btn);
+        btnCleanDl.setPadding(dp(10), dp(5), dp(4), dp(5));
         btnCleanDl.setVisibility(View.GONE);
         btnCleanDl.setOnClickListener(v -> confirmCleanCompletedDownloads());
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.rightMargin = dp(10);
-        hdr.addView(btnCleanDl, clp);
-
-        FrameLayout pBtn = makeTopProfileBtn();
-        hdr.addView(pBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        wrap.addView(hdr);
-
-        FrameLayout body = new FrameLayout(this);
+        dlSectionHdr.addView(btnCleanDl);
+        dlHubContent.addView(dlSectionHdr);
 
         rvDownloads = new RecyclerView(this);
         rvDownloads.setLayoutManager(new LinearLayoutManager(this));
-        rvDownloads.setPadding(dp(16), dp(4), dp(16), dp(20));
+        rvDownloads.setNestedScrollingEnabled(false);
+        rvDownloads.setPadding(dp(16), dp(2), dp(16), dp(14));
         rvDownloads.setClipToPadding(false);
+        rvDownloads.setVisibility(View.GONE);
         dlAdapter = new DownloadsAdapter();
         rvDownloads.setAdapter(dlAdapter);
-        body.addView(rvDownloads, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        dlHubContent.addView(rvDownloads, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        dlEmptyBox = new LinearLayout(this);
-        dlEmptyBox.setOrientation(LinearLayout.VERTICAL);
-        dlEmptyBox.setGravity(Gravity.CENTER);
-        dlEmptyBox.setPadding(dp(36), dp(36), dp(36), dp(36));
+        // 4. Fileira: Sugestões rápidas para offline (Filmes)
+        dlMoviesRailWrap = new LinearLayout(this);
+        dlMoviesRailWrap.setOrientation(LinearLayout.VERTICAL);
+        dlMoviesRailWrap.setVisibility(View.GONE);
+        dlMoviesRailWrap.addView(makeDlRailHeader("Sugestões rápidas para offline", () -> selectTab(2)));
 
-        ImageView icDl = new ImageView(this);
-        icDl.setImageResource(R.drawable.ic_download);
-        icDl.setColorFilter(Color.parseColor("#D9A441"), PorterDuff.Mode.SRC_IN);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        rlp.gravity = Gravity.CENTER_HORIZONTAL;
-        dlEmptyBox.addView(icDl, rlp);
+        rvDlQuickMovies = new RecyclerView(this);
+        rvDlQuickMovies.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        rvDlQuickMovies.setPadding(dp(16), dp(4), dp(16), dp(18));
+        rvDlQuickMovies.setClipToPadding(false);
+        rvDlQuickMovies.setNestedScrollingEnabled(false);
+        dlMoviesSugAdapter = new DownloadSuggestionAdapter(dlQuickMovies);
+        rvDlQuickMovies.setAdapter(dlMoviesSugAdapter);
+        dlMoviesRailWrap.addView(rvDlQuickMovies, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlHubContent.addView(dlMoviesRailWrap);
 
-        TextView eTitle = new TextView(this);
-        eTitle.setText("Nenhum download ainda");
-        eTitle.setGravity(Gravity.CENTER);
-        eTitle.setTextColor(Color.WHITE);
-        eTitle.setTextSize(17);
-        eTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        LinearLayout.LayoutParams etlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        etlp.topMargin = dp(18);
-        dlEmptyBox.addView(eTitle, etlp);
+        // 5. Fileira: Episódios curtos (Séries prontas para offline)
+        dlSeriesRailWrap = new LinearLayout(this);
+        dlSeriesRailWrap.setOrientation(LinearLayout.VERTICAL);
+        dlSeriesRailWrap.setVisibility(View.GONE);
+        dlSeriesRailWrap.addView(makeDlRailHeader("Episódios curtos", () -> selectTab(3)));
 
-        TextView eSub = new TextView(this);
-        eSub.setText("Toque em Baixar em qualquer filme ou episódio para assistir offline quando quiser.");
-        eSub.setGravity(Gravity.CENTER);
-        eSub.setTextColor(Color.parseColor("#8A94A8"));
-        eSub.setTextSize(13);
-        eSub.setLineSpacing(dp(4), 1f);
-        LinearLayout.LayoutParams eslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        eslp.topMargin = dp(8);
-        dlEmptyBox.addView(eSub, eslp);
+        rvDlQuickSeries = new RecyclerView(this);
+        rvDlQuickSeries.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        rvDlQuickSeries.setPadding(dp(16), dp(4), dp(16), dp(16));
+        rvDlQuickSeries.setClipToPadding(false);
+        rvDlQuickSeries.setNestedScrollingEnabled(false);
+        dlSeriesSugAdapter = new DownloadSuggestionAdapter(dlQuickSeries);
+        rvDlQuickSeries.setAdapter(dlSeriesSugAdapter);
+        dlSeriesRailWrap.addView(rvDlQuickSeries, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlHubContent.addView(dlSeriesRailWrap);
 
-        body.addView(dlEmptyBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        wrap.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        dlHubScroll.addView(dlHubContent, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlHubView.addView(dlHubScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        dlStageContainer.addView(dlHubView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        boolean showOnboard = !SmartDownloadEngine.hasSeenOnboarding(this);
+        dlOnboardingView.setVisibility(showOnboard ? View.VISIBLE : View.GONE);
+        dlHubView.setVisibility(showOnboard ? View.GONE : View.VISIBLE);
+
+        wrap.addView(dlStageContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         return wrap;
     }
 
+    private ImageView makeOnboardPosterCard(int w, int h, int radiusPx, String strokeHex, float alpha) {
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setAlpha(alpha);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#141720"));
+        bg.setCornerRadius(radiusPx);
+        bg.setStroke(dp(1), Color.parseColor(strokeHex));
+        iv.setBackground(bg);
+        iv.setClipToOutline(true);
+        iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+            }
+        });
+        return iv;
+    }
+
+    private LinearLayout makeDlRailHeader(String title, Runnable onMore) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(18), dp(2), dp(18), dp(8));
+
+        TextView tvT = new TextView(this);
+        tvT.setText(title);
+        tvT.setTextColor(Color.WHITE);
+        tvT.setTextSize(16.5f);
+        tvT.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        row.addView(tvT, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (onMore != null) {
+            TextView tvMore = new TextView(this);
+            tvMore.setText("Ver mais ›");
+            tvMore.setTextColor(Color.parseColor("#8E98AB"));
+            tvMore.setTextSize(12.5f);
+            tvMore.setPadding(dp(8), dp(4), 0, dp(4));
+            tvMore.setOnClickListener(v -> onMore.run());
+            row.addView(tvMore);
+        }
+        return row;
+    }
+
+    private void styleSmartSwitch(androidx.appcompat.widget.SwitchCompat sw, boolean kids) {
+        if (sw == null) return;
+        int accent = Color.parseColor(kids ? "#38BDF8" : "#E5B853");
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_checked}
+        };
+        int[] thumbColors = new int[]{Color.WHITE, Color.parseColor("#CBD5E1")};
+        int[] trackColors = new int[]{accent, Color.parseColor("#2A2F3D")};
+        sw.setThumbTintList(new android.content.res.ColorStateList(states, thumbColors));
+        sw.setTrackTintList(new android.content.res.ColorStateList(states, trackColors));
+    }
+
+    private void transitionDownloadsOnboardingToHub() {
+        if (dlOnboardingView == null || dlHubView == null) return;
+        dlHubView.setAlpha(0f);
+        dlHubView.setVisibility(View.VISIBLE);
+        dlOnboardingView.animate()
+                .alpha(0f)
+                .setDuration(220L)
+                .withEndAction(() -> {
+                    dlOnboardingView.setVisibility(View.GONE);
+                    dlOnboardingView.setAlpha(1f);
+                })
+                .start();
+        dlHubView.animate()
+                .alpha(1f)
+                .setDuration(260L)
+                .start();
+    }
+
+    private void showDownloadsSettingsDialog() {
+        boolean smartOn = SmartDownloadEngine.isSmartDownloadEnabled(this);
+        boolean wifiOn = SmartDownloadEngine.isWifiOnlyEnabled(this);
+        String[] items = new String[]{
+                "Download inteligente: " + (smartOn ? "Ativado" : "Desativado"),
+                "Baixar apenas no Wi-Fi: " + (wifiOn ? "Ativado" : "Desativado"),
+                "Limpar downloads concluídos",
+                "Rever tela de boas-vindas"
+        };
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Preferências de Downloads")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        boolean next = !smartOn;
+                        SmartDownloadEngine.setSmartDownloadEnabled(MainActivity.this, next);
+                        if (swSmartDl != null) swSmartDl.setChecked(next);
+                    } else if (which == 1) {
+                        boolean next = !wifiOn;
+                        SmartDownloadEngine.setWifiOnlyEnabled(MainActivity.this, next);
+                        Toast.makeText(MainActivity.this,
+                                next ? "Downloads restritos ao Wi-Fi" : "Permitido baixar em dados móveis",
+                                Toast.LENGTH_SHORT).show();
+                    } else if (which == 2) {
+                        confirmCleanCompletedDownloads();
+                    } else if (which == 3) {
+                        SmartDownloadEngine.resetOnboarding(MainActivity.this);
+                        if (dlOnboardingView != null && dlHubView != null) {
+                            dlHubView.setVisibility(View.GONE);
+                            dlOnboardingView.setAlpha(1f);
+                            dlOnboardingView.setVisibility(View.VISIBLE);
+                        }
+                    }
+                })
+                .setNegativeButton("Fechar", null)
+                .show();
+    }
+
     private void refreshDownloads() {
+        final boolean kidsMode = ProfileManager.isKidsMode(this);
         AppExecutors.io(() -> {
-            List<CatalogDb.DownloadRecord> list = CatalogDb.get(this).getAllDownloads();
+            CatalogDb db = CatalogDb.get(this);
+            List<CatalogDb.DownloadRecord> list = db.getAllDownloads();
             DownloadManagerHelper dm = DownloadManagerHelper.get(this);
-            // Ordena: Baixando agora -> Na fila (#1, #2...) -> Concluídos -> Falhas
             java.util.Collections.sort(list, (a, b) -> {
                 int ra = downloadSortRank(a);
                 int rb = downloadSortRank(b);
@@ -3047,38 +3484,327 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 }
                 return Long.compare(b.updatedAt, a.updatedAt);
             });
-            long bytes = dm.getTotalStorageBytes();
+            SmartDownloadEngine.StorageStats stats = SmartDownloadEngine.getStorageStats(this);
+
+            // Carrega sugestões offline e 3 cartazes da estante (com blindagem Kids)
+            List<CatalogDb.Item> sugMovies = null;
+            List<CatalogDb.Item> sugSeries = null;
+            if (!dlSuggestionsLoaded || dlSuggestionsKidsState != kidsMode) {
+                List<CatalogDb.Item> rawM = db.queryPage(1, null, 36, 0);
+                List<CatalogDb.Item> rawS = db.queryPage(2, null, 36, 0);
+                if (kidsMode) {
+                    rawM = KidsContentFilter.filterList(rawM);
+                    rawS = KidsContentFilter.filterList(rawS);
+                }
+                sugMovies = new ArrayList<>();
+                Set<String> seenM = new HashSet<>();
+                for (CatalogDb.Item it : rawM) {
+                    if (it == null || it.url == null || it.url.isEmpty() || dm.isHlsStream(it.url)) continue;
+                    String k = (it.name != null ? it.name.trim().toLowerCase(Locale.ROOT) : it.url);
+                    if (seenM.add(k)) sugMovies.add(it);
+                    if (sugMovies.size() >= 14) break;
+                }
+                sugSeries = new ArrayList<>();
+                Set<String> seenS = new HashSet<>();
+                for (CatalogDb.Item it : rawS) {
+                    if (it == null) continue;
+                    String sName = (it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+                    if (sName == null || sName.trim().isEmpty()) continue;
+                    if (seenS.add(sName.trim().toLowerCase(Locale.ROOT))) sugSeries.add(it);
+                    if (sugSeries.size() >= 14) break;
+                }
+            }
+
+            final List<CatalogDb.Item> finalMovies = sugMovies;
+            final List<CatalogDb.Item> finalSeries = sugSeries;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 downloadList.clear();
                 downloadList.addAll(list);
-                dlAdapter.notifyDataSetChanged();
+                dlCompletedUrlSet.clear();
                 int completedCount = 0;
-                int queuedCount = 0;
-                boolean hasActive = false;
                 for (CatalogDb.DownloadRecord r : list) {
-                    if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) completedCount++;
-                    else if (r.status == CatalogDb.DownloadRecord.STATUS_DOWNLOADING) hasActive = true;
-                    else if (r.status == CatalogDb.DownloadRecord.STATUS_QUEUED) queuedCount++;
+                    if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) {
+                        completedCount++;
+                        if (r.url != null) dlCompletedUrlSet.add(r.url);
+                    }
                 }
-                StringBuilder info = new StringBuilder();
-                info.append(DownloadManagerHelper.formatBytes(bytes)).append(" usados no aparelho");
-                if (!list.isEmpty()) {
-                    info.append("  ·  ").append(list.size()).append(list.size() == 1 ? " vídeo" : " vídeos");
+                dlAdapter.notifyDataSetChanged();
+
+                // Se já possui downloads, pula automaticamente o Estágio 1
+                boolean showOnboard = !SmartDownloadEngine.hasSeenOnboarding(MainActivity.this) && list.isEmpty();
+                if (dlOnboardingView != null && dlHubView != null) {
+                    dlOnboardingView.setVisibility(showOnboard ? View.VISIBLE : View.GONE);
+                    dlHubView.setVisibility(showOnboard ? View.GONE : View.VISIBLE);
                 }
-                if (hasActive && queuedCount > 0) {
-                    info.append("  ·  1 baixando, ").append(queuedCount).append(" na fila");
-                } else if (hasActive) {
-                    info.append("  ·  baixando agora");
-                } else if (queuedCount > 0) {
-                    info.append("  ·  ").append(queuedCount).append(" na fila");
+
+                // Acentos dinâmicos (Cinema Gold ou Kids Blue)
+                int accent = Color.parseColor(kidsMode ? "#38BDF8" : "#E5B853");
+                if (ivDlStorageIcon != null) ivDlStorageIcon.setColorFilter(accent, PorterDuff.Mode.SRC_IN);
+                if (tvDlExploreBtn != null) tvDlExploreBtn.setTextColor(accent);
+                if (btnCleanDl != null) btnCleanDl.setTextColor(accent);
+                styleSmartSwitch(swSmartDl, kidsMode);
+                if (swSmartDl != null) {
+                    boolean enabled = SmartDownloadEngine.isSmartDownloadEnabled(MainActivity.this);
+                    if (swSmartDl.isChecked() != enabled) swSmartDl.setChecked(enabled);
                 }
-                tvDlStorage.setText(info.toString());
+
+                // Telemetria de armazenamento real
+                if (tvDlFreeSpace != null) {
+                    tvDlFreeSpace.setText(SmartDownloadEngine.formatGigabytes(stats.freeBytes) + " livres no aparelho");
+                }
+                if (tvDlUsedSpace != null) {
+                    tvDlUsedSpace.setText(DownloadManagerHelper.formatBytes(stats.appUsedBytes) + " usados");
+                }
+                if (dlStorageFillView != null && dlStorageFillView.getParent() instanceof View) {
+                    View parentTrack = (View) dlStorageFillView.getParent();
+                    if (dlStorageFillView.getBackground() instanceof GradientDrawable) {
+                        ((GradientDrawable) dlStorageFillView.getBackground()).setColor(accent);
+                    }
+                    parentTrack.post(() -> {
+                        int tw = parentTrack.getWidth();
+                        if (tw <= 0) return;
+                        double frac = (double) stats.appUsedBytes / (double) Math.max(1L, stats.appUsedBytes + stats.freeBytes);
+                        int fillW = stats.appUsedBytes <= 0L ? dp(4) : Math.max(dp(12), Math.min(tw, (int) Math.round(tw * frac)));
+                        ViewGroup.LayoutParams flp = dlStorageFillView.getLayoutParams();
+                        flp.width = fillW;
+                        dlStorageFillView.setLayoutParams(flp);
+                    });
+                }
+
+                // Alterna faixa vazia vs lista de downloads
+                boolean empty = list.isEmpty();
+                if (dlEmptyBox != null) dlEmptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
+                if (dlSectionHdr != null) dlSectionHdr.setVisibility(empty ? View.GONE : View.VISIBLE);
+                if (rvDownloads != null) rvDownloads.setVisibility(empty ? View.GONE : View.VISIBLE);
                 if (btnCleanDl != null) btnCleanDl.setVisibility(completedCount > 0 ? View.VISIBLE : View.GONE);
-                dlEmptyBox.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
-                rvDownloads.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
+
+                // Popula sugestões e 3 cartazes da estante minimalista
+                if (finalMovies != null) {
+                    dlQuickMovies.clear();
+                    dlQuickMovies.addAll(finalMovies);
+                }
+                if (finalSeries != null) {
+                    dlQuickSeries.clear();
+                    dlQuickSeries.addAll(finalSeries);
+                }
+                if (finalMovies != null || finalSeries != null) {
+                    dlSuggestionsLoaded = true;
+                    dlSuggestionsKidsState = kidsMode;
+                    bindOnboardingFanPosters();
+                }
+                if (dlMoviesRailWrap != null) {
+                    dlMoviesRailWrap.setVisibility(dlQuickMovies.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+                if (dlSeriesRailWrap != null) {
+                    dlSeriesRailWrap.setVisibility(dlQuickSeries.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+                if (dlMoviesSugAdapter != null) dlMoviesSugAdapter.notifyDataSetChanged();
+                if (dlSeriesSugAdapter != null) dlSeriesSugAdapter.notifyDataSetChanged();
             });
         });
+    }
+
+    private void bindOnboardingFanPosters() {
+        List<CatalogDb.Item> pool = new ArrayList<>();
+        if (!dlQuickMovies.isEmpty()) pool.add(dlQuickMovies.get(0));
+        if (!dlQuickSeries.isEmpty()) pool.add(dlQuickSeries.get(0));
+        if (dlQuickMovies.size() > 1) pool.add(dlQuickMovies.get(1));
+        if (pool.size() < 3 && dlQuickSeries.size() > 1) pool.add(dlQuickSeries.get(1));
+        if (pool.size() < 3 && dlQuickMovies.size() > 2) pool.add(dlQuickMovies.get(2));
+
+        ImageView[] slots = new ImageView[]{ivDlOnboardCenter, ivDlOnboardLeft, ivDlOnboardRight};
+        for (int i = 0; i < slots.length && i < pool.size(); i++) {
+            ImageView iv = slots[i];
+            CatalogDb.Item it = pool.get(i);
+            if (iv == null || it == null) continue;
+            String titleKey = (it.type == 2 && it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+            TmdbClient.loadCardPoster(this, it.type, titleKey, it.logo, iv, null);
+        }
+    }
+
+    private void quickDownloadSuggestion(CatalogDb.Item item) {
+        if (item == null) return;
+        if (SmartDownloadEngine.isWifiOnlyEnabled(this) && !SmartDownloadEngine.isOnWifi(this)) {
+            new androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Baixar fora do Wi-Fi?")
+                    .setMessage("Suas preferências estão configuradas para baixar apenas no Wi-Fi. Deseja baixar usando dados móveis agora?")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Baixar assim mesmo", (d, w) -> enqueueQuickSuggestionNow(item))
+                    .show();
+            return;
+        }
+        enqueueQuickSuggestionNow(item);
+    }
+
+    private void enqueueQuickSuggestionNow(CatalogDb.Item item) {
+        DownloadManagerHelper.ensureNotificationPermission(this);
+        DownloadManagerHelper dm = DownloadManagerHelper.get(this);
+        if (item.type == 1) {
+            if (item.url == null || item.url.isEmpty() || dm.isHlsStream(item.url)) {
+                openItem(item);
+                return;
+            }
+            if (dlCompletedUrlSet.contains(item.url)) {
+                Toast.makeText(this, "Já disponível offline", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dm.enqueue(1, item.name, item.url, item.logo, item.grp, null, 0, 0);
+            Toast.makeText(this, "Baixando " + item.name + "...", Toast.LENGTH_SHORT).show();
+            refreshDownloads();
+        } else if (item.type == 2) {
+            final String sName = (item.seriesName != null && !item.seriesName.isEmpty()) ? item.seriesName : item.name;
+            AppExecutors.io(() -> {
+                List<CatalogDb.Item> eps = CatalogDb.get(MainActivity.this).getEpisodes(sName);
+                CatalogDb.Item target = null;
+                if (eps != null) {
+                    for (CatalogDb.Item ep : eps) {
+                        if (ep != null && ep.url != null && !ep.url.isEmpty() && !dm.isHlsStream(ep.url)) {
+                            CatalogDb.DownloadRecord rec = CatalogDb.get(MainActivity.this).getDownload(ep.url);
+                            if (rec == null || rec.status != CatalogDb.DownloadRecord.STATUS_COMPLETED) {
+                                target = ep;
+                                break;
+                            }
+                        }
+                    }
+                }
+                final CatalogDb.Item chosen = target;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (chosen == null) {
+                        openItem(item);
+                        return;
+                    }
+                    String epTitle = (chosen.season > 0 && chosen.episode > 0)
+                            ? String.format(Locale.US, "%s — T%02d · E%02d", sName, chosen.season, chosen.episode)
+                            : chosen.name;
+                    dm.enqueue(2, epTitle, chosen.url, chosen.logo != null ? chosen.logo : item.logo, chosen.grp, sName, chosen.season, chosen.episode);
+                    Toast.makeText(MainActivity.this, "Baixando " + epTitle + "...", Toast.LENGTH_SHORT).show();
+                    refreshDownloads();
+                });
+            });
+        } else {
+            openItem(item);
+        }
+    }
+
+    private class DownloadSuggestionAdapter extends RecyclerView.Adapter<DownloadSuggestionAdapter.VH> {
+        private final List<CatalogDb.Item> items;
+
+        DownloadSuggestionAdapter(List<CatalogDb.Item> items) {
+            this.items = items;
+        }
+
+        class VH extends RecyclerView.ViewHolder {
+            final ImageView ivPoster;
+            final FrameLayout btnGlassDl;
+            final ImageView ivGlassIcon;
+            final TextView tvTitle;
+            final TextView tvMeta;
+
+            VH(LinearLayout root, ImageView ivPoster, FrameLayout btnGlassDl, ImageView ivGlassIcon, TextView tvTitle, TextView tvMeta) {
+                super(root);
+                this.ivPoster = ivPoster;
+                this.btnGlassDl = btnGlassDl;
+                this.ivGlassIcon = ivGlassIcon;
+                this.tvTitle = tvTitle;
+                this.tvMeta = tvMeta;
+            }
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            int cardW = dp(114);
+            int posterH = dp(170);
+
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            RecyclerView.LayoutParams rlp = new RecyclerView.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.rightMargin = dp(12);
+            col.setLayoutParams(rlp);
+
+            FrameLayout posterBox = new FrameLayout(MainActivity.this);
+            GradientDrawable pBg = new GradientDrawable();
+            pBg.setColor(Color.parseColor("#141720"));
+            pBg.setCornerRadius(dp(12));
+            pBg.setStroke(dp(1), Color.parseColor("#1AFFFFFF"));
+            posterBox.setBackground(pBg);
+            posterBox.setClipToOutline(true);
+            posterBox.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(12));
+                }
+            });
+
+            ImageView iv = new ImageView(MainActivity.this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            posterBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            // Botão glass escuro translúcido minimalista no canto inferior direito (zero bolha amarela genérica)
+            FrameLayout btnDl = new FrameLayout(MainActivity.this);
+            GradientDrawable gBg = new GradientDrawable();
+            gBg.setColor(Color.parseColor("#B80B0D14"));
+            gBg.setCornerRadius(dp(9));
+            gBg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+            btnDl.setBackground(gBg);
+            ImageView ivIc = new ImageView(MainActivity.this);
+            ivIc.setImageResource(R.drawable.ic_download);
+            ivIc.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+            btnDl.addView(ivIc, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.BOTTOM | Gravity.END);
+            blp.setMargins(0, 0, dp(7), dp(7));
+            posterBox.addView(btnDl, blp);
+
+            col.addView(posterBox, new LinearLayout.LayoutParams(cardW, posterH));
+
+            TextView tvT = new TextView(MainActivity.this);
+            tvT.setTextColor(Color.WHITE);
+            tvT.setTextSize(12.5f);
+            tvT.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tvT.setSingleLine(true);
+            tvT.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = dp(7);
+            col.addView(tvT, tlp);
+
+            TextView tvM = new TextView(MainActivity.this);
+            tvM.setTextColor(Color.parseColor("#8A94A8"));
+            tvM.setTextSize(11);
+            tvM.setSingleLine(true);
+            tvM.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = dp(2);
+            col.addView(tvM, mlp);
+
+            return new VH(col, iv, btnDl, ivIc, tvT, tvM);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH h, int pos) {
+            CatalogDb.Item it = items.get(pos);
+            String title = (it.type == 2 && it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+            h.tvTitle.setText(title != null ? title : "");
+            String grpClean = cleanGroup(it.grp);
+            h.tvMeta.setText(it.type == 2 ? (grpClean.isEmpty() ? "Série · Offline" : grpClean)
+                    : (grpClean.isEmpty() ? "Filme · Offline" : grpClean));
+
+            TmdbClient.loadCardPoster(MainActivity.this, it.type, title, it.logo, h.ivPoster, null);
+
+            boolean isDone = it.url != null && dlCompletedUrlSet.contains(it.url);
+            int accent = Color.parseColor(ProfileManager.isKidsMode(MainActivity.this) ? "#38BDF8" : "#E5B853");
+            h.ivGlassIcon.setImageResource(isDone ? R.drawable.ic_check : R.drawable.ic_download);
+            h.ivGlassIcon.setColorFilter(isDone ? accent : Color.WHITE, PorterDuff.Mode.SRC_IN);
+
+            h.itemView.setOnClickListener(v -> openItem(it));
+            h.btnGlassDl.setOnClickListener(v -> quickDownloadSuggestion(it));
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
     }
 
     private static int downloadSortRank(CatalogDb.DownloadRecord r) {
@@ -3089,7 +3815,6 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         return 3;
     }
 
-
     private void confirmCleanCompletedDownloads() {
         List<CatalogDb.DownloadRecord> done = new ArrayList<>();
         long doneBytes = 0L;
@@ -3099,7 +3824,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 doneBytes += Math.max(0L, r.bytesDone);
             }
         }
-        if (done.isEmpty()) return;
+        if (done.isEmpty()) {
+            Toast.makeText(this, "Nenhum download concluído para limpar", Toast.LENGTH_SHORT).show();
+            return;
+        }
         String msg = "Remover " + done.size() + (done.size() == 1 ? " vídeo concluído" : " vídeos concluídos")
                 + " e liberar cerca de " + DownloadManagerHelper.formatBytes(doneBytes) + " do aparelho?";
         new androidx.appcompat.app.AlertDialog.Builder(this)
@@ -3109,6 +3837,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 .setPositiveButton("Limpar", (d, w) -> AppExecutors.io(() -> {
                     DownloadManagerHelper dm = DownloadManagerHelper.get(MainActivity.this);
                     for (CatalogDb.DownloadRecord r : done) {
+                        SmartDownloadEngine.unmarkSmartUrl(MainActivity.this, r.seriesName, r.url);
                         dm.cancelOrDelete(r.url);
                     }
                     runOnUiThread(() -> {
@@ -3980,6 +4709,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                     Intent i = new Intent(MainActivity.this, PlayerActivity.class);
                     i.putExtra("title", r.title);
                     i.putExtra("url", uri);
+                    i.putExtra("canonical_url", r.url);
                     i.putExtra("type", r.type);
                     i.putExtra("group", r.grp);
                     i.putExtra("logo", r.poster);
@@ -4001,10 +4731,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             h.itemView.setOnClickListener(v -> {
                 if (r.status == CatalogDb.DownloadRecord.STATUS_COMPLETED) playOffline.onClick(v);
             });
-            h.ivDel.setOnClickListener(v -> new AlertDialog.Builder(MainActivity.this)
+            h.ivDel.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(MainActivity.this)
                     .setTitle("Remover download?")
                     .setMessage("Deseja excluir " + r.title + " do armazenamento do aparelho?")
                     .setPositiveButton("Remover", (d, w) -> AppExecutors.io(() -> {
+                        SmartDownloadEngine.unmarkSmartUrl(MainActivity.this, r.seriesName, r.url);
                         DownloadManagerHelper.get(MainActivity.this).cancelOrDelete(r.url);
                         runOnUiThread(() -> {
                             if (isFinishing() || isDestroyed()) return;
@@ -4652,7 +5383,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             expTopSpacer.getLayoutParams().height = top + dp(62);
             expTopSpacer.requestLayout();
         }
-        if (downloadsTopHdr != null) downloadsTopHdr.setPadding(dp(18), top + dp(14), dp(18), dp(12));
+        if (downloadsTopHdr != null) downloadsTopHdr.setPadding(dp(20), top + dp(14), dp(18), dp(12));
+        if (dlOnboardingTopHdr != null) dlOnboardingTopHdr.setPadding(dp(20), top + dp(14), dp(18), dp(12));
         if (maxSearchCtrl != null) maxSearchCtrl.applyInsets(top, bottom);
 
         if (floatingDock != null && floatingDock.getLayoutParams() instanceof FrameLayout.LayoutParams) {
@@ -4665,7 +5397,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         if (expRailsBox != null) expRailsBox.setPadding(0, dp(2), 0, clearance);
         if (rvLiveCats != null) rvLiveCats.setPadding(dp(12), dp(2), dp(12), clearance);
         if (rvLiveChannels != null) rvLiveChannels.setPadding(dp(16), dp(4), dp(16), clearance);
-        if (rvDownloads != null) rvDownloads.setPadding(dp(14), dp(4), dp(14), clearance);
+        if (dlHubScroll != null) dlHubScroll.setPadding(0, dp(4), 0, clearance);
+        if (rvDownloads != null) rvDownloads.setPadding(dp(16), dp(2), dp(16), dp(14));
 
     }
 

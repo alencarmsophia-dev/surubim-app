@@ -90,7 +90,8 @@ public class PlayerActivity extends AppCompatActivity {
     private ProgressBar pbGesture;
     private float gStartX = 0f, gStartY = 0f, gInitBright = 0.5f;
     private int gMode = 0, gInitVol = 0, gMaxVol = 15;
-    private String currentUrl, currentTitle, currentGroup, currentLogo, seriesName;
+    private String currentUrl, currentCanonicalUrl, currentTitle, currentGroup, currentLogo, seriesName;
+    private String smart75TriggeredUrl, smart90TriggeredUrl;
     private String prevLiveUrl, prevLiveTitle, prevLiveLogo, prevLiveGroup;
     private int currentType, resizeModeIndex = 0, speedIdx = 0, liveIndex = -1, epIndex = -1, retryCount = 0;
     private long lastGoodPos = 0L;
@@ -134,6 +135,50 @@ public class PlayerActivity extends AppCompatActivity {
         }
     };
 
+    // Monitoramento leve de afinidade (15s, independente do HUD) para Download Inteligente >= 75% e auto-limpeza >= 90%
+    private final Runnable smartTick = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed() || player == null || currentType != 2) return;
+            try {
+                if (player.isPlaying()) {
+                    long dur = player.getDuration();
+                    long pos = player.getCurrentPosition();
+                    String trackUrl = getCanonicalUrl();
+                    if (dur > 60000L && pos > 0L && trackUrl != null && !trackUrl.isEmpty()
+                            && !trackUrl.startsWith("file://") && seriesName != null && !seriesName.trim().isEmpty()) {
+                        double ratio = (double) pos / (double) dur;
+                        int curSeason = 0, curEp = 0;
+                        if (seriesEpisodes != null && epIndex >= 0 && epIndex < seriesEpisodes.size()) {
+                            CatalogDb.Item ep = seriesEpisodes.get(epIndex);
+                            if (ep != null) {
+                                curSeason = ep.season;
+                                curEp = ep.episode;
+                            }
+                        }
+                        if (ratio >= 0.75 && !trackUrl.equals(smart75TriggeredUrl)) {
+                            smart75TriggeredUrl = trackUrl;
+                            SmartDownloadEngine.onEpisodeThreshold75(
+                                    PlayerActivity.this, seriesName, trackUrl, curSeason, curEp);
+                        }
+                        if (ratio >= 0.90 && !trackUrl.equals(smart90TriggeredUrl)) {
+                            smart90TriggeredUrl = trackUrl;
+                            SmartDownloadEngine.onEpisodeThreshold90(
+                                    PlayerActivity.this, seriesName, trackUrl);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            handler.postDelayed(this, 15000L);
+        }
+    };
+
+    private String getCanonicalUrl() {
+        if (currentCanonicalUrl != null && !currentCanonicalUrl.isEmpty()) return currentCanonicalUrl;
+        return currentUrl;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -151,6 +196,8 @@ public class PlayerActivity extends AppCompatActivity {
 
         currentTitle = getIntent().getStringExtra("title");
         currentUrl = getIntent().getStringExtra("url");
+        String canonicalExtra = getIntent().getStringExtra("canonical_url");
+        currentCanonicalUrl = (canonicalExtra != null && !canonicalExtra.isEmpty()) ? canonicalExtra : currentUrl;
         currentType = getIntent().getIntExtra("type", 1);
         currentGroup = getIntent().getStringExtra("group");
         currentLogo = getIntent().getStringExtra("logo");
@@ -648,7 +695,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         setContentView(root);
         initPlayer();
-        playUrl(currentTitle, currentUrl, currentLogo, currentGroup);
+        playUrlWithCanonical(currentTitle, currentUrl, currentCanonicalUrl, currentLogo, currentGroup);
 
         if (currentType == 0) {
             AppExecutors.io(() -> {
@@ -662,7 +709,8 @@ public class PlayerActivity extends AppCompatActivity {
             AppExecutors.io(() -> {
                 seriesEpisodes = CatalogDb.get(this).getEpisodes(seriesName);
                 for (int i = 0; i < seriesEpisodes.size(); i++) {
-                    if (currentUrl != null && currentUrl.equals(seriesEpisodes.get(i).url)) { epIndex = i; break; }
+                    String matchUrl = getCanonicalUrl();
+                    if (matchUrl != null && matchUrl.equals(seriesEpisodes.get(i).url)) { epIndex = i; break; }
                 }
                 runOnUiThread(this::updateButtons);
             });
@@ -923,7 +971,7 @@ public class PlayerActivity extends AppCompatActivity {
         String prefix = (next.season > 0 && next.episode > 0) ? String.format("T%02d · E%02d — ", next.season, next.episode) : "";
         Toast.makeText(this, "Próximo: " + prefix + next.name, Toast.LENGTH_SHORT).show();
         String localUri = DownloadManagerHelper.get(this).getCompletedPlayableUri(next.url);
-        playUrl(prefix + next.name, localUri != null ? localUri : next.url, next.logo, next.grp);
+        playUrlWithCanonical(prefix + next.name, localUri != null ? localUri : next.url, next.url, next.logo, next.grp);
     }
 
     private void initPlayer() {
@@ -993,11 +1041,18 @@ public class PlayerActivity extends AppCompatActivity {
                 } else if (state == Player.STATE_ENDED) {
                     pbBuffering.setVisibility(View.GONE);
                     handler.removeCallbacks(bufferingWatchdog);
-                    if (currentType != 0 && currentUrl != null) {
-                        CatalogDb.get(PlayerActivity.this).clearProgress(currentUrl);
-                        if (currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
-                            CatalogDb.Item next = seriesEpisodes.get(epIndex + 1);
-                            CatalogDb.get(PlayerActivity.this).saveProgress(next.url, 6000L, 0L);
+                    String trackUrl = getCanonicalUrl();
+                    if (currentType != 0 && trackUrl != null) {
+                        CatalogDb.get(PlayerActivity.this).clearProgress(trackUrl);
+                        if (currentType == 2 && seriesName != null && !seriesName.trim().isEmpty()) {
+                            if (!trackUrl.equals(smart90TriggeredUrl)) {
+                                smart90TriggeredUrl = trackUrl;
+                                SmartDownloadEngine.onEpisodeThreshold90(PlayerActivity.this, seriesName, trackUrl);
+                            }
+                            if (seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
+                                CatalogDb.Item next = seriesEpisodes.get(epIndex + 1);
+                                CatalogDb.get(PlayerActivity.this).saveProgress(next.url, 6000L, 0L);
+                            }
                         }
                         CloudSyncHelper.pushNowAsync(PlayerActivity.this);
                     }
@@ -1071,8 +1126,15 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void playUrl(String title, String url, String logo, String grp) {
+        playUrlWithCanonical(title, url, url, logo, grp);
+    }
+
+    private void playUrlWithCanonical(String title, String url, String canonicalUrl, String logo, String grp) {
         if (player == null || url == null) return;
-        currentTitle = title; currentUrl = url; currentLogo = logo;
+        currentTitle = title;
+        currentUrl = url;
+        currentCanonicalUrl = (canonicalUrl != null && !canonicalUrl.isEmpty()) ? canonicalUrl : url;
+        currentLogo = logo;
         if (grp != null && !grp.isEmpty()) currentGroup = grp;
         retryCount = 0;
         stalledOrErrored = false;
@@ -1081,10 +1143,11 @@ public class PlayerActivity extends AppCompatActivity {
         tvTitle.setText(title != null ? title : "");
         pbBuffering.setVisibility(View.VISIBLE);
 
+        String trackUrl = getCanonicalUrl();
         if (currentType == 0) {
-            CatalogDb.get(this).recordLiveRecent(url, title, logo, currentGroup);
+            CatalogDb.get(this).recordLiveRecent(trackUrl, title, logo, currentGroup);
             ApiClient.prefs(this).edit()
-                    .putString("last_live_url", url)
+                    .putString("last_live_url", trackUrl)
                     .putString("last_live_title", title != null ? title : "")
                     .putString("last_live_logo", logo != null ? logo : "")
                     .putString("last_live_group", currentGroup != null ? currentGroup : "")
@@ -1097,28 +1160,50 @@ public class PlayerActivity extends AppCompatActivity {
         if (currentType != 0) {
             if (startFromZero) {
                 startFromZero = false;
-                CatalogDb.get(this).clearProgress(url);
+                CatalogDb.get(this).clearProgress(trackUrl);
             } else {
-                long saved = CatalogDb.get(this).getProgress(url);
+                long saved = CatalogDb.get(this).getProgress(trackUrl);
                 if (saved > 10000) player.seekTo(saved);
             }
         }
         player.play();
+        handler.removeCallbacks(smartTick);
+        if (currentType == 2) {
+            handler.postDelayed(smartTick, 15000L);
+        }
     }
 
     private void savePos() {
-        if (player != null && currentType != 0 && currentUrl != null) {
+        String trackUrl = getCanonicalUrl();
+        if (player != null && currentType != 0 && trackUrl != null) {
             long pos = player.getCurrentPosition();
             long dur = player.getDuration();
+            if (currentType == 2 && dur > 60000L && pos > 0L && !trackUrl.startsWith("file://")
+                    && seriesName != null && !seriesName.trim().isEmpty()) {
+                double ratio = (double) pos / (double) dur;
+                int curSeason = 0, curEp = 0;
+                if (seriesEpisodes != null && epIndex >= 0 && epIndex < seriesEpisodes.size()) {
+                    CatalogDb.Item ep = seriesEpisodes.get(epIndex);
+                    if (ep != null) { curSeason = ep.season; curEp = ep.episode; }
+                }
+                if (ratio >= 0.75 && !trackUrl.equals(smart75TriggeredUrl)) {
+                    smart75TriggeredUrl = trackUrl;
+                    SmartDownloadEngine.onEpisodeThreshold75(this, seriesName, trackUrl, curSeason, curEp);
+                }
+                if (ratio >= 0.90 && !trackUrl.equals(smart90TriggeredUrl)) {
+                    smart90TriggeredUrl = trackUrl;
+                    SmartDownloadEngine.onEpisodeThreshold90(this, seriesName, trackUrl);
+                }
+            }
             if (dur > 0 && pos >= (long) (dur * 0.92)) {
-                CatalogDb.get(this).clearProgress(currentUrl);
+                CatalogDb.get(this).clearProgress(trackUrl);
                 if (currentType == 2 && seriesEpisodes != null && epIndex >= 0 && epIndex + 1 < seriesEpisodes.size()) {
                     CatalogDb.Item next = seriesEpisodes.get(epIndex + 1);
                     CatalogDb.get(this).saveProgress(next.url, 6000L, 0L);
                 }
                 CloudSyncHelper.pushNowAsync(this);
             } else if (pos > 5000 && dur > 0) {
-                CatalogDb.get(this).saveProgress(currentUrl, pos, dur);
+                CatalogDb.get(this).saveProgress(trackUrl, pos, dur);
                 CloudSyncHelper.pushNowAsync(this);
             }
         }
@@ -1127,6 +1212,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        handler.removeCallbacks(smartTick);
         savePos();
         if (player != null) player.pause();
     }
