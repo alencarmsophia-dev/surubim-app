@@ -283,7 +283,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
     private void safeSetImageResource(ImageView iv, int resId) {
         if (iv == null || resId == 0) return;
         try {
-            safeSetImageResource(iv, resId);
+            iv.setImageResource(resId);
         } catch (Throwable t) {
             android.util.Log.w("LiveTvHub", "Falha ao carregar drawable " + resId + ": " + t.getMessage());
         }
