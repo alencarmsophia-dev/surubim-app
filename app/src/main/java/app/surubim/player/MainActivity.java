@@ -661,7 +661,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             LinearLayout slot = new LinearLayout(this);
             slot.setOrientation(LinearLayout.VERTICAL);
             slot.setGravity(Gravity.CENTER);
-            slot.setPadding(dp(4), dp(6), dp(4), dp(6));
+            slot.setPadding(dp(4), dp(4), dp(4), dp(4));
             slot.setOnClickListener(v -> {
                 v.animate().cancel();
                 v.setScaleX(0.92f);
@@ -674,8 +674,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             });
 
             ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             iv.setImageResource(dockIcRes[i]);
-            slot.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+            slot.addView(iv, new LinearLayout.LayoutParams(dp(27), dp(27)));
 
             TextView tv = new TextView(this);
             tv.setText(dockTxt[i]);
