@@ -46,6 +46,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -119,6 +120,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile boolean isDestroyedFlag = false;
+    private boolean epgRefreshedOnce = false;
     private float density = 1f;
 
     // Views raiz
@@ -171,32 +173,53 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
     public static void open(Context ctx) {
         if (ctx == null) return;
-        if (ProfileManager.isKidsMode(ctx)) {
-            Toast.makeText(ctx, "Canais ao vivo indisponíveis no Perfil Kids.", Toast.LENGTH_SHORT).show();
-            return;
+        try {
+            if (ProfileManager.isKidsMode(ctx)) {
+                Toast.makeText(ctx, "Canais ao vivo indisponíveis no Perfil Kids.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Intent intent = new Intent(ctx, LiveTvHubActivity.class);
+            if (!(ctx instanceof android.app.Activity)) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
+            ctx.startActivity(intent);
+        } catch (Throwable t) {
+            android.util.Log.e("LiveTvHub", "Erro ao abrir Ao Vivo: " + t.getMessage(), t);
+            try {
+                Toast.makeText(ctx, "Não foi possível abrir os canais ao vivo agora.", Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {}
         }
-        ctx.startActivity(new Intent(ctx, LiveTvHubActivity.class));
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (ProfileManager.isKidsMode(this)) {
-            finish();
-            return;
-        }
-        density = getResources().getDisplayMetrics().density;
-        configureOledWindow();
-        buildRootUi();
-        loadLiveCatalogAsync();
-        EpgHelper.ensureLoaded(() -> {
-            if (isDestroyedFlag) return;
-            mainHandler.post(() -> {
-                if (!isDestroyedFlag && !allGrouped.isEmpty()) {
-                    rebuildHeroAndRails();
-                }
+        try {
+            if (ProfileManager.isKidsMode(this)) {
+                finish();
+                return;
+            }
+            density = getResources().getDisplayMetrics().density;
+            if (density <= 0f) density = 1f;
+            buildRootUi();
+            configureOledWindow();
+            loadLiveCatalogAsync();
+            EpgHelper.ensureLoaded(() -> {
+                if (isDestroyedFlag) return;
+                mainHandler.post(() -> {
+                    if (!isDestroyedFlag && !isFinishing() && !allGrouped.isEmpty() && !epgRefreshedOnce) {
+                        epgRefreshedOnce = true;
+                        safeRebuildHeroAndRails();
+                    }
+                });
             });
-        });
+        } catch (Throwable t) {
+            android.util.Log.e("LiveTvHub", "Falha em onCreate: " + t.getMessage(), t);
+            try {
+                Toast.makeText(this, "Erro ao carregar Ao Vivo. Tente novamente.", Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {}
+            finish();
+        }
     }
 
     @Override
@@ -239,16 +262,30 @@ public class LiveTvHubActivity extends AppCompatActivity {
     }
 
     private void configureOledWindow() {
-        Window w = getWindow();
-        if (w == null) return;
-        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        w.setStatusBarColor(C_BG);
-        w.setNavigationBarColor(C_BG);
-        WindowCompat.setDecorFitsSystemWindows(w, true);
-        WindowInsetsControllerCompat ctrl = WindowCompat.getInsetsController(w, w.getDecorView());
-        if (ctrl != null) {
-            ctrl.setAppearanceLightStatusBars(false);
-            ctrl.setAppearanceLightNavigationBars(false);
+        try {
+            Window w = getWindow();
+            if (w == null) return;
+            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(C_BG);
+            w.setNavigationBarColor(C_BG);
+            WindowCompat.setDecorFitsSystemWindows(w, true);
+            View decor = w.getDecorView();
+            if (decor != null) {
+                WindowInsetsControllerCompat ctrl = WindowCompat.getInsetsController(w, decor);
+                if (ctrl != null) {
+                    ctrl.setAppearanceLightStatusBars(false);
+                    ctrl.setAppearanceLightNavigationBars(false);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void safeSetImageResource(ImageView iv, int resId) {
+        if (iv == null || resId == 0) return;
+        try {
+            safeSetImageResource(iv, resId);
+        } catch (Throwable t) {
+            android.util.Log.w("LiveTvHub", "Falha ao carregar drawable " + resId + ": " + t.getMessage());
         }
     }
 
@@ -346,7 +383,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
         ImageView backBtn = new ImageView(this);
-        backBtn.setImageResource(R.drawable.ic_back);
+        safeSetImageResource(backBtn, R.drawable.ic_back);
         backBtn.setColorFilter(C_WHITE, PorterDuff.Mode.SRC_IN);
         backBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
         backBtn.setBackground(rippleCard(Color.TRANSPARENT, 20, 0, 0));
@@ -379,7 +416,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         searchTrigger.setOnClickListener(v -> openSearchOverlay());
 
         ImageView icS = new ImageView(this);
-        icS.setImageResource(R.drawable.ic_search);
+        safeSetImageResource(icS, R.drawable.ic_search);
         icS.setColorFilter(C_WHITE, PorterDuff.Mode.SRC_IN);
         icS.setLayoutParams(new LinearLayout.LayoutParams(dp(16), dp(16)));
         searchTrigger.addView(icS);
@@ -421,7 +458,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         bar.setPadding(dp(12), dp(10), dp(14), dp(10));
 
         ImageView back = new ImageView(this);
-        back.setImageResource(R.drawable.ic_back);
+        safeSetImageResource(back, R.drawable.ic_back);
         back.setColorFilter(C_WHITE, PorterDuff.Mode.SRC_IN);
         back.setPadding(dp(8), dp(8), dp(8), dp(8));
         back.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
@@ -517,14 +554,14 @@ public class LiveTvHubActivity extends AppCompatActivity {
         // Camada traseira + frontal para crossfade suave real (sem travar nem piscar)
         heroBgBack = new ImageView(this);
         heroBgBack.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        heroBgBack.setImageResource(R.drawable.art_real_bbb_piscina);
+        safeSetImageResource(heroBgBack, R.drawable.art_real_bbb_piscina);
         heroBgBack.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         heroContainer.addView(heroBgBack);
 
         heroBgFront = new ImageView(this);
         heroBgFront.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        heroBgFront.setImageResource(R.drawable.art_real_bbb_piscina);
+        safeSetImageResource(heroBgFront, R.drawable.art_real_bbb_piscina);
         heroBgFront.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         heroContainer.addView(heroBgFront);
@@ -665,49 +702,71 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
     private void loadLiveCatalogAsync() {
         AppExecutors.io(() -> {
-            CatalogDb db = CatalogDb.get(getApplicationContext());
-            List<CatalogDb.Item> rawLive = db.queryPage(0, null, 2000, 0);
-            List<CatalogDb.Item> safeLive = new ArrayList<>();
-            for (CatalogDb.Item it : rawLive) {
-                if (it == null) continue;
-                if (AdultContentFilter.isAdultItem(it)) continue;
-                safeLive.add(it);
-            }
-            List<ChannelGrouper.GroupedChannel> grouped = ChannelGrouper.group(safeLive);
-            List<CatalogDb.CategoryCount> cats = db.getLiveCategoryCounts();
-            List<CatalogDb.CategoryCount> safeCats = new ArrayList<>();
-            for (CatalogDb.CategoryCount cc : cats) {
-                if (cc == null || TextUtils.isEmpty(cc.name)) continue;
-                if (AdultContentFilter.isAdultGroup(cc.name)) continue;
-                safeCats.add(cc);
-            }
+            try {
+                CatalogDb db = CatalogDb.get(getApplicationContext());
+                List<CatalogDb.Item> rawLive = (db != null) ? db.queryPage(0, null, 2000, 0) : null;
+                List<CatalogDb.Item> safeLive = new ArrayList<>();
+                if (rawLive != null) {
+                    for (CatalogDb.Item it : rawLive) {
+                        if (it == null) continue;
+                        if (AdultContentFilter.isAdultItem(it)) continue;
+                        safeLive.add(it);
+                    }
+                }
+                List<ChannelGrouper.GroupedChannel> grouped = ChannelGrouper.group(safeLive);
+                if (grouped == null) grouped = new ArrayList<>();
 
-            List<CatalogDb.Item> recents = new ArrayList<>();
-            for (CatalogDb.Item it : db.getLiveRecent(10)) {
-                if (it != null && !AdultContentFilter.isAdultItem(it)) recents.add(it);
+                List<CatalogDb.CategoryCount> cats = (db != null) ? db.getLiveCategoryCounts() : null;
+                List<CatalogDb.CategoryCount> safeCats = new ArrayList<>();
+                if (cats != null) {
+                    for (CatalogDb.CategoryCount cc : cats) {
+                        if (cc == null || TextUtils.isEmpty(cc.name)) continue;
+                        if (AdultContentFilter.isAdultGroup(cc.name)) continue;
+                        safeCats.add(cc);
+                    }
+                }
+
+                List<CatalogDb.Item> recents = new ArrayList<>();
+                List<CatalogDb.Item> rawRecents = (db != null) ? db.getLiveRecent(10) : null;
+                if (rawRecents != null) {
+                    for (CatalogDb.Item it : rawRecents) {
+                        if (it != null && !AdultContentFilter.isAdultItem(it)) recents.add(it);
+                    }
+                }
+                List<CatalogDb.Item> favs = new ArrayList<>();
+                List<CatalogDb.Item> rawFavs = (db != null) ? db.getFavoritesByType(0) : null;
+                if (rawFavs != null) {
+                    for (CatalogDb.Item it : rawFavs) {
+                        if (it != null && !AdultContentFilter.isAdultItem(it)) favs.add(it);
+                    }
+                }
+
+                List<ChannelGrouper.GroupedChannel> bbbFound = findRealBbbChannels(grouped);
+                Map<String, List<ChannelGrouper.GroupedChannel>> map = categorizeAndDedupe(grouped);
+
+                final List<ChannelGrouper.GroupedChannel> finalGrouped = grouped;
+                mainHandler.post(() -> {
+                    if (isDestroyedFlag || isFinishing()) return;
+                    allGrouped = finalGrouped;
+                    rawCategories = safeCats;
+                    recentItems = recents;
+                    favItems = favs;
+                    realBbbChannels = bbbFound;
+                    buckets.clear();
+                    buckets.putAll(map);
+
+                    if (loadingSpinner != null) loadingSpinner.setVisibility(View.GONE);
+                    safeRebuildHeroAndRails();
+                    startHeroTicker();
+                });
+            } catch (Throwable t) {
+                android.util.Log.e("LiveTvHub", "Falha ao carregar catálogo ao vivo: " + t.getMessage(), t);
+                mainHandler.post(() -> {
+                    if (isDestroyedFlag || isFinishing()) return;
+                    if (loadingSpinner != null) loadingSpinner.setVisibility(View.GONE);
+                    safeRebuildHeroAndRails();
+                });
             }
-            List<CatalogDb.Item> favs = new ArrayList<>();
-            for (CatalogDb.Item it : db.getFavoritesByType(0)) {
-                if (it != null && !AdultContentFilter.isAdultItem(it)) favs.add(it);
-            }
-
-            List<ChannelGrouper.GroupedChannel> bbbFound = findRealBbbChannels(grouped);
-            Map<String, List<ChannelGrouper.GroupedChannel>> map = categorizeAndDedupe(grouped);
-
-            mainHandler.post(() -> {
-                if (isDestroyedFlag) return;
-                allGrouped = grouped;
-                rawCategories = safeCats;
-                recentItems = recents;
-                favItems = favs;
-                realBbbChannels = bbbFound;
-                buckets.clear();
-                buckets.putAll(map);
-
-                if (loadingSpinner != null) loadingSpinner.setVisibility(View.GONE);
-                rebuildHeroAndRails();
-                startHeroTicker();
-            });
         });
     }
 
@@ -857,12 +916,27 @@ public class LiveTvHubActivity extends AppCompatActivity {
             }
         }
 
-        // Ordena as demais categorias por relevância + EPG ativo
+        // Pré-calcula scores em snapshot estável antes do TimSort (evita IllegalArgumentException se EPG carregar no meio)
+        Map<ChannelGrouper.GroupedChannel, Integer> scoreSnapshot = new HashMap<>();
+        for (Map.Entry<String, List<ChannelGrouper.GroupedChannel>> e : map.entrySet()) {
+            if (!"aberta".equals(e.getKey())) {
+                for (ChannelGrouper.GroupedChannel gc : e.getValue()) {
+                    if (gc != null) scoreSnapshot.put(gc, scoreChannel(gc));
+                }
+            }
+        }
         Comparator<ChannelGrouper.GroupedChannel> rankSort = (a, b) -> {
-            int sa = scoreChannel(a);
-            int sb = scoreChannel(b);
+            if (a == b) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
+            Integer saObj = scoreSnapshot.get(a);
+            Integer sbObj = scoreSnapshot.get(b);
+            int sa = (saObj != null) ? saObj : 0;
+            int sb = (sbObj != null) ? sbObj : 0;
             if (sb != sa) return Integer.compare(sb, sa);
-            return a.displayName.compareToIgnoreCase(b.displayName);
+            String na = (a.displayName != null) ? a.displayName : "";
+            String nb = (b.displayName != null) ? b.displayName : "";
+            return na.compareToIgnoreCase(nb);
         };
         for (Map.Entry<String, List<ChannelGrouper.GroupedChannel>> e : map.entrySet()) {
             if (!"aberta".equals(e.getKey())) {
@@ -887,6 +961,14 @@ public class LiveTvHubActivity extends AppCompatActivity {
     // =========================================================================
     // HERO & FILEIRAS CURADAS
     // =========================================================================
+
+    private void safeRebuildHeroAndRails() {
+        try {
+            rebuildHeroAndRails();
+        } catch (Throwable t) {
+            android.util.Log.e("LiveTvHub", "Falha ao montar trilhos Ao Vivo: " + t.getMessage(), t);
+        }
+    }
 
     private void rebuildHeroAndRails() {
         buildHeroSlidesData();
@@ -952,10 +1034,10 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         // Crossfade suave real entre a foto anterior e a nova
         if (animate && currentHeroRes != s.photoRes) {
-            heroBgBack.setImageResource(currentHeroRes != 0 ? currentHeroRes : s.photoRes);
+            safeSetImageResource(heroBgBack, currentHeroRes != 0 ? currentHeroRes : s.photoRes);
             heroBgFront.animate().cancel();
             heroBgFront.setAlpha(0f);
-            heroBgFront.setImageResource(s.photoRes);
+            safeSetImageResource(heroBgFront, s.photoRes);
             heroBgFront.animate().alpha(1f).setDuration(460)
                     .setInterpolator(new DecelerateInterpolator()).start();
 
@@ -965,9 +1047,9 @@ public class LiveTvHubActivity extends AppCompatActivity {
             heroTextBlock.animate().alpha(1f).translationY(0f).setDuration(360)
                     .setInterpolator(new DecelerateInterpolator()).start();
         } else {
-            heroBgBack.setImageResource(s.photoRes);
+            safeSetImageResource(heroBgBack, s.photoRes);
             heroBgFront.setAlpha(1f);
-            heroBgFront.setImageResource(s.photoRes);
+            safeSetImageResource(heroBgFront, s.photoRes);
         }
         currentHeroRes = s.photoRes;
 
@@ -1245,7 +1327,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
             card.setLayoutParams(clp);
 
             ImageView iv = new ImageView(this);
-            iv.setImageResource(cam.photoRes);
+            safeSetImageResource(iv, cam.photoRes);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             iv.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1274,7 +1356,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
             if (realCam == null) {
                 ImageView lock = new ImageView(this);
-                lock.setImageResource(R.drawable.ic_lock_minimal);
+                safeSetImageResource(lock, R.drawable.ic_lock_minimal);
                 lock.setColorFilter(C_GOLD, PorterDuff.Mode.SRC_IN);
                 LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(11), dp(11));
                 llp.rightMargin = dp(4);
@@ -1618,17 +1700,19 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
             final String reqUrl = logoUrl.trim();
             iv.setTag(reqUrl);
-            ImageLoader.get(this).loadHeroWithCallback(reqUrl, bmp -> {
-                if (isDestroyedFlag) return;
-                if (bmp != null && !bmp.isRecycled() && reqUrl.equals(iv.getTag())) {
-                    iv.setImageBitmap(bmp);
-                    iv.setAlpha(0f);
-                    iv.setVisibility(View.VISIBLE);
-                    iv.animate().alpha(1f).setDuration(180).start();
-                    brandTv.setVisibility(View.GONE);
-                    // Fundo neutro suave para logos PNG/JPG
-                    box.setBackground(roundBg(Color.parseColor("#1A1D26"), 10, Color.parseColor("#22FFFFFF"), 1));
-                }
+            ImageLoader.get(this).loadLogoWithCallback(reqUrl, bmp -> {
+                if (isDestroyedFlag || isFinishing()) return;
+                try {
+                    if (bmp != null && !bmp.isRecycled() && reqUrl.equals(iv.getTag())) {
+                        iv.setImageBitmap(bmp);
+                        iv.setAlpha(0f);
+                        iv.setVisibility(View.VISIBLE);
+                        iv.animate().alpha(1f).setDuration(180).start();
+                        brandTv.setVisibility(View.GONE);
+                        // Fundo neutro suave para logos PNG/JPG
+                        box.setBackground(roundBg(Color.parseColor("#1A1D26"), 10, Color.parseColor("#22FFFFFF"), 1));
+                    }
+                } catch (Throwable ignored) {}
             });
         }
         return box;
@@ -1658,7 +1742,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
                 Color.parseColor("#1B4332"), Color.parseColor("#5C1922"),
                 Color.parseColor("#4A2511")
         };
-        return palette[Math.abs(n.hashCode()) % palette.length];
+        return palette[(n.hashCode() & 0x7fffffff) % palette.length];
     }
 
     private static String shortBrandMark(String raw) {
@@ -1745,11 +1829,20 @@ public class LiveTvHubActivity extends AppCompatActivity {
             if (matches.size() >= 80) break;
         }
 
+        Map<ChannelGrouper.GroupedChannel, Integer> searchScores = new HashMap<>();
+        for (ChannelGrouper.GroupedChannel gc : matches) {
+            if (gc != null) searchScores.put(gc, scoreChannel(gc));
+        }
         Collections.sort(matches, (a, b) -> {
+            if (a == b) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
             boolean as = norm(a.displayName).startsWith(q);
             boolean bs = norm(b.displayName).startsWith(q);
             if (as != bs) return as ? -1 : 1;
-            return Integer.compare(scoreChannel(b), scoreChannel(a));
+            Integer saObj = searchScores.get(a);
+            Integer sbObj = searchScores.get(b);
+            return Integer.compare(sbObj != null ? sbObj : 0, saObj != null ? saObj : 0);
         });
 
         addSearchSectionTitle(matches.isEmpty()
@@ -1905,7 +1998,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
         banner.setLayoutParams(bLp);
 
         ImageView art = new ImageView(this);
-        art.setImageResource(cam != null ? cam.photoRes : R.drawable.art_real_bbb_piscina);
+        safeSetImageResource(art, cam != null ? cam.photoRes : R.drawable.art_real_bbb_piscina);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1975,6 +2068,10 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         dlg.setContentView(sheet);
         dlg.show();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+        }
     }
 
     private void showCategorySheet(String title, List<ChannelGrouper.GroupedChannel> list) {
@@ -2058,6 +2155,10 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         dlg.setContentView(sheet);
         dlg.show();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().heightPixels * 0.82f));
+            w.setGravity(Gravity.BOTTOM);
+        }
     }
 
     private void showRawCategoriesSheet() {
@@ -2146,6 +2247,10 @@ public class LiveTvHubActivity extends AppCompatActivity {
 
         dlg.setContentView(sheet);
         dlg.show();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().heightPixels * 0.78f));
+            w.setGravity(Gravity.BOTTOM);
+        }
     }
 
     // =========================================================================
