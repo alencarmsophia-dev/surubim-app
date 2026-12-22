@@ -64,6 +64,13 @@ public class SettingsActivity extends AppCompatActivity {
     private boolean updatingSwitches = false;
     private LinearLayout hubProfilesRow;
     private ProfilePickerHelper.AvatarCrestView accountHeroAvatar;
+    private java.io.File pendingUpdateApk;
+    private java.util.concurrent.atomic.AtomicBoolean updateCancelFlag;
+    private boolean updateDownloading = false;
+    private TextView tvUpdStatus, tvUpdSub, tvUpdProgress, btnUpdAction;
+    private android.widget.ProgressBar pbUpdBar;
+    private String updRemoteName = "", updApkUrl = "", updNotes = "";
+    private int updRemoteCode = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,11 +81,13 @@ public class SettingsActivity extends AppCompatActivity {
         if ("account".equals(m)) mode = "account";
         else if ("settings".equals(m)) mode = "settings";
         else if ("activate_tv".equals(m)) mode = "activate_tv";
+        else if ("update".equals(m)) mode = "update";
         else mode = "hub";
 
         if ("hub".equals(mode)) buildHubUi();
         else if ("account".equals(mode)) buildAccountUi();
         else if ("activate_tv".equals(mode)) buildActivateTvUi();
+        else if ("update".equals(mode)) buildUpdateUi();
         else buildSettingsUi();
     }
 
@@ -92,7 +101,16 @@ public class SettingsActivity extends AppCompatActivity {
             if (ap != null) accountHeroAvatar.update(ap.color, ap.name, ap.avatar);
         } else if ("settings".equals(mode)) {
             refreshSettingsValues();
+        } else if ("update".equals(mode) && pendingUpdateApk != null && pendingUpdateApk.exists() && !updateDownloading) {
+            if (tvUpdStatus != null) tvUpdStatus.setText("Pronto para instalar");
+            if (btnUpdAction != null) btnUpdAction.setText("Instalar agora");
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (updateCancelFlag != null) updateCancelFlag.set(true);
+        super.onDestroy();
     }
 
     @Override
@@ -499,7 +517,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         col.addView(makeSec("SISTEMA E ARMAZENAMENTO"));
         addHairlineDivider(col, 0);
-        valUpdate = addNativeNavRow(col, "Atualizar aplicativo", "v" + getAppVersionName(), false, v -> checkAppUpdateNow());
+        valUpdate = addNativeNavRow(col, "Atualizar aplicativo", "v" + getAppVersionName(), false, v -> openSubScreen("update"));
         addHairlineDivider(col, 22);
         addNativeNavRow(col, "Sincronizar catálogo", "Wi-Fi", false, v ->
                 CatalogSyncManager.startForegroundWifiSync(this, true));
@@ -1036,50 +1054,270 @@ public class SettingsActivity extends AppCompatActivity {
         });
     }
 
-    private void checkAppUpdateNow() {
-        if (valUpdate != null) valUpdate.setText("Verificando...");
-        AppExecutors.io(() -> {
-            HttpURLConnection c = null;
-            try {
-                c = (HttpURLConnection) new URL(ApiClient.SITE + "/app-version.json?t=" + System.currentTimeMillis()).openConnection();
-                c.setConnectTimeout(7000);
-                c.setReadTimeout(7000);
-                if (c.getResponseCode() != 200) throw new Exception("Servidor indisponível");
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line; while ((line = br.readLine()) != null) sb.append(line);
+    public static void openUpdateScreen(Activity act, String remoteName, int remoteCode, String apkUrl, String notes) {
+        if (act == null || act.isFinishing()) return;
+        Intent i = new Intent(act, SettingsActivity.class);
+        i.putExtra("mode", "update");
+        if (remoteName != null) i.putExtra("upd_remote_name", remoteName);
+        i.putExtra("upd_remote_code", remoteCode);
+        if (apkUrl != null) i.putExtra("upd_apk_url", apkUrl);
+        if (notes != null) i.putExtra("upd_notes", notes);
+        act.startActivity(i);
+        act.overridePendingTransition(R.anim.cinema_fade_in, R.anim.cinema_fade_out);
+    }
+
+    private void buildUpdateUi() {
+        LinearLayout root = createOledRoot();
+        root.addView(buildHeader("Atualização do aplicativo"));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding(dp(22), dp(24), dp(22), dp(36));
+        sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Card Cinema OLED principal
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(22), dp(26), dp(22), dp(24));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#11131A"));
+        cardBg.setCornerRadius(dp(18));
+        cardBg.setStroke(dp(1), Color.parseColor("#33E5B853"));
+        card.setBackground(cardBg);
+
+        FrameLayout iconWrap = new FrameLayout(this);
+        GradientDrawable icBg = new GradientDrawable();
+        icBg.setShape(GradientDrawable.OVAL);
+        icBg.setColor(Color.parseColor("#241F14"));
+        icBg.setStroke(dp(1), Color.parseColor("#55E5B853"));
+        iconWrap.setBackground(icBg);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(R.drawable.ic_download);
+        iv.setColorFilter(Color.parseColor("#E5B853"), android.graphics.PorterDuff.Mode.SRC_IN);
+        iconWrap.addView(iv, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        card.addView(iconWrap, new LinearLayout.LayoutParams(dp(58), dp(58)));
+
+        tvUpdStatus = new TextView(this);
+        tvUpdStatus.setText("Verificando atualizações...");
+        tvUpdStatus.setTextColor(Color.WHITE);
+        tvUpdStatus.setTextSize(20f);
+        tvUpdStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvUpdStatus.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = dp(16);
+        card.addView(tvUpdStatus, stLp);
+
+        tvUpdSub = new TextView(this);
+        tvUpdSub.setText("Versão instalada: v" + getAppVersionName());
+        tvUpdSub.setTextColor(Color.parseColor("#9BA2B0"));
+        tvUpdSub.setTextSize(14f);
+        tvUpdSub.setGravity(Gravity.CENTER);
+        tvUpdSub.setLineSpacing(dp(4), 1f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(8);
+        card.addView(tvUpdSub, subLp);
+
+        pbUpdBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pbUpdBar.setMax(100);
+        pbUpdBar.setProgress(0);
+        pbUpdBar.getProgressDrawable().setColorFilter(
+                Color.parseColor("#E5B853"), android.graphics.PorterDuff.Mode.SRC_IN);
+        pbUpdBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        pbLp.topMargin = dp(20);
+        card.addView(pbUpdBar, pbLp);
+
+        tvUpdProgress = new TextView(this);
+        tvUpdProgress.setTextColor(Color.parseColor("#E5B853"));
+        tvUpdProgress.setTextSize(12.5f);
+        tvUpdProgress.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvUpdProgress.setGravity(Gravity.CENTER);
+        tvUpdProgress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.topMargin = dp(8);
+        card.addView(tvUpdProgress, prLp);
+
+        btnUpdAction = new TextView(this);
+        btnUpdAction.setText("Verificando...");
+        btnUpdAction.setTextColor(Color.parseColor("#0A0C12"));
+        btnUpdAction.setTextSize(15f);
+        btnUpdAction.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnUpdAction.setGravity(Gravity.CENTER);
+        btnUpdAction.setPadding(dp(20), dp(14), dp(20), dp(14));
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(Color.parseColor("#E5B853"));
+        btnBg.setCornerRadius(dp(12));
+        btnUpdAction.setBackground(btnBg);
+        btnUpdAction.setEnabled(false);
+        btnUpdAction.setAlpha(0.55f);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.topMargin = dp(24);
+        card.addView(btnUpdAction, bLp);
+
+        col.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView foot = new TextView(this);
+        foot.setText("O download e a instalação acontecem diretamente dentro do aplicativo SURUBIM, sem precisar abrir o navegador.");
+        foot.setTextColor(Color.parseColor("#6B7280"));
+        foot.setTextSize(12.5f);
+        foot.setGravity(Gravity.CENTER);
+        foot.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fLp.topMargin = dp(18);
+        col.addView(foot, fLp);
+
+        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+
+        updRemoteName = getIntent().getStringExtra("upd_remote_name");
+        updRemoteCode = getIntent().getIntExtra("upd_remote_code", 0);
+        updApkUrl = getIntent().getStringExtra("upd_apk_url");
+        updNotes = getIntent().getStringExtra("upd_notes");
+
+        long localCode = MobileAppUpdater.installedVersionCode(this);
+        if (updRemoteCode > localCode && updApkUrl != null && !updApkUrl.isEmpty()) {
+            renderUpdateReadyState(updRemoteName, updApkUrl, updNotes);
+        } else {
+            runUpdateCheckInScreen();
+        }
+    }
+
+    private void runUpdateCheckInScreen() {
+        if (updateDownloading) return;
+        pendingUpdateApk = null;
+        tvUpdStatus.setText("Verificando atualizações...");
+        tvUpdSub.setText("Versão instalada: v" + getAppVersionName());
+        pbUpdBar.setVisibility(View.GONE);
+        tvUpdProgress.setVisibility(View.GONE);
+        btnUpdAction.setText("Verificando...");
+        btnUpdAction.setEnabled(false);
+        btnUpdAction.setAlpha(0.55f);
+
+        MobileAppUpdater.checkForUpdateAsync(this, (info, err) -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (err != null || info == null) {
+                tvUpdStatus.setText("Não foi possível verificar");
+                tvUpdSub.setText("Verifique sua conexão com a internet e tente novamente.");
+                btnUpdAction.setText("Tentar novamente");
+                btnUpdAction.setEnabled(true);
+                btnUpdAction.setAlpha(1f);
+                btnUpdAction.setOnClickListener(v -> runUpdateCheckInScreen());
+                return;
+            }
+            if (info.hasUpdate) {
+                updRemoteName = info.remoteName;
+                updRemoteCode = info.remoteCode;
+                updApkUrl = info.apkUrl;
+                updNotes = info.notes;
+                renderUpdateReadyState(info.remoteName, info.apkUrl, info.notes);
+            } else {
+                tvUpdStatus.setText("Aplicativo atualizado");
+                tvUpdSub.setText("Você já está usando a versão mais recente (v" + info.localName + ").");
+                btnUpdAction.setText("Verificar novamente");
+                btnUpdAction.setEnabled(true);
+                btnUpdAction.setAlpha(1f);
+                btnUpdAction.setOnClickListener(v -> runUpdateCheckInScreen());
+            }
+        });
+    }
+
+    private void renderUpdateReadyState(String remoteName, final String apkUrl, String notes) {
+        String verTag = (remoteName != null && !remoteName.isEmpty())
+                ? (remoteName.startsWith("v") ? remoteName : ("v" + remoteName))
+                : "Nova versão";
+        tvUpdStatus.setText("Nova versão " + verTag + " disponível");
+        StringBuilder desc = new StringBuilder();
+        desc.append("Instalada: v").append(getAppVersionName()).append("  →  Nova: ").append(verTag);
+        if (notes != null && !notes.trim().isEmpty()) {
+            desc.append("\n\n").append(notes.trim());
+        } else {
+            desc.append("\n\nToque no botão abaixo para confirmar, baixar e instalar direto pelo app.");
+        }
+        tvUpdSub.setText(desc.toString());
+        pbUpdBar.setVisibility(View.GONE);
+        tvUpdProgress.setVisibility(View.GONE);
+        btnUpdAction.setText("Baixar e instalar");
+        btnUpdAction.setEnabled(true);
+        btnUpdAction.setAlpha(1f);
+        btnUpdAction.setOnClickListener(v -> {
+            if (pendingUpdateApk != null && pendingUpdateApk.exists()) {
+                MobileAppUpdater.installApk(SettingsActivity.this, pendingUpdateApk);
+            } else {
+                startInAppDownload(apkUrl);
+            }
+        });
+    }
+
+    private void startInAppDownload(final String apkUrl) {
+        if (updateDownloading) return;
+        updateDownloading = true;
+        pendingUpdateApk = null;
+        updateCancelFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        tvUpdStatus.setText("Baixando atualização...");
+        pbUpdBar.setIndeterminate(true);
+        pbUpdBar.setVisibility(View.VISIBLE);
+        tvUpdProgress.setText("Conectando ao servidor...");
+        tvUpdProgress.setVisibility(View.VISIBLE);
+        btnUpdAction.setText("Cancelar download");
+        btnUpdAction.setEnabled(true);
+        btnUpdAction.setAlpha(1f);
+        btnUpdAction.setOnClickListener(v -> {
+            if (updateCancelFlag != null) updateCancelFlag.set(true);
+        });
+
+        MobileAppUpdater.downloadApkAsync(this, apkUrl, updateCancelFlag, new MobileAppUpdater.DownloadCallback() {
+            @Override
+            public void onProgress(int percent, long downloadedBytes, long totalBytes) {
+                if (isFinishing() || isDestroyed()) return;
+                if (percent >= 0) {
+                    pbUpdBar.setIndeterminate(false);
+                    pbUpdBar.setProgress(percent);
+                    tvUpdProgress.setText(percent + "%  ·  " + MobileAppUpdater.fmtMb(downloadedBytes)
+                            + " / " + MobileAppUpdater.fmtMb(totalBytes));
+                } else {
+                    pbUpdBar.setIndeterminate(true);
+                    tvUpdProgress.setText("Baixado: " + MobileAppUpdater.fmtMb(downloadedBytes));
                 }
-                JSONObject j = new JSONObject(sb.toString());
-                int remoteCode = j.optInt("versionCode", 0);
-                String remoteName = j.optString("versionName", "");
-                String apkUrl = j.optString("apkUrl", ApiClient.SITE + "/Surubim.apk");
-                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-                long localCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
-                String localName = pi.versionName;
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (valUpdate != null) valUpdate.setText("v" + localName);
-                    if (remoteCode > localCode && !apkUrl.isEmpty()) {
-                        ProfileSheetHelper.showNativeActionSheet(
-                                this,
-                                "Nova versão disponível",
-                                "A versão v" + remoteName + " está disponível (você está na v" + localName + "). Deseja baixar agora?",
-                                "Baixar atualização",
-                                false,
-                                () -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
-                        );
-                    } else {
-                        Toast.makeText(this, "Você já está na versão mais recente (v" + localName + ")", Toast.LENGTH_LONG).show();
-                    }
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (valUpdate != null) valUpdate.setText("v" + getAppVersionName());
-                    Toast.makeText(this, "Não foi possível verificar atualizações agora.", Toast.LENGTH_SHORT).show();
-                });
-            } finally {
-                if (c != null) c.disconnect();
+            }
+
+            @Override
+            public void onSuccess(java.io.File apkFile) {
+                updateDownloading = false;
+                if (isFinishing() || isDestroyed()) return;
+                pendingUpdateApk = apkFile;
+                pbUpdBar.setIndeterminate(false);
+                pbUpdBar.setProgress(100);
+                tvUpdStatus.setText("Download concluído");
+                tvUpdProgress.setText("100%  ·  " + MobileAppUpdater.fmtMb(apkFile.length()));
+                btnUpdAction.setText("Instalar agora");
+                btnUpdAction.setOnClickListener(v -> MobileAppUpdater.installApk(SettingsActivity.this, pendingUpdateApk));
+                MobileAppUpdater.installApk(SettingsActivity.this, apkFile);
+            }
+
+            @Override
+            public void onError(String errorMsg, boolean cancelled) {
+                updateDownloading = false;
+                if (isFinishing() || isDestroyed()) return;
+                pbUpdBar.setVisibility(View.GONE);
+                tvUpdProgress.setVisibility(View.GONE);
+                tvUpdStatus.setText(cancelled ? "Download cancelado" : "Erro no download");
+                if (!cancelled) {
+                    Toast.makeText(SettingsActivity.this, errorMsg, Toast.LENGTH_LONG).show();
+                }
+                btnUpdAction.setText("Baixar e instalar");
+                btnUpdAction.setOnClickListener(v -> startInAppDownload(apkUrl));
             }
         });
     }

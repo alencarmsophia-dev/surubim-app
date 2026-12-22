@@ -4431,6 +4431,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 int remoteCode = j.optInt("versionCode", 0);
                 String remoteName = j.optString("versionName", "");
                 String apkUrl = j.optString("apkUrl", ApiClient.SITE + "/Surubim.apk").trim();
+                String notes = j.optString("notes", j.optString("changelog", "")).trim();
                 if (!isTrustedUpdateUrl(apkUrl)) return;
                 PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                 long localCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
@@ -4452,11 +4453,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                         homeUpdateCard.setOnClickListener(v -> {
                             v.animate().alpha(0.65f).setDuration(80).withEndAction(() -> {
                                 v.animate().alpha(1f).setDuration(140).start();
-                                try {
-                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
-                                } catch (ActivityNotFoundException e) {
-                                    Toast.makeText(MainActivity.this, "Nenhum navegador disponível para abrir o link", Toast.LENGTH_SHORT).show();
-                                } catch (Exception ignored) {}
+                                SettingsActivity.openUpdateScreen(MainActivity.this, remoteName, remoteCode, apkUrl, notes);
                             }).start();
                         });
                     });
