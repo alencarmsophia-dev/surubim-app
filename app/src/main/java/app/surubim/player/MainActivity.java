@@ -444,6 +444,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        UiScale.applyTabletOrientation(this);
         getWindow().setFormat(PixelFormat.RGBA_8888);
         enableEdgeToEdge();
         savePendingPairDeepLink(getIntent());
@@ -705,10 +706,13 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             floatingDock.addView(slot, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
 
+        int dockW = UiScale.maxDockWidthPx(this);
         FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(64), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        dockLp.leftMargin = dp(20);
-        dockLp.rightMargin = dp(20);
+                dockW, dp(64), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        if (!UiScale.isTablet(this)) {
+            dockLp.leftMargin = dp(20);
+            dockLp.rightMargin = dp(20);
+        }
         dockLp.bottomMargin = dp(14) + cachedBottomInset;
         outer.addView(floatingDock, dockLp);
 
@@ -1476,7 +1480,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         TextView hdr = new TextView(this);
         hdr.setText(title);
         hdr.setTextColor(Color.WHITE);
-        hdr.setTextSize(17);
+        hdr.setTextSize(UiScale.ssp(this, 17));
         hdr.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         hdr.setPadding(dp(16), dp(18), dp(16), dp(10));
         homeRailsBox.addView(hdr);
@@ -1494,7 +1498,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             rv.setPadding(dp(12), 0, dp(12), dp(4));
             rv.setAdapter(new RailAdapter(items, false));
             homeRailsBox.addView(rv, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, UiScale.sdp(this, 186)));
         }
     }
 
@@ -1761,7 +1765,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         liveCatHubWrap.addView(liveSportsHeroBanner, shblp);
 
         rvLiveCats = new RecyclerView(this);
-        rvLiveCats.setLayoutManager(new GridLayoutManager(this, 2));
+        rvLiveCats.setLayoutManager(new GridLayoutManager(this, UiScale.liveGridSpan(this)));
         rvLiveCats.setPadding(dp(12), dp(2), dp(12), dp(16));
         rvLiveCats.setClipToPadding(false);
         liveCatAdapter = new LiveCategoryAdapter();
@@ -2743,7 +2747,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             return false;
         });
 
-        LinearLayout.LayoutParams heroCardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(486));
+        LinearLayout.LayoutParams heroCardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiScale.heroHeightPx(this, 486));
         heroCardLp.setMargins(dp(16), dp(6), dp(16), dp(8));
         col.addView(hero, heroCardLp);
 
@@ -3093,7 +3097,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         TextView hdr = new TextView(this);
         hdr.setText(title);
         hdr.setTextColor(Color.WHITE);
-        hdr.setTextSize(16.5f);
+        hdr.setTextSize(UiScale.ssp(this, 16.5f));
         hdr.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         hdr.setPadding(dp(16), dp(16), dp(16), dp(10));
         targetBox.addView(hdr);
@@ -3111,7 +3115,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             rv.setPadding(dp(12), 0, dp(12), dp(4));
             rv.setAdapter(new RailAdapter(items, false));
             targetBox.addView(rv, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, UiScale.sdp(this, 186)));
         }
     }
 
@@ -5029,7 +5033,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             this.kidsMode = ProfileManager.isKidsMode(MainActivity.this);
             int screenW = getResources().getDisplayMetrics().widthPixels;
             this.rankPeek = dp(38);
-            this.cardW = Math.min(dp(304), Math.max(dp(248), (int) (screenW * 0.76f)));
+            this.cardW = UiScale.top10CardWidthPx(MainActivity.this, screenW);
             this.cardH = (int) (this.cardW * 9f / 16f);
         }
 
@@ -5349,7 +5353,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             tv.setPadding(dp(8), 0, dp(8), dp(7));
             card.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
-            row.addView(card, new LinearLayout.LayoutParams(dp(120), dp(180)));
+            row.addView(card, new LinearLayout.LayoutParams(UiScale.sdp(MainActivity.this, 120), UiScale.sdp(MainActivity.this, 180)));
             return new VH(row, iv, tv, tvRank);
         }
 
