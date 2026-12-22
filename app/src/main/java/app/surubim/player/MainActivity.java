@@ -193,12 +193,14 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private volatile boolean liveFavUrlsLoaded = false;
 
     // Filmes / Séries — Carrosséis curados por gênero (sem botões de filtro, estilo streaming)
-    private final Runnable prewarmSecondaryTabsTask = () -> {
+    private final Runnable prewarmSecondaryTabsTask = this::runPrewarmSecondaryTabs;
+
+    private void runPrewarmSecondaryTabs() {
         if (isFinishing() || isDestroyed()) return;
         if (moviesExplore != null) moviesExplore.loadIfNeeded();
         if (seriesExplore != null) seriesExplore.loadIfNeeded();
         if (maxSearchCtrl != null) maxSearchCtrl.prewarmIfNeeded();
-    };
+    }
 
     // Downloads Tab (2-Stage Cinema OLED + Download Inteligente)
     private TextView tvDlStorage;
