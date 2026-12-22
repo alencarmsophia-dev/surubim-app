@@ -269,9 +269,6 @@ public class SettingsActivity extends AppCompatActivity {
         addHairlineDivider(col, 22);
         addNativeNavRow(col, "Ativar TV por código", null, false, v -> openSubScreen("activate_tv"));
         addHairlineDivider(col, 22);
-        String tvBadge = LocalTvClient.isConfigured(this) ? "Conectada" : null;
-        addNativeNavRow(col, "Conectar TV (Wi-Fi Local)", tvBadge, false, v -> TvRemoteSheetHelper.showHub(this));
-        addHairlineDivider(col, 22);
         addNativeNavRow(col, "Meus Downloads", null, false, v -> {
             pendingOpenDownloads = true;
             finish();
