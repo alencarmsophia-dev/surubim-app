@@ -620,7 +620,7 @@ public class MaxSearchController {
         for (CatalogDb.Item it : src) {
             if (it == null) continue;
             if (it.type == 0) {
-                if (!kids) live.add(it);
+                if (!kids && !ChannelGrouper.isBlockedLiveQuality(it)) live.add(it);
             } else {
                 vod.add(it);
             }

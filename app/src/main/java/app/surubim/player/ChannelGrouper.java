@@ -12,6 +12,32 @@ import java.util.regex.Pattern;
 public class ChannelGrouper {
     private static final Pattern QUAL_STRIP = Pattern.compile(
             "(?i)(?:\\s*[\\[(]?(?:4K|8K|UHD|FHD|FULL\\s*HD|HD|SD|H265|HEVC|60FPS|ALT\\s*\\d*|OPC\\s*\\d*|OP\\s*\\d*|BACKUP|BKP|2|3)[\\])]?)+\\s*$");
+    private static final Pattern BLOCKED_LIVE_RE = Pattern.compile(
+            "(?i)(?:^|[^A-Z0-9])(?:4K|8K|UHD|2160P?|FHD|FULL\\s*HD|FULLHD|1080P?)(?:$|[^A-Z0-9])");
+
+    public static boolean isBlockedLiveQuality(CatalogDb.Item it) {
+        if (it == null) return false;
+        return isBlockedLiveQuality(it.name, it.grp);
+    }
+
+    public static boolean isBlockedLiveQuality(String name, String grp) {
+        if (name != null && BLOCKED_LIVE_RE.matcher(name).find()) return true;
+        String lbl = detectLabel(name);
+        if ("4K".equals(lbl) || "FHD".equals(lbl)) return true;
+        if ("AO VIVO".equals(lbl) && grp != null && BLOCKED_LIVE_RE.matcher(grp).find()) return true;
+        return false;
+    }
+
+    public static List<CatalogDb.Item> filterLiveItems(List<CatalogDb.Item> raw) {
+        List<CatalogDb.Item> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (CatalogDb.Item it : raw) {
+            if (it == null || it.name == null) continue;
+            if (isBlockedLiveQuality(it)) continue;
+            out.add(it);
+        }
+        return out;
+    }
 
     public static class GroupedChannel {
         public final String displayName;
@@ -33,6 +59,7 @@ public class ChannelGrouper {
         Map<String, List<CatalogDb.Item>> buckets = new LinkedHashMap<>();
         for (CatalogDb.Item it : raw) {
             if (it == null || it.name == null) continue;
+            if (isBlockedLiveQuality(it)) continue;
             String base = normalizeBase(it.name);
             String key = base.toLowerCase(Locale.ROOT);
             List<CatalogDb.Item> list = buckets.get(key);
@@ -100,11 +127,12 @@ public class ChannelGrouper {
     }
 
     private static int qualityRank(String q) {
-        if ("FHD".equals(q)) return 0;
-        if ("HD".equals(q)) return 1;
-        if ("4K".equals(q)) return 2;
-        if ("H265".equals(q)) return 3;
-        if ("SD".equals(q)) return 4;
-        return 5;
+        if ("HD".equals(q)) return 0;
+        if ("AO VIVO".equals(q)) return 1;
+        if ("H265".equals(q)) return 2;
+        if ("SD".equals(q)) return 3;
+        if ("FHD".equals(q)) return 90;
+        if ("4K".equals(q)) return 91;
+        return 4;
     }
 }

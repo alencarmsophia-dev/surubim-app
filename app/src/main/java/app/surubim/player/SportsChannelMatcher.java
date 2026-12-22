@@ -154,9 +154,8 @@ public final class SportsChannelMatcher {
             this.normFull = normName;
 
             int q = 0;
-            if (Q_4K.matcher(normName).find()) q += 6;
-            else if (Q_FHD.matcher(normName).find()) q += 4;
-            else if (Q_HD.matcher(normName).find()) q += 2;
+            if (Q_4K.matcher(normName).find() || Q_FHD.matcher(normName).find()) q -= 20;
+            else if (Q_HD.matcher(normName).find()) q += 6;
             else if (Q_SD.matcher(normName).find()) q -= 2;
             if (Q_H265.matcher(normName).find()) q += 1;
             if (BACKUP.matcher(normalizeRaw(this.displayName)).find()) q -= 3;

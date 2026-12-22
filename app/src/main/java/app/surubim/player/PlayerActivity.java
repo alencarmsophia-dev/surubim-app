@@ -699,7 +699,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         if (currentType == 0) {
             AppExecutors.io(() -> {
-                liveChannels = CatalogDb.get(this).getChannelsInGroup(currentGroup, 400);
+                liveChannels = ChannelGrouper.filterLiveItems(CatalogDb.get(this).getChannelsInGroup(currentGroup, 400));
                 for (int i = 0; i < liveChannels.size(); i++) {
                     if (currentUrl != null && currentUrl.equals(liveChannels.get(i).url)) { liveIndex = i; break; }
                 }
