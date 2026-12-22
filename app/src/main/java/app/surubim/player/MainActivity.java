@@ -3493,8 +3493,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 List<CatalogDb.Item> rawM = db.queryPage(1, null, 36, 0);
                 List<CatalogDb.Item> rawS = db.queryPage(2, null, 36, 0);
                 if (kidsMode) {
-                    rawM = KidsContentFilter.filterList(rawM);
-                    rawS = KidsContentFilter.filterList(rawS);
+                    rawM = KidsContentFilter.filterList(MainActivity.this, rawM);
+                    rawS = KidsContentFilter.filterList(MainActivity.this, rawS);
                 }
                 sugMovies = new ArrayList<>();
                 Set<String> seenM = new HashSet<>();
