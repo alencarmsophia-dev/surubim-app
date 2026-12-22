@@ -224,12 +224,13 @@ public class CatalogDb extends SQLiteOpenHelper {
                     if (grp.isEmpty()) grp = "Geral";
                     String sName = a.optString(5, "");
                     if (type == 2 && sName.isEmpty()) sName = name;
-                    Boolean gb = grpBlockedCache.get(grp);
+                    String grpKey = type + "|" + (grp != null ? grp : "");
+                    Boolean gb = grpBlockedCache.get(grpKey);
                     if (gb == null) {
-                        gb = ContentFilter.isGroupBlocked(grp);
-                        grpBlockedCache.put(grp, gb);
+                        gb = ContentFilter.isGroupBlocked(type, grp);
+                        grpBlockedCache.put(grpKey, gb);
                     }
-                    if (gb || ContentFilter.isItemTextBlocked(name, sName)) continue;
+                    if (gb || ContentFilter.isItemTextBlocked(type, name, sName)) continue;
                     int season = a.optInt(6, 0);
                     int episode = a.optInt(7, 0);
 
@@ -935,12 +936,13 @@ public class CatalogDb extends SQLiteOpenHelper {
                     if (grp == null || grp.isEmpty()) grp = "Geral";
                     if (type == 2 && (sName == null || sName.isEmpty())) sName = name;
 
-                    Boolean gb = grpBlockedCache.get(grp);
+                    String grpKey = type + "|" + (grp != null ? grp : "");
+                    Boolean gb = grpBlockedCache.get(grpKey);
                     if (gb == null) {
-                        gb = ContentFilter.isGroupBlocked(grp);
-                        grpBlockedCache.put(grp, gb);
+                        gb = ContentFilter.isGroupBlocked(type, grp);
+                        grpBlockedCache.put(grpKey, gb);
                     }
-                    if (gb || ContentFilter.isItemTextBlocked(name, sName)) continue;
+                    if (gb || ContentFilter.isItemTextBlocked(type, name, sName)) continue;
 
                     long dk = (type == 2) ? episodeDedupKey(sName, season, episode, url) : fnv64(url);
                     if (!seenKeys.add(dk)) continue;
@@ -1087,12 +1089,13 @@ public class CatalogDb extends SQLiteOpenHelper {
                     if (grp.isEmpty()) grp = "Geral";
                     String sName = a.optString(5, "");
                     if (type == 2 && sName.isEmpty()) sName = name;
-                    Boolean gb = grpBlockedCache.get(grp);
+                    String grpKey = type + "|" + (grp != null ? grp : "");
+                    Boolean gb = grpBlockedCache.get(grpKey);
                     if (gb == null) {
-                        gb = ContentFilter.isGroupBlocked(grp);
-                        grpBlockedCache.put(grp, gb);
+                        gb = ContentFilter.isGroupBlocked(type, grp);
+                        grpBlockedCache.put(grpKey, gb);
                     }
-                    if (gb || ContentFilter.isItemTextBlocked(name, sName)) continue;
+                    if (gb || ContentFilter.isItemTextBlocked(type, name, sName)) continue;
                     int season = a.optInt(6, 0);
                     int episode = a.optInt(7, 0);
 
@@ -1486,45 +1489,92 @@ public class CatalogDb extends SQLiteOpenHelper {
      */
     public boolean purgeBlockedContentOnce(Context ctx) {
         if (ctx == null) return false;
-        if (ApiClient.prefs(ctx).getInt("catalog_clean_ver", 0) >= 2) return false;
+        if (ApiClient.prefs(ctx).getInt("catalog_clean_ver", 0) >= 3) return false;
         SQLiteDatabase db = getWritableDatabase();
         Map<String, Boolean> grpCache = new HashMap<>();
         List<Long> toDelete = new ArrayList<>();
-        try (Cursor c = db.rawQuery("SELECT id, name, grp, series_name FROM items", null)) {
+        try (Cursor c = db.rawQuery("SELECT id, type, name, grp, series_name FROM items", null)) {
             while (c.moveToNext()) {
                 long id = c.getLong(0);
-                String name = c.getString(1);
-                String grp = c.getString(2);
-                String sName = c.getString(3);
-                Boolean gb = grpCache.get(grp);
+                int type = c.getInt(1);
+                String name = c.getString(2);
+                String grp = c.getString(3);
+                String sName = c.getString(4);
+                String gk = type + "|" + (grp != null ? grp : "");
+                Boolean gb = grpCache.get(gk);
                 if (gb == null) {
-                    gb = ContentFilter.isGroupBlocked(grp);
-                    grpCache.put(grp, gb);
+                    gb = ContentFilter.isGroupBlocked(type, grp);
+                    grpCache.put(gk, gb);
                 }
-                if (gb || ContentFilter.isItemTextBlocked(name, sName)) {
+                if (gb || ContentFilter.isItemTextBlocked(type, name, sName)) {
                     toDelete.add(id);
                 }
             }
         } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
 
-        if (!toDelete.isEmpty()) {
+        List<String> badRecentUrls = new ArrayList<>();
+        try (Cursor c = db.rawQuery("SELECT url, name, grp FROM live_recent", null)) {
+            while (c.moveToNext()) {
+                String url = c.getString(0);
+                String name = c.getString(1);
+                String grp = c.getString(2);
+                if (ContentFilter.isItemBlocked(0, name, "", grp)) {
+                    if (url != null) badRecentUrls.add(url);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        List<String> badFavKeys = new ArrayList<>();
+        try (Cursor c = db.rawQuery("SELECT item_key, type, name, grp FROM favorites", null)) {
+            while (c.moveToNext()) {
+                String key = c.getString(0);
+                int type = c.getInt(1);
+                String name = c.getString(2);
+                String grp = c.getString(3);
+                if (ContentFilter.isItemBlocked(type, name, "", grp)) {
+                    if (key != null) badFavKeys.add(key);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        if (!toDelete.isEmpty() || !badRecentUrls.isEmpty() || !badFavKeys.isEmpty()) {
             db.beginTransactionNonExclusive();
             try {
-                SQLiteStatement del = db.compileStatement("DELETE FROM items WHERE id=?");
-                for (long id : toDelete) {
-                    del.bindLong(1, id);
-                    del.executeUpdateDelete();
+                if (!toDelete.isEmpty()) {
+                    SQLiteStatement del = db.compileStatement("DELETE FROM items WHERE id=?");
+                    for (long id : toDelete) {
+                        del.bindLong(1, id);
+                        del.executeUpdateDelete();
+                    }
+                    del.close();
                 }
-                del.close();
+                if (!badRecentUrls.isEmpty()) {
+                    SQLiteStatement delR = db.compileStatement("DELETE FROM live_recent WHERE url=?");
+                    for (String u : badRecentUrls) {
+                        delR.bindString(1, u);
+                        delR.executeUpdateDelete();
+                    }
+                    delR.close();
+                }
+                if (!badFavKeys.isEmpty()) {
+                    SQLiteStatement delF = db.compileStatement("DELETE FROM favorites WHERE item_key=?");
+                    for (String k : badFavKeys) {
+                        delF.bindString(1, k);
+                        delF.executeUpdateDelete();
+                    }
+                    delF.close();
+                }
                 db.setTransactionSuccessful();
             } catch (Exception ignored) {
             } finally {
                 db.endTransaction();
             }
-            try { rebuildSeriesIndex(db); } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
+            if (!toDelete.isEmpty()) {
+                try { rebuildSeriesIndex(db); } catch (Exception ignored) { android.util.Log.w("SurubimApp", "SurubimApp err: " + ignored.getMessage()); }
+            }
         }
-        ApiClient.prefs(ctx).edit().putInt("catalog_clean_ver", 2).apply();
-        return !toDelete.isEmpty();
+        ApiClient.prefs(ctx).edit().putInt("catalog_clean_ver", 3).apply();
+        return !toDelete.isEmpty() || !badRecentUrls.isEmpty() || !badFavKeys.isEmpty();
     }
 
     // ==================== BUSCA INTELIGENTE (AUXILIARES LEVES) ====================

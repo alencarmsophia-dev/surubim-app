@@ -21,6 +21,7 @@ public class ChannelGrouper {
     }
 
     public static boolean isBlockedLiveQuality(String name, String grp) {
+        if (ContentFilter.isItemBlocked(0, name, "", grp)) return true;
         if (name != null && BLOCKED_LIVE_RE.matcher(name).find()) return true;
         String lbl = detectLabel(name);
         if ("4K".equals(lbl) || "FHD".equals(lbl)) return true;

@@ -928,12 +928,16 @@ public class LiveTvHubActivity extends AppCompatActivity {
         AppExecutors.io(() -> {
             try {
                 CatalogDb db = CatalogDb.get(getApplicationContext());
+                if (db != null) {
+                    db.purgeBlockedContentOnce(getApplicationContext());
+                }
                 List<CatalogDb.Item> rawLive = (db != null) ? db.queryPage(0, null, 2000, 0) : null;
                 List<CatalogDb.Item> safeLive = new ArrayList<>();
                 if (rawLive != null) {
                     for (CatalogDb.Item it : rawLive) {
                         if (it == null) continue;
                         if (AdultContentFilter.isAdultItem(it)) continue;
+                        if (ContentFilter.isItemBlocked(0, it.name, it.seriesName, it.grp)) continue;
                         safeLive.add(it);
                     }
                 }
@@ -946,6 +950,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
                     for (CatalogDb.CategoryCount cc : cats) {
                         if (cc == null || TextUtils.isEmpty(cc.name)) continue;
                         if (AdultContentFilter.isAdultGroup(cc.name)) continue;
+                        if (ContentFilter.isGroupBlocked(0, cc.name)) continue;
                         safeCats.add(cc);
                     }
                 }
@@ -954,14 +959,20 @@ public class LiveTvHubActivity extends AppCompatActivity {
                 List<CatalogDb.Item> rawRecents = (db != null) ? db.getLiveRecent(10) : null;
                 if (rawRecents != null) {
                     for (CatalogDb.Item it : rawRecents) {
-                        if (it != null && !AdultContentFilter.isAdultItem(it)) recents.add(it);
+                        if (it != null && !AdultContentFilter.isAdultItem(it)
+                                && !ContentFilter.isItemBlocked(0, it.name, it.seriesName, it.grp)) {
+                            recents.add(it);
+                        }
                     }
                 }
                 List<CatalogDb.Item> favs = new ArrayList<>();
                 List<CatalogDb.Item> rawFavs = (db != null) ? db.getFavoritesByType(0) : null;
                 if (rawFavs != null) {
                     for (CatalogDb.Item it : rawFavs) {
-                        if (it != null && !AdultContentFilter.isAdultItem(it)) favs.add(it);
+                        if (it != null && !AdultContentFilter.isAdultItem(it)
+                                && !ContentFilter.isItemBlocked(0, it.name, it.seriesName, it.grp)) {
+                            favs.add(it);
+                        }
                     }
                 }
 
@@ -1332,7 +1343,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
                             favItems = new ArrayList<>();
                             if (updatedFavs != null) {
                                 for (CatalogDb.Item it : updatedFavs) {
-                                    if (it != null && !AdultContentFilter.isAdultItem(it)) favItems.add(it);
+                                    if (it != null && !AdultContentFilter.isAdultItem(it) && !ContentFilter.isItemBlocked(0, it.name, it.seriesName, it.grp)) favItems.add(it);
                                 }
                             }
                             bindHeroSlide(currentHeroIdx, false);

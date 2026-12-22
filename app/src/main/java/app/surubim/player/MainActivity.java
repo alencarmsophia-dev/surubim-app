@@ -1157,6 +1157,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         refreshTopProfileAvatars();
         AppExecutors.io(() -> {
             CatalogDb db = CatalogDb.get(this);
+            db.purgeBlockedContentOnce(this);
             final boolean kidsMode = ProfileManager.isKidsMode(this);
             List<CatalogDb.Item> cont = filterAdultItems(db.getContinueAll(12));
             List<CatalogDb.Item> favs = filterAdultItems(db.getFavoritesByType(1));
