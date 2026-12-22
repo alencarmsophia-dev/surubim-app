@@ -466,7 +466,7 @@ public class SettingsActivity extends AppCompatActivity {
         addHairlineDivider(col, 0);
         addNativeNavRow(col, "Ativar TV por código", null, false, v -> openSubScreen("activate_tv"));
         addHairlineDivider(col, 22);
-        valUpdate = addNativeNavRow(col, "Verificar atualização", "v" + ver, false, v -> checkAppUpdateNow());
+        valUpdate = addNativeNavRow(col, "Verificar atualização", "v" + ver, false, v -> openSubScreen("update"));
         addHairlineDivider(col, 0);
 
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));

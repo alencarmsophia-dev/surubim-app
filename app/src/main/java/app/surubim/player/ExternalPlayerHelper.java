@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -13,7 +12,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -30,10 +28,9 @@ import android.widget.Toast;
 /**
  * Seletor minimalista OLED para transmitir ou abrir o video em outro app/TV:
  * 1. Web Video Caster (Chromecast / Smart TV / DLNA) — destaque principal
- * 2. Transmitir Tela do Android (Smart View / Cast / Tela sem fio nativo)
- * 3. VLC Player
- * 4. Outro aplicativo instalado no Android
- * 5. Copiar link do video
+ * 2. VLC Player
+ * 3. Outro aplicativo instalado no Android
+ * 4. Copiar link do video
  */
 public class ExternalPlayerHelper {
     private static final String PKG_WVC = "com.instantbits.cast.webvideo";
@@ -116,28 +113,21 @@ public class ExternalPlayerHelper {
         });
         addInsetDivider(act, sheet);
 
-        // 2. Transmissao nativa do Android (Smart View / Cast / Tela sem fio)
-        addOption(act, sheet, R.drawable.ic_cast, "Transmitir Tela (Android)", "Smart View, Chromecast ou Tela sem fio", false, v -> {
-            dlg.dismiss();
-            openNativeAndroidCast(act);
-        });
-        addInsetDivider(act, sheet);
-
-        // 3. VLC Player
+        // 2. VLC Player
         addOption(act, sheet, R.drawable.ic_play_circle, "VLC Player", "Abrir diretamente no player VLC", false, v -> {
             dlg.dismiss();
             openInPackage(act, PKG_VLC, "VLC", title, url);
         });
         addInsetDivider(act, sheet);
 
-        // 4. Outro aplicativo instalado
+        // 3. Outro aplicativo instalado
         addOption(act, sheet, R.drawable.ic_external, "Outro aplicativo", "Escolher entre os players instalados", false, v -> {
             dlg.dismiss();
             openChooser(act, title, url);
         });
         addInsetDivider(act, sheet);
 
-        // 5. Copiar link do video
+        // 4. Copiar link do video
         addOption(act, sheet, R.drawable.ic_copy, "Copiar link do vídeo", "Copiar endereço para a área de transferência", false, v -> {
             dlg.dismiss();
             copyLink(act, url);
@@ -234,56 +224,6 @@ public class ExternalPlayerHelper {
         lp.leftMargin = dp(act, 74);
         lp.rightMargin = dp(act, 20);
         parent.addView(v, lp);
-    }
-
-    private static void openNativeAndroidCast(Activity act) {
-        // 1. Samsung Smart View direto (quando disponivel em aparelhos Galaxy)
-        try {
-            Intent sv = new Intent("com.samsung.wfd.LAUNCH_WFD_PICKER_DLG");
-            sv.putExtra("showdialog", true);
-            if (sv.resolveActivity(act.getPackageManager()) != null) {
-                act.startActivity(sv);
-                return;
-            }
-        } catch (Exception ignored) {}
-
-        // 2. Transmissao / Cast nativo padrao do Android (Pixel, Motorola, Xiaomi, Samsung, etc.)
-        try {
-            Intent cast = new Intent(Settings.ACTION_CAST_SETTINGS);
-            if (cast.resolveActivity(act.getPackageManager()) != null) {
-                act.startActivity(cast);
-                return;
-            }
-        } catch (Exception ignored) {}
-
-        // 3. Fallback Miracast / Tela sem fio (Xiaomi / Android alternativo)
-        try {
-            Intent wfd = new Intent("android.settings.WIFI_DISPLAY_SETTINGS");
-            if (wfd.resolveActivity(act.getPackageManager()) != null) {
-                act.startActivity(wfd);
-                return;
-            }
-        } catch (Exception ignored) {}
-
-        // 4. Fallback Samsung SmartMirroring
-        try {
-            Intent sm = new Intent();
-            sm.setComponent(new ComponentName(
-                    "com.samsung.android.smartmirroring",
-                    "com.samsung.android.smartmirroring.CastingDialog"));
-            if (sm.resolveActivity(act.getPackageManager()) != null) {
-                act.startActivity(sm);
-                return;
-            }
-        } catch (Exception ignored) {}
-
-        // 5. Fallback seguro: configuracoes de tela do aparelho
-        try {
-            act.startActivity(new Intent(Settings.ACTION_DISPLAY_SETTINGS));
-            Toast.makeText(act, "Toque em Transmitir ou Smart View para escolher sua TV.", Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(act, "Transmissão de tela não disponível neste aparelho.", Toast.LENGTH_SHORT).show();
-        }
     }
 
     private static void openInPackage(Activity act, String pkg, String appName, String title, String url) {
