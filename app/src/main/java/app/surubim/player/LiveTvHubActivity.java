@@ -13,6 +13,8 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.RadialGradient;
@@ -1414,14 +1416,14 @@ public class LiveTvHubActivity extends AppCompatActivity {
         // 3. TV Aberta (16:10 unificado)
         List<ChannelGrouper.GroupedChannel> aberta = buckets.get("aberta");
         if (aberta != null && !aberta.isEmpty()) {
-            railsContainer.addView(buildUnifiedChannelRail("TV Aberta", aberta, 14, "Ver todos ›",
+            railsContainer.addView(buildUnifiedChannelRail("TV Aberta", ThematicCardArtView.THEME_ABERTA, aberta, 14, "Ver todos ›",
                     v -> showCategorySheet("TV Aberta", aberta)));
         }
 
         // 4. Jogos & Lutas ao Vivo (16:10 unificado + atalho Central de Esportes)
         List<ChannelGrouper.GroupedChannel> esportes = buckets.get("esportes");
         if (esportes != null && !esportes.isEmpty()) {
-            railsContainer.addView(buildUnifiedChannelRail("Jogos & Lutas ao Vivo", esportes, 14, "Central de Esportes ›",
+            railsContainer.addView(buildUnifiedChannelRail("Jogos & Lutas ao Vivo", ThematicCardArtView.THEME_ESPORTES, esportes, 14, "Central de Esportes ›",
                     v -> {
                         try {
                             startActivity(new Intent(this, SportsHubActivity.class));
@@ -1432,28 +1434,28 @@ public class LiveTvHubActivity extends AppCompatActivity {
         // 5. Filmes & Séries na TV (16:10 unificado)
         List<ChannelGrouper.GroupedChannel> cinema = buckets.get("cinema");
         if (cinema != null && !cinema.isEmpty()) {
-            railsContainer.addView(buildUnifiedChannelRail("Filmes & Séries na TV", cinema, 16, "Ver todos ›",
+            railsContainer.addView(buildUnifiedChannelRail("Filmes & Séries na TV", ThematicCardArtView.THEME_CINEMA, cinema, 16, "Ver todos ›",
                     v -> showCategorySheet("Filmes & Séries na TV", cinema)));
         }
 
         // 6. Infantil & Desenhos (16:10 unificado)
         List<ChannelGrouper.GroupedChannel> infantil = buckets.get("infantil");
         if (infantil != null && !infantil.isEmpty()) {
-            railsContainer.addView(buildUnifiedChannelRail("Infantil & Desenhos", infantil, 14, "Ver todos ›",
+            railsContainer.addView(buildUnifiedChannelRail("Infantil & Desenhos", ThematicCardArtView.THEME_INFANTIL, infantil, 14, "Ver todos ›",
                     v -> showCategorySheet("Infantil & Desenhos", infantil)));
         }
 
         // 7. Notícias 24h (16:10 unificado)
         List<ChannelGrouper.GroupedChannel> noticias = buckets.get("noticias");
         if (noticias != null && !noticias.isEmpty()) {
-            railsContainer.addView(buildUnifiedChannelRail("Notícias 24h", noticias, 14, "Ver todos ›",
+            railsContainer.addView(buildUnifiedChannelRail("Notícias 24h", ThematicCardArtView.THEME_NOTICIAS, noticias, 14, "Ver todos ›",
                     v -> showCategorySheet("Notícias 24h", noticias)));
         }
 
         // 8. Documentários (16:10 unificado)
         List<ChannelGrouper.GroupedChannel> docs = buckets.get("docs");
         if (docs != null && !docs.isEmpty()) {
-            railsContainer.addView(buildUnifiedChannelRail("Documentários", docs, 14, "Ver todos ›",
+            railsContainer.addView(buildUnifiedChannelRail("Documentários", ThematicCardArtView.THEME_DOCS, docs, 14, "Ver todos ›",
                     v -> showCategorySheet("Documentários", docs)));
         }
 
@@ -1506,7 +1508,7 @@ public class LiveTvHubActivity extends AppCompatActivity {
     // =========================================================================
 
     private View buildUnifiedChannelTile(String rawName, String logoUrl, EpgHelper.NowInfo epg,
-                                         boolean accentGoldTop, View.OnClickListener onClick) {
+                                         int cardTheme, boolean accentGoldTop, View.OnClickListener onClick) {
         int cardW = UiScale.sdp(this, 162);
         int canvasH = UiScale.sdp(this, 98);
         String cleanName = cleanChannelLabel(rawName);
@@ -1534,6 +1536,11 @@ public class LiveTvHubActivity extends AppCompatActivity {
             canvas.setBackground(canvasBg);
         }
         canvas.setLayoutParams(new LinearLayout.LayoutParams(cardW, canvasH));
+
+        // Arte temática sutil por categoria (Ideia 7 — 60 fps em Canvas nativo, zero alocação em onDraw)
+        ThematicCardArtView artView = new ThematicCardArtView(this, cardTheme);
+        canvas.addView(artView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Fallback tipográfico limpo flutuando direto no canvas (sem caixinha)
         TextView wordmark = new TextView(this);
@@ -1650,13 +1657,13 @@ public class LiveTvHubActivity extends AppCompatActivity {
         for (int i = 0; i < lim; i++) {
             final CatalogDb.Item it = merged.get(i);
             EpgHelper.NowInfo epg = EpgHelper.getNowInfo(it.name);
-            row.addView(buildUnifiedChannelTile(it.name, it.logo, epg, true, v -> playRawItem(it)));
+            row.addView(buildUnifiedChannelTile(it.name, it.logo, epg, inferCardTheme(it.name, it.grp), true, v -> playRawItem(it)));
         }
         sec.addView(makeRailScroller(row));
         return sec;
     }
 
-    private View buildUnifiedChannelRail(String title, List<ChannelGrouper.GroupedChannel> list,
+    private View buildUnifiedChannelRail(String title, int cardTheme, List<ChannelGrouper.GroupedChannel> list,
                                          int limit, String actionText, View.OnClickListener onAction) {
         LinearLayout sec = new LinearLayout(this);
         sec.setOrientation(LinearLayout.VERTICAL);
@@ -1667,11 +1674,243 @@ public class LiveTvHubActivity extends AppCompatActivity {
         for (int i = 0; i < lim; i++) {
             final ChannelGrouper.GroupedChannel gc = list.get(i);
             EpgHelper.NowInfo epg = EpgHelper.getNowInfo(gc.displayName);
-            row.addView(buildUnifiedChannelTile(gc.displayName, gcLogo(gc), epg, false,
+            row.addView(buildUnifiedChannelTile(gc.displayName, gcLogo(gc), epg, cardTheme, false,
                     v -> playGroupedChannel(gc)));
         }
         sec.addView(makeRailScroller(row));
         return sec;
+    }
+
+    private static int inferCardTheme(String name, String grp) {
+        String s = ((name != null ? name : "") + " " + (grp != null ? grp : "")).toLowerCase(Locale.ROOT);
+        if (s.contains("esport") || s.contains("sport") || s.contains("espn") || s.contains("premiere")
+                || s.contains("combate") || s.contains("ufc") || s.contains("futebol") || s.contains("caze")) {
+            return ThematicCardArtView.THEME_ESPORTES;
+        }
+        if (s.contains("infantil") || s.contains("kids") || s.contains("cartoon") || s.contains("gloob")
+                || s.contains("disney") || s.contains("nick") || s.contains("boomerang") || s.contains("discovery kids")) {
+            return ThematicCardArtView.THEME_INFANTIL;
+        }
+        if (s.contains("hbo") || s.contains("telecine") || s.contains("cine") || s.contains("filme")
+                || s.contains("tnt") || s.contains("warner") || s.contains("universal") || s.contains("axn")
+                || s.contains("sony") || s.contains("space") || s.contains("megapix") || s.contains("paramount")) {
+            return ThematicCardArtView.THEME_CINEMA;
+        }
+        if (s.contains("news") || s.contains("notic") || s.contains("cnn") || s.contains("jovem pan")
+                || s.contains("jornal")) {
+            return ThematicCardArtView.THEME_NOTICIAS;
+        }
+        if (s.contains("doc") || s.contains("discovery") || s.contains("history") || s.contains("natgeo")
+                || s.contains("national geographic") || s.contains("animal planet")) {
+            return ThematicCardArtView.THEME_DOCS;
+        }
+        return ThematicCardArtView.THEME_ABERTA;
+    }
+
+    /**
+     * Ideia 7: Arte temática sutil por categoria em Canvas nativo (60 fps, hardware-accelerated,
+     * zero alocação em onDraw). Mantém o centro escuro/neutro para contraste universal de logos.
+     */
+    private static final class ThematicCardArtView extends View {
+        static final int THEME_ABERTA = 0;
+        static final int THEME_ESPORTES = 1;
+        static final int THEME_CINEMA = 2;
+        static final int THEME_INFANTIL = 3;
+        static final int THEME_NOTICIAS = 4;
+        static final int THEME_DOCS = 5;
+
+        private final int theme;
+        private final float density;
+        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint beamPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint[] bokehPaints = new Paint[5];
+        private final float[] bokehX = new float[5];
+        private final float[] bokehY = new float[5];
+        private final float[] bokehR = new float[5];
+        private final Path beamLeft = new Path();
+        private final Path beamRight = new Path();
+        private final Path[] docPaths = new Path[3];
+        private final RectF arcRect = new RectF();
+        private int vw, vh;
+
+        ThematicCardArtView(Context ctx, int theme) {
+            super(ctx);
+            this.theme = theme;
+            this.density = ctx.getResources().getDisplayMetrics().density;
+            strokePaint.setStyle(Paint.Style.STROKE);
+            beamPaint.setStyle(Paint.Style.FILL);
+            for (int i = 0; i < bokehPaints.length; i++) {
+                bokehPaints[i] = new Paint(Paint.ANTI_ALIAS_FLAG);
+            }
+            for (int i = 0; i < docPaths.length; i++) {
+                docPaths[i] = new Path();
+            }
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            vw = w;
+            vh = h;
+            if (w <= 0 || h <= 0) return;
+
+            switch (theme) {
+                case THEME_ABERTA: {
+                    glowPaint.setShader(new RadialGradient(
+                            w * 0.50f, h * 0.98f, Math.max(w, h) * 0.72f,
+                            Color.argb(46, 48, 122, 240), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                    strokePaint.setColor(Color.argb(34, 150, 198, 255));
+                    strokePaint.setStrokeWidth(Math.max(1f, density * 1.1f));
+                    break;
+                }
+                case THEME_ESPORTES: {
+                    glowPaint.setShader(new RadialGradient(
+                            w * 0.50f, 0f, Math.max(w, h) * 0.78f,
+                            Color.argb(44, 210, 44, 48), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                    beamPaint.setShader(new LinearGradient(
+                            0f, 0f, 0f, h,
+                            new int[]{Color.argb(32, 255, 205, 205), Color.argb(12, 255, 190, 190), Color.TRANSPARENT},
+                            new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+                    beamLeft.reset();
+                    beamLeft.moveTo(0f, 0f);
+                    beamLeft.lineTo(w * 0.22f, 0f);
+                    beamLeft.lineTo(w * 0.68f, h);
+                    beamLeft.lineTo(w * 0.26f, h);
+                    beamLeft.close();
+                    beamRight.reset();
+                    beamRight.moveTo(w, 0f);
+                    beamRight.lineTo(w * 0.78f, 0f);
+                    beamRight.lineTo(w * 0.32f, h);
+                    beamRight.lineTo(w * 0.74f, h);
+                    beamRight.close();
+                    break;
+                }
+                case THEME_CINEMA: {
+                    glowPaint.setShader(new RadialGradient(
+                            w * 0.84f, h * 0.18f, Math.max(w, h) * 0.70f,
+                            Color.argb(42, 134, 78, 232), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                    float[][] specs = {
+                            {0.15f, 0.22f, 0.18f},
+                            {0.86f, 0.24f, 0.22f},
+                            {0.76f, 0.78f, 0.16f},
+                            {0.22f, 0.82f, 0.19f},
+                            {0.92f, 0.62f, 0.13f}
+                    };
+                    float baseR = Math.min(w, h);
+                    for (int i = 0; i < specs.length; i++) {
+                        bokehX[i] = w * specs[i][0];
+                        bokehY[i] = h * specs[i][1];
+                        bokehR[i] = Math.max(4f, baseR * specs[i][2]);
+                        bokehPaints[i].setShader(new RadialGradient(
+                                bokehX[i], bokehY[i], bokehR[i],
+                                new int[]{Color.argb(30, 204, 178, 255), Color.argb(14, 186, 152, 255), Color.TRANSPARENT},
+                                new float[]{0f, 0.62f, 1f}, Shader.TileMode.CLAMP));
+                    }
+                    break;
+                }
+                case THEME_INFANTIL: {
+                    glowPaint.setShader(new RadialGradient(
+                            w * 0.18f, h * 0.86f, Math.max(w, h) * 0.72f,
+                            Color.argb(44, 32, 192, 162), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                    strokePaint.setColor(Color.argb(40, 148, 242, 224));
+                    strokePaint.setStrokeWidth(Math.max(1f, density * 1.2f));
+                    float[][] rings = {
+                            {0.14f, 0.24f, 0.11f},
+                            {0.88f, 0.20f, 0.13f},
+                            {0.85f, 0.80f, 0.09f},
+                            {0.16f, 0.80f, 0.12f},
+                            {0.52f, 0.14f, 0.06f}
+                    };
+                    float baseR = Math.min(w, h);
+                    for (int i = 0; i < rings.length; i++) {
+                        bokehX[i] = w * rings[i][0];
+                        bokehY[i] = h * rings[i][1];
+                        bokehR[i] = Math.max(3f, baseR * rings[i][2]);
+                    }
+                    break;
+                }
+                case THEME_NOTICIAS: {
+                    glowPaint.setShader(new RadialGradient(
+                            w * 0.88f, h * 0.50f, Math.max(w, h) * 0.68f,
+                            Color.argb(40, 74, 148, 220), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                    strokePaint.setColor(Color.argb(30, 175, 212, 250));
+                    strokePaint.setStrokeWidth(Math.max(1f, density * 1.0f));
+                    break;
+                }
+                case THEME_DOCS:
+                default: {
+                    glowPaint.setShader(new RadialGradient(
+                            w * 0.20f, h * 0.22f, Math.max(w, h) * 0.70f,
+                            Color.argb(38, 196, 152, 74), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                    strokePaint.setColor(Color.argb(28, 226, 206, 162));
+                    strokePaint.setStrokeWidth(Math.max(1f, density * 1.0f));
+                    for (int k = 0; k < docPaths.length; k++) {
+                        Path dp = docPaths[k];
+                        dp.reset();
+                        float y0 = h * (0.18f + k * 0.30f);
+                        dp.moveTo(0f, y0);
+                        dp.cubicTo(w * 0.33f, y0 - h * 0.14f, w * 0.66f, y0 + h * 0.14f, w, y0 - h * 0.05f);
+                    }
+                    break;
+                }
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (vw <= 0 || vh <= 0) return;
+            canvas.drawRect(0f, 0f, vw, vh, glowPaint);
+
+            switch (theme) {
+                case THEME_ABERTA: {
+                    float cx = vw * 0.50f;
+                    float cy = vh * 1.04f;
+                    float minDim = Math.min(vw, vh);
+                    for (int i = 1; i <= 4; i++) {
+                        float r = minDim * (0.34f + i * 0.24f);
+                        arcRect.set(cx - r, cy - r, cx + r, cy + r);
+                        canvas.drawArc(arcRect, 180f, 180f, false, strokePaint);
+                    }
+                    break;
+                }
+                case THEME_ESPORTES: {
+                    canvas.drawPath(beamLeft, beamPaint);
+                    canvas.drawPath(beamRight, beamPaint);
+                    break;
+                }
+                case THEME_CINEMA: {
+                    for (int i = 0; i < bokehPaints.length; i++) {
+                        canvas.drawCircle(bokehX[i], bokehY[i], bokehR[i], bokehPaints[i]);
+                    }
+                    break;
+                }
+                case THEME_INFANTIL: {
+                    for (int i = 0; i < bokehX.length; i++) {
+                        canvas.drawCircle(bokehX[i], bokehY[i], bokehR[i], strokePaint);
+                    }
+                    break;
+                }
+                case THEME_NOTICIAS: {
+                    float cx = vw * 0.96f;
+                    float cy = vh * 0.50f;
+                    float r = vh * 0.62f;
+                    canvas.drawCircle(cx, cy, r, strokePaint);
+                    arcRect.set(cx - r * 0.55f, cy - r, cx + r * 0.55f, cy + r);
+                    canvas.drawOval(arcRect, strokePaint);
+                    canvas.drawLine(cx - r, cy, cx + r, cy, strokePaint);
+                    break;
+                }
+                case THEME_DOCS:
+                default: {
+                    for (Path dp : docPaths) {
+                        canvas.drawPath(dp, strokePaint);
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     // =========================================================================
