@@ -525,9 +525,9 @@ public class MaxSearchController {
             CatalogDb db = CatalogDb.get(activity.getApplicationContext());
             boolean kids = ProfileManager.isKidsMode(activity);
 
-            // Camada 1: busca local ultra-rápida em memória (SmartSearchHelper)
-            List<CatalogDb.Item> rawRes = SmartSearchHelper.searchAll(db, q, 90);
-            List<CatalogDb.Item> filtered = filterItems(rawRes, kids);
+            // Camada 1: busca local em 3 tiers (T1 Exato > T2 Fonética PT-BR/EN > T3 Fuzzy suave VOD)
+            SmartSearchHelper.SearchResult local = SmartSearchHelper.searchAllDetailed(db, q, 90);
+            List<CatalogDb.Item> filtered = filterItems(local.items, kids);
 
             // Prioriza filmes e séries (como no Max), deixando canais ao vivo por último se não for Kids
             List<CatalogDb.Item> ordered = orderSearchResults(filtered, kids);
@@ -537,39 +537,59 @@ public class MaxSearchController {
 
             if (seq != searchSeq.get()) return;
 
-            // Se encontrou resultados locais, entrega imediatamente
+            // Entrega imediatamente os resultados locais (exatos ou suaves) para resposta instantânea
             if (!ordered.isEmpty()) {
                 final List<CatalogDb.Item> snap = new ArrayList<>(ordered);
                 mainHandler.post(() -> {
                     if (seq != searchSeq.get() || activity.isFinishing() || activity.isDestroyed()) return;
                     showResultsState(snap, q);
                 });
-                return;
             }
 
-            // Camada 2: fallback de aliases EN <-> PT-BR via TMDB quando busca local vier vazia
+            // Se já houve acerto exato local em Filmes/Séries, não precisa consultar TMDB
+            if (local.exactVodCount > 0) return;
+
+            // Camada 2: Smart TMDB Alias Trigger — dispara quando não há match exato local em VOD
+            // (mesmo que haja 1-2 matches fuzzy ou um canal ao vivo), buscando títulos canônicos PT-BR <-> EN
             if (q.length() >= 3) {
                 List<String> aliases = SmartSearchHelper.fetchTmdbAliasesSync(activity.getApplicationContext(), q);
                 if (seq != searchSeq.get()) return;
-                List<CatalogDb.Item> aliasHits = new ArrayList<>();
+                List<CatalogDb.Item> merged = new ArrayList<>();
                 Set<String> seen = new HashSet<>();
                 for (String alias : aliases) {
                     if (seq != searchSeq.get()) return;
-                    List<CatalogDb.Item> sub = filterItems(SmartSearchHelper.searchAll(db, alias, 40), kids);
+                    // Busca canônica estrita (allowGentleVod = false) para não gerar ruído com aliases
+                    SmartSearchHelper.SearchResult subRes = SmartSearchHelper.searchAllDetailed(
+                            db, Collections.singletonList(alias), 40, false);
+                    List<CatalogDb.Item> sub = filterItems(subRes.items, kids);
                     for (CatalogDb.Item it : sub) {
+                        if (it.type == 0) continue; // Aliases TMDB são exclusivamente Filmes/Séries
                         String key = itemStableKey(it);
-                        if (seen.add(key)) aliasHits.add(it);
+                        if (seen.add(key)) merged.add(it);
                     }
-                    if (aliasHits.size() >= 45) break;
+                    if (merged.size() >= 36) break;
                 }
-                List<CatalogDb.Item> aliasOrdered = orderSearchResults(aliasHits, kids);
-                prefetchSeasonCounts(db, aliasOrdered, 20);
-                final List<CatalogDb.Item> snap = new ArrayList<>(aliasOrdered);
-                mainHandler.post(() -> {
-                    if (seq != searchSeq.get() || activity.isFinishing() || activity.isDestroyed()) return;
-                    showResultsState(snap, q);
-                });
-            } else {
+                if (!merged.isEmpty()) {
+                    // Coloca os acertos canônicos do TMDB no topo, mantendo os suaves locais abaixo sem duplicar
+                    for (CatalogDb.Item prev : ordered) {
+                        String key = itemStableKey(prev);
+                        if (seen.add(key)) merged.add(prev);
+                    }
+                    List<CatalogDb.Item> finalOrdered = orderSearchResults(merged, kids);
+                    prefetchSeasonCounts(db, finalOrdered, 20);
+                    if (seq != searchSeq.get()) return;
+                    final List<CatalogDb.Item> snap = new ArrayList<>(finalOrdered);
+                    mainHandler.post(() -> {
+                        if (seq != searchSeq.get() || activity.isFinishing() || activity.isDestroyed()) return;
+                        showResultsState(snap, q);
+                    });
+                } else if (ordered.isEmpty()) {
+                    mainHandler.post(() -> {
+                        if (seq != searchSeq.get() || activity.isFinishing() || activity.isDestroyed()) return;
+                        showResultsState(Collections.emptyList(), q);
+                    });
+                }
+            } else if (ordered.isEmpty()) {
                 mainHandler.post(() -> {
                     if (seq != searchSeq.get() || activity.isFinishing() || activity.isDestroyed()) return;
                     showResultsState(Collections.emptyList(), q);
