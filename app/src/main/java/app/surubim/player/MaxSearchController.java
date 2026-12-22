@@ -369,9 +369,25 @@ public class MaxSearchController {
         }
     }
 
+    private volatile boolean editorialLoading = false;
+
+    public void prewarmIfNeeded() {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        boolean kidsNow = ProfileManager.isKidsMode(activity);
+        if ((editorialLoaded || editorialLoading) && kidsNow == lastLoadedKidsState) return;
+        loadEditorialSections();
+    }
+
+    public void onCatalogUpdated() {
+        editorialSeq.incrementAndGet();
+        editorialLoaded = false;
+        editorialLoading = false;
+        prewarmIfNeeded();
+    }
+
     public void onTabSelected() {
         boolean kidsNow = ProfileManager.isKidsMode(activity);
-        if (!editorialLoaded || kidsNow != lastLoadedKidsState) {
+        if ((!editorialLoaded && !editorialLoading) || kidsNow != lastLoadedKidsState) {
             loadEditorialSections();
         }
         String q = etSearch != null && etSearch.getText() != null ? etSearch.getText().toString().trim() : "";
@@ -638,6 +654,7 @@ public class MaxSearchController {
         final boolean kids = ProfileManager.isKidsMode(activity);
         final int seq = editorialSeq.incrementAndGet();
         lastLoadedKidsState = kids;
+        editorialLoading = true;
 
         AppExecutors.io(() -> {
             if (seq != editorialSeq.get()) return;
@@ -686,7 +703,23 @@ public class MaxSearchController {
                 }
             }
 
+            // Pré-aquece os primeiros pôsteres visíveis em RAM para abrir Buscar sem cards pretos
+            try {
+                List<CatalogDb.Item> warmList = new ArrayList<>();
+                for (int si = 0; si < Math.min(2, built.size()); si++) {
+                    List<CatalogDb.Item> secItems = built.get(si).items;
+                    for (int ii = 0; ii < Math.min(4, secItems.size()); ii++) {
+                        warmList.add(secItems.get(ii));
+                    }
+                }
+                if (!warmList.isEmpty()) {
+                    TmdbClient.prewarmHomeSync(activity.getApplicationContext(), null, warmList, null, 900L);
+                }
+            } catch (Exception ignored) {
+            }
+
             mainHandler.post(() -> {
+                editorialLoading = false;
                 if (seq != editorialSeq.get()
                         || ProfileManager.isKidsMode(activity) != kids
                         || activity.isFinishing() || activity.isDestroyed()) return;
@@ -942,7 +975,6 @@ public class MaxSearchController {
         public void onBindViewHolder(@NonNull PosterVH holder, int position) {
             CatalogDb.Item it = items.get(position);
             String title = displayTitle(it);
-            holder.posterIv.setImageBitmap(null);
             TmdbClient.loadCardPoster(activity, it.type, title, it.grp != null ? it.grp : "", it.logo, holder.posterIv, null);
 
             String grpLow = it.grp == null ? "" : it.grp.toLowerCase(Locale.ROOT);
@@ -1087,7 +1119,7 @@ public class MaxSearchController {
             CatalogDb.Item it = resultItems.get(position);
             String title = displayTitle(it);
             holder.titleTv.setText(title);
-            holder.thumbIv.setImageBitmap(null);
+            // ImageLoader checa cache em RAM antes de limpar
 
             if (it.type == 0) {
                 holder.thumbIv.setScaleType(ImageView.ScaleType.FIT_CENTER);

@@ -925,11 +925,10 @@ public class TmdbClient {
             String url = (cached.backdrop != null && !cached.backdrop.isEmpty()) ? cached.backdrop
                     : ((cached.poster != null && !cached.poster.isEmpty()) ? cached.poster : fallbackLogo);
             if (url != null && url.startsWith("http")) {
-                ImageLoader.get(ctx).load(url, iv);
+                ImageLoader.get(ctx).loadHero(url, iv);
                 return;
             }
         }
-        iv.setImageDrawable(null);
         final WeakReference<ImageView> ivRef = new WeakReference<>(iv);
         final Context appCtx = ctx.getApplicationContext();
         fetchDetails(appCtx, type, title, groupHint, entry -> {
@@ -939,7 +938,7 @@ public class TmdbClient {
             if (entry != null && entry.backdrop != null && !entry.backdrop.isEmpty()) url = entry.backdrop;
             else if (entry != null && entry.poster != null && !entry.poster.isEmpty()) url = entry.poster;
             else url = fallbackLogo;
-            if (url != null && url.startsWith("http")) ImageLoader.get(appCtx).load(url, target);
+            if (url != null && url.startsWith("http")) ImageLoader.get(appCtx).loadHero(url, target);
         });
     }
 
@@ -1151,7 +1150,11 @@ public class TmdbClient {
         final String cacheKey = (isTv ? "tv:" : "mv:") + query.toLowerCase(Locale.ROOT) + ":" + year;
         final HeroArt cached = HERO_ART_CACHE.get(cacheKey);
         if (cached != null) {
-            MAIN.post(() -> cb.onHeroArt(cached));
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                cb.onHeroArt(cached);
+            } else {
+                MAIN.post(() -> cb.onHeroArt(cached));
+            }
             return;
         }
         final Context appCtx = ctx.getApplicationContext();

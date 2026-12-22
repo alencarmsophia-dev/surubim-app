@@ -144,7 +144,7 @@ public class ImageLoader {
             return;
         }
         pool.execute(() -> {
-            Bitmap bmp = loadDiskOrNet(url, key, 192, 192);
+            Bitmap bmp = loadDiskOrNet(url, key, 192, 192, true);
             if (bmp != null) memCache.put(key, bmp);
             if (cb != null) main.post(() -> cb.onBitmap(bmp));
         });
@@ -171,23 +171,33 @@ public class ImageLoader {
     private void loadInternal(final String url, final ImageView iv, final int maxW, final int maxH,
                               final String prefix, final boolean keepPreviousWhileLoading, final boolean forceArgb, final LoadCallback cb) {
         if (iv == null) return;
-        iv.animate().cancel();
-        iv.setTag(url);
-        if (!keepPreviousWhileLoading) {
-            iv.setImageBitmap(null);
-        }
         if (url == null || !url.startsWith("http")) {
+            iv.animate().cancel();
+            iv.setTag(url);
+            if (!keepPreviousWhileLoading) iv.setImageBitmap(null);
             if (cb != null) cb.onBitmap(null);
             return;
         }
         final String key = prefix + md5(url);
+        // Fast-path 0ms em RAM: checa LruCache ANTES de limpar qualquer drawable (zero piscada!)
         Bitmap cached = memCache.get(key);
         if (cached != null && !cached.isRecycled()) {
             iv.animate().cancel();
+            iv.setTag(url);
             iv.setAlpha(1f);
             iv.setImageBitmap(cached);
             if (cb != null) cb.onBitmap(cached);
             return;
+        }
+        // Se já está exibindo exatamente esta URL com drawable válido, evita reset visual
+        if (url.equals(iv.getTag()) && iv.getDrawable() != null) {
+            iv.setAlpha(1f);
+            return;
+        }
+        iv.animate().cancel();
+        iv.setTag(url);
+        if (!keepPreviousWhileLoading) {
+            iv.setImageBitmap(null);
         }
         final WeakReference<ImageView> ivRef = new WeakReference<>(iv);
         pool.execute(() -> {
@@ -200,9 +210,14 @@ public class ImageLoader {
                     ImageView target = ivRef.get();
                     if (target != null && url.equals(target.getTag())) {
                         target.animate().cancel();
-                        target.setAlpha(0f);
-                        target.setImageBitmap(bmp);
-                        target.animate().alpha(1f).setDuration(150).start();
+                        if (target.getDrawable() == null) {
+                            target.setAlpha(0f);
+                            target.setImageBitmap(bmp);
+                            target.animate().alpha(1f).setDuration(120).start();
+                        } else {
+                            target.setAlpha(1f);
+                            target.setImageBitmap(bmp);
+                        }
                         if (cb != null) cb.onBitmap(bmp);
                     }
                 });
@@ -290,7 +305,7 @@ public class ImageLoader {
             }
             BitmapFactory.Options o2 = new BitmapFactory.Options();
             o2.inSampleSize = sample;
-            o2.inPreferredConfig = (forceArgb || (maxW > 360 && maxW < 600)) ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
+            o2.inPreferredConfig = forceArgb ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
             return BitmapFactory.decodeFile(f.getAbsolutePath(), o2);
         } catch (Throwable t) {
             return null;
