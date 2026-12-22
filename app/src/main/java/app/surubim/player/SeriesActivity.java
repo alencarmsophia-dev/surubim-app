@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -29,6 +30,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -545,20 +547,48 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
     }
 
     private void loadSimilarAsync() {
-        if (similarLoaded || seriesGroup == null || seriesGroup.trim().isEmpty()) return;
+        if (similarLoaded) return;
         similarLoaded = true;
         AppExecutors.io(() -> {
+            final int targetMin = 12;
+            final int targetMax = 16;
+            final boolean hideAdultPref = AdultContentFilter.isEnabled(getApplicationContext());
+            final boolean currentIsAdult = !hideAdultPref && (AdultContentFilter.isAdultGroup(seriesGroup)
+                    || AdultContentFilter.isAdultTitle(seriesName, seriesName));
+
             CatalogDb db = CatalogDb.get(getApplicationContext());
-            // Fetch larger pool in Kids mode so filtering never returns empty prematurely
-            int poolSize = kidsMode ? 60 : 18;
-            List<CatalogDb.Item> raw = db.getRelatedItems(2, seriesGroup, seriesName, poolSize);
-            if (kidsMode) {
-                raw = KidsContentFilter.filterList(getApplicationContext(), raw);
+            String currentNorm = SmartSearchHelper.normalize(CatalogDb.stripYear2000(seriesName));
+
+            List<CatalogDb.Item> out = new ArrayList<>(targetMax);
+            java.util.Set<String> seenNames = new java.util.HashSet<>(32);
+            if (!currentNorm.isEmpty()) seenNames.add(currentNorm);
+
+            // Tier 1: Mesma franquia (ex: todas as series Dexter)
+            List<String> franchiseQueries = buildFranchiseQueries(seriesName);
+            if (!franchiseQueries.isEmpty()) {
+                List<CatalogDb.Item> franHits = SmartSearchHelper.searchByType(db, 2, franchiseQueries, 24);
+                appendFilteredSimilar(franHits, out, seenNames, currentIsAdult, targetMax);
             }
-            if (raw != null && raw.size() > 12) {
-                raw = new ArrayList<>(raw.subList(0, 12));
+
+            // Tier 2: Relacionadas do mesmo grupo
+            if (out.size() < targetMax && seriesGroup != null && !seriesGroup.trim().isEmpty()) {
+                List<CatalogDb.Item> rel = db.getRelatedItems(2, seriesGroup, seriesName, 32);
+                appendFilteredSimilar(rel, out, seenNames, currentIsAdult, targetMax);
             }
-            final List<CatalogDb.Item> finalList = raw != null ? raw : Collections.emptyList();
+
+            // Tier 3: Backfill da mesma categoria
+            if (out.size() < targetMin && seriesGroup != null && !seriesGroup.trim().isEmpty()) {
+                List<CatalogDb.Item> sameGrp = db.queryPage(2, seriesGroup, 48, 0);
+                appendFilteredSimilar(sameGrp, out, seenNames, currentIsAdult, targetMax);
+            }
+
+            // Tier 4: Backfill geral de series (estritamente filtrado)
+            if (out.size() < targetMin) {
+                List<CatalogDb.Item> general = db.queryPage(2, null, 72, 0);
+                appendFilteredSimilar(general, out, seenNames, currentIsAdult, targetMax);
+            }
+
+            final List<CatalogDb.Item> finalList = new ArrayList<>(out);
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 similarItems.clear();
@@ -566,6 +596,56 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
                 if (activeTab == TAB_SIMILAR) rebuildRows();
             });
         });
+    }
+
+    private void appendFilteredSimilar(List<CatalogDb.Item> candidates, List<CatalogDb.Item> out,
+                                       java.util.Set<String> seenNames, boolean currentIsAdult, int maxItems) {
+        if (candidates == null || candidates.isEmpty() || out.size() >= maxItems) return;
+        for (CatalogDb.Item it : candidates) {
+            if (out.size() >= maxItems) break;
+            if (it == null || it.type != 2) continue;
+            if (kidsMode) {
+                if (!KidsContentFilter.isAllowed(it)) continue;
+            } else if (!currentIsAdult && AdultContentFilter.isAdultItem(it)) {
+                continue;
+            }
+            String display = (it.seriesName != null && !it.seriesName.trim().isEmpty()) ? it.seriesName : it.name;
+            String norm = SmartSearchHelper.normalize(CatalogDb.stripYear2000(display));
+            if (norm.isEmpty() || seenNames.contains(norm)) continue;
+            seenNames.add(norm);
+            out.add(it);
+        }
+    }
+
+    private static List<String> buildFranchiseQueries(String rawTitle) {
+        if (rawTitle == null) return Collections.emptyList();
+        String clean = CatalogDb.stripYear2000(rawTitle).trim();
+        String norm = SmartSearchHelper.normalize(clean);
+        if (norm.length() < 3) return Collections.emptyList();
+        List<String> queries = new ArrayList<>(2);
+        int sepIdx = clean.indexOf(':');
+        if (sepIdx < 0) sepIdx = clean.indexOf(" - ");
+        if (sepIdx >= 3) {
+            String prefix = SmartSearchHelper.normalize(clean.substring(0, sepIdx));
+            if (prefix.length() >= 3) queries.add(prefix);
+        }
+        String[] parts = norm.split("\\s+");
+        if (parts.length >= 2) {
+            StringBuilder lead = new StringBuilder();
+            int count = 0;
+            for (String p : parts) {
+                if (p.matches("\\d+") || p.matches("^[ivx]{1,4}$")) break;
+                if (lead.length() > 0) lead.append(' ');
+                lead.append(p);
+                count++;
+                if (count >= 2 && lead.length() >= 5) break;
+            }
+            String leadStr = lead.toString().trim();
+            if (leadStr.length() >= 4 && !queries.contains(leadStr)) {
+                queries.add(leadStr);
+            }
+        }
+        return queries;
     }
 
     private void rebuildRows() {
@@ -603,14 +683,9 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
                 empty.emptyText = "Nenhum título semelhante encontrado nesta categoria.";
                 rows.add(empty);
             } else {
-                for (int i = 0; i < similarItems.size(); i += 3) {
-                    RowItem r = new RowItem(RowItem.TYPE_SIMILAR_ROW);
-                    r.similarTriple = new ArrayList<>();
-                    for (int j = i; j < Math.min(i + 3, similarItems.size()); j++) {
-                        r.similarTriple.add(similarItems.get(j));
-                    }
-                    rows.add(r);
-                }
+                RowItem r = new RowItem(RowItem.TYPE_SIMILAR_ROW);
+                r.similarTriple = new ArrayList<>(similarItems);
+                rows.add(r);
             }
         } else {
             rows.add(new RowItem(RowItem.TYPE_DETAILS));
@@ -1160,12 +1235,7 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
                 evh.ivThumb.setTag(null);
                 evh.ivThumb.setImageBitmap(null);
             } else if (holder instanceof SimilarRowVH) {
-                SimilarRowVH svh = (SimilarRowVH) holder;
-                for (ImageView iv : svh.posters) {
-                    TmdbClient.cancelRequest(iv);
-                    iv.setTag(null);
-                    iv.setImageBitmap(null);
-                }
+                // Inner horizontal RecyclerView manages child recycling
             }
         }
     }
@@ -1969,80 +2039,243 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
     // VIEW HOLDER 4: SIMILAR 3-COLUMN POSTER ROW (Recycled, Kids-safe)
     // -------------------------------------------------------------------------
     private View buildSimilarRowView() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(20), dp(12), dp(20), 0);
-        row.setLayoutParams(new RecyclerView.LayoutParams(
+        RecyclerView rv = new RecyclerView(this);
+        rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        rv.setHasFixedSize(true);
+        rv.setItemViewCacheSize(8);
+        rv.setClipToPadding(false);
+        rv.setNestedScrollingEnabled(false);
+        rv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        rv.setPadding(dp(16), dp(16), dp(16), dp(24));
+        final int gapPx = dp(10);
+        rv.addItemDecoration(new RecyclerView.ItemDecoration() {
+            @Override
+            public void getItemOffsets(@NonNull Rect outRect, @NonNull View view,
+                                       @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+                int pos = parent.getChildAdapterPosition(view);
+                outRect.right = (pos >= 0 && parent.getAdapter() != null
+                        && pos < parent.getAdapter().getItemCount() - 1) ? gapPx : 0;
+            }
+        });
+        rv.setLayoutParams(new RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return row;
+        return rv;
     }
 
     private final class SimilarRowVH extends RecyclerView.ViewHolder {
-        final FrameLayout[] slots = new FrameLayout[3];
-        final ImageView[] posters = new ImageView[3];
-        final TextView[] titles = new TextView[3];
+        final SimilarHorizontalAdapter hAdapter;
 
         SimilarRowVH(View itemRoot) {
             super(itemRoot);
-            LinearLayout row = (LinearLayout) itemRoot;
-            int screenW = getResources().getDisplayMetrics().widthPixels;
-            int cardW = (screenW - dp(40) - dp(20)) / 3;
-            int cardH = (int) (cardW * 1.48f);
-
-            for (int i = 0; i < 3; i++) {
-                FrameLayout card = new FrameLayout(SeriesActivity.this);
-                card.setBackgroundColor(0xFF141414);
-                card.setClipToOutline(true);
-                card.setOutlineProvider(new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(6));
-                    }
-                });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cardH, 1f);
-                if (i < 2) lp.rightMargin = dp(10);
-                row.addView(card, lp);
-
-                ImageView iv = new ImageView(SeriesActivity.this);
-                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                card.addView(iv, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-                TextView tv = new TextView(SeriesActivity.this);
-                tv.setTextColor(0xFFE0E0E0);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                tv.setMaxLines(2);
-                tv.setEllipsize(TextUtils.TruncateAt.END);
-                tv.setGravity(Gravity.CENTER);
-                tv.setPadding(dp(6), dp(6), dp(6), dp(6));
-                card.addView(tv, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-                slots[i] = card;
-                posters[i] = iv;
-                titles[i] = tv;
-            }
+            RecyclerView rv = (RecyclerView) itemRoot;
+            hAdapter = new SimilarHorizontalAdapter(dp(156), dp(234), dp(4));
+            rv.setAdapter(hAdapter);
         }
 
-        void bind(List<CatalogDb.Item> triple) {
-            for (int i = 0; i < 3; i++) {
-                if (triple != null && i < triple.size()) {
-                    final CatalogDb.Item it = triple.get(i);
-                    slots[i].setVisibility(View.VISIBLE);
-                    titles[i].setText(cleanDisplayName(it.seriesName != null && !it.seriesName.isEmpty() ? it.seriesName : it.name));
-                    TmdbClient.loadCardPoster(SeriesActivity.this, 2, it.name, it.grp, it.logo, posters[i], null);
-                    slots[i].setOnClickListener(v -> {
-                        Intent intent = new Intent(SeriesActivity.this, SeriesActivity.class);
-                        intent.putExtra("series_name", it.seriesName != null && !it.seriesName.isEmpty() ? it.seriesName : it.name);
-                        intent.putExtra("logo", it.logo != null ? it.logo : "");
-                        startActivity(intent);
-                    });
-                } else {
-                    slots[i].setVisibility(View.INVISIBLE);
-                    slots[i].setOnClickListener(null);
+        void bind(List<CatalogDb.Item> items) {
+            hAdapter.submit(items);
+        }
+    }
+
+    private final class SimilarHorizontalAdapter extends RecyclerView.Adapter<SimilarHorizontalAdapter.PosterVH> {
+        private final int cardW;
+        private final int cardH;
+        private final int radiusPx;
+        private final List<CatalogDb.Item> items = new ArrayList<>();
+
+        SimilarHorizontalAdapter(int cardW, int cardH, int radiusPx) {
+            this.cardW = cardW;
+            this.cardH = cardH;
+            this.radiusPx = radiusPx;
+            setHasStableIds(true);
+        }
+
+        void submit(List<CatalogDb.Item> next) {
+            items.clear();
+            if (next != null) items.addAll(next);
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public long getItemId(int position) {
+            CatalogDb.Item it = items.get(position);
+            if (it.id > 0) return it.id;
+            String k = (it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+            return k != null ? k.hashCode() : position;
+        }
+
+        @NonNull
+        @Override
+        public PosterVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            FrameLayout card = new FrameLayout(SeriesActivity.this);
+            card.setLayoutParams(new RecyclerView.LayoutParams(cardW, cardH));
+            card.setBackgroundColor(0xFF14151B);
+            card.setClipToOutline(true);
+            card.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
                 }
+            });
+
+            ImageView ivPoster = new ImageView(SeriesActivity.this);
+            ivPoster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            ivPoster.setBackgroundColor(0xFF14151B);
+            card.addView(ivPoster, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            View topRightScrim = new View(SeriesActivity.this);
+            topRightScrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TR_BL,
+                    new int[]{0x88000000, 0x00000000}));
+            card.addView(topRightScrim, new FrameLayout.LayoutParams(
+                    dp(58), dp(58), Gravity.TOP | Gravity.END));
+
+            ImageButton btnMore = new ImageButton(SeriesActivity.this);
+            btnMore.setImageResource(R.drawable.ic_more_vert);
+            btnMore.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+            btnMore.setBackgroundColor(Color.TRANSPARENT);
+            btnMore.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            btnMore.setPadding(dp(8), dp(8), dp(6), dp(8));
+            btnMore.setContentDescription("Mais opções");
+            card.addView(btnMore, new FrameLayout.LayoutParams(
+                    dp(36), dp(36), Gravity.TOP | Gravity.END));
+
+            PosterVH vh = new PosterVH(card, ivPoster);
+            card.setOnClickListener(v -> {
+                if (vh.boundItem != null) openRelatedSeries(vh.boundItem);
+            });
+            btnMore.setOnClickListener(v -> {
+                if (vh.boundItem != null) showRelatedSeriesSheet(vh.boundItem);
+            });
+            return vh;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull PosterVH holder, int position) {
+            CatalogDb.Item it = items.get(position);
+            holder.boundItem = it;
+            String title = (it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+            TmdbClient.loadCardPoster(SeriesActivity.this, 2, title, it.grp, it.logo, holder.ivPoster, null);
+        }
+
+        @Override
+        public void onViewRecycled(@NonNull PosterVH holder) {
+            super.onViewRecycled(holder);
+            TmdbClient.cancelRequest(holder.ivPoster);
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+
+        final class PosterVH extends RecyclerView.ViewHolder {
+            final ImageView ivPoster;
+            CatalogDb.Item boundItem;
+            PosterVH(@NonNull View itemView, ImageView ivPoster) {
+                super(itemView);
+                this.ivPoster = ivPoster;
             }
         }
+    }
+
+    private void openRelatedSeries(CatalogDb.Item it) {
+        if (it == null) return;
+        String target = (it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+        Intent intent = new Intent(SeriesActivity.this, SeriesActivity.class);
+        intent.putExtra("series_name", target);
+        intent.putExtra("logo", it.logo != null ? it.logo : "");
+        startActivity(intent);
+    }
+
+    private void showRelatedSeriesSheet(final CatalogDb.Item it) {
+        if (it == null) return;
+        final String targetName = (it.seriesName != null && !it.seriesName.isEmpty()) ? it.seriesName : it.name;
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF121318);
+        float r = dp(20);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
+        sheet.setBackground(bg);
+        sheet.setPadding(0, dp(10), 0, dp(22));
+
+        View handle = new View(this);
+        GradientDrawable hbg = new GradientDrawable();
+        hbg.setColor(0x3DFFFFFF);
+        hbg.setCornerRadius(dp(3));
+        handle.setBackground(hbg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = dp(12);
+        sheet.addView(handle, hlp);
+
+        TextView header = new TextView(this);
+        header.setText(cleanDisplayName(targetName));
+        header.setTextColor(Color.WHITE);
+        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        header.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        header.setMaxLines(2);
+        header.setEllipsize(TextUtils.TruncateAt.END);
+        header.setPadding(dp(20), dp(4), dp(20), dp(14));
+        sheet.addView(header);
+
+        final Dialog dlg = createOledBottomSheet(sheet);
+
+        LinearLayout openRow = new LinearLayout(this);
+        openRow.setOrientation(LinearLayout.HORIZONTAL);
+        openRow.setGravity(Gravity.CENTER_VERTICAL);
+        openRow.setPadding(dp(20), dp(13), dp(20), dp(13));
+        ImageView icInfo = new ImageView(this);
+        icInfo.setImageResource(R.drawable.ic_info);
+        icInfo.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        openRow.addView(icInfo, new LinearLayout.LayoutParams(dp(21), dp(21)));
+        TextView tvOpen = new TextView(this);
+        tvOpen.setText("Ver episódios e detalhes");
+        tvOpen.setTextColor(Color.WHITE);
+        tvOpen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tvOpen.setPadding(dp(16), 0, 0, 0);
+        openRow.addView(tvOpen);
+        openRow.setOnClickListener(v -> {
+            dlg.dismiss();
+            openRelatedSeries(it);
+        });
+        sheet.addView(openRow);
+
+        LinearLayout favRow = new LinearLayout(this);
+        favRow.setOrientation(LinearLayout.HORIZONTAL);
+        favRow.setGravity(Gravity.CENTER_VERTICAL);
+        favRow.setPadding(dp(20), dp(13), dp(20), dp(13));
+        final ImageView icFav = new ImageView(this);
+        icFav.setImageResource(R.drawable.ic_plus);
+        icFav.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        favRow.addView(icFav, new LinearLayout.LayoutParams(dp(21), dp(21)));
+        final TextView tvFav = new TextView(this);
+        tvFav.setText("Adicionar à Minha lista");
+        tvFav.setTextColor(Color.WHITE);
+        tvFav.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tvFav.setPadding(dp(16), 0, 0, 0);
+        favRow.addView(tvFav);
+        AppExecutors.io(() -> {
+            boolean fav = CatalogDb.get(getApplicationContext()).isFavorite(it);
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed() || !dlg.isShowing()) return;
+                icFav.setImageResource(fav ? R.drawable.ic_check : R.drawable.ic_plus);
+                tvFav.setText(fav ? "Remover da Minha lista" : "Adicionar à Minha lista");
+            });
+        });
+        favRow.setOnClickListener(v -> AppExecutors.io(() -> {
+            boolean nowFav = CatalogDb.get(getApplicationContext()).toggleFavorite(it);
+            CloudSyncHelper.pushAsync(getApplicationContext());
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(SeriesActivity.this, nowFav ? "Salvo na Minha lista" : "Removido da Minha lista", Toast.LENGTH_SHORT).show();
+                dlg.dismiss();
+            });
+        }));
+        sheet.addView(favRow);
+
+        dlg.show();
     }
 
     // -------------------------------------------------------------------------
@@ -2063,34 +2296,61 @@ public class SeriesActivity extends AppCompatActivity implements DownloadManager
 
         void bind() {
             col.removeAllViews();
-            String ov = (richDetails != null && !richDetails.overview.isEmpty())
-                    ? richDetails.overview
-                    : (tmdbEntry != null && tmdbEntry.overview != null ? tmdbEntry.overview : "");
-            if (!ov.isEmpty()) addDetailBlock(col, "Sinopse", ov);
+            int sections = 0;
 
             if (richDetails != null && !richDetails.certification.isEmpty()) {
                 String certLine = richDetails.certification
                         + (!richDetails.certificationDesc.isEmpty() ? (" — " + richDetails.certificationDesc) : "");
-                addDetailBlock(col, "Classificação indicativa", certLine);
+                addDetailBlock(col, "Informações de classificação", certLine);
+                sections++;
             }
-            if (richDetails != null && !richDetails.genres.isEmpty()) {
-                addDetailBlock(col, "Gêneros", TextUtils.join(", ", richDetails.genres));
+
+            String rawMeta = (seriesName != null ? seriesName : "") + " " + (seriesGroup != null ? seriesGroup : "");
+            boolean hasDub = java.util.regex.Pattern.compile("(?i)\\b(dublado|dub|dual|nacional)\\b").matcher(rawMeta).find();
+            boolean hasLeg = java.util.regex.Pattern.compile("(?i)\\b(legendado|leg|dual)\\b").matcher(rawMeta).find();
+            List<String> audioLangs = new ArrayList<>();
+            if (hasDub) audioLangs.add("Português (Brasil)");
+            if (richDetails != null && richDetails.spokenLanguages != null) {
+                for (String lang : richDetails.spokenLanguages) {
+                    if (!lang.isEmpty() && !audioLangs.contains(lang)) audioLangs.add(lang);
+                }
             }
+            if (hasLeg) {
+                addDetailBlock(col, "Idiomas das legendas", "Português (Brasil)");
+                sections++;
+            }
+            if (!audioLangs.isEmpty()) {
+                addDetailBlock(col, "Idiomas do áudio", TextUtils.join(", ", audioLangs));
+                sections++;
+            }
+
             if (richDetails != null && !richDetails.cast.isEmpty()) {
-                addDetailBlock(col, "Elenco principal", TextUtils.join(", ", richDetails.cast));
+                addDetailBlock(col, "Estrelando", TextUtils.join(", ", richDetails.cast));
+                sections++;
             }
             if (richDetails != null && !richDetails.directorOrCreator.isEmpty()) {
                 addDetailBlock(col, "Criação", richDetails.directorOrCreator);
+                sections++;
             }
-            if (seriesGroup != null && !seriesGroup.trim().isEmpty()) {
-                addDetailBlock(col, "Categoria", seriesGroup.trim());
+            if (richDetails != null && richDetails.writers != null && !richDetails.writers.isEmpty()) {
+                addDetailBlock(col, "Roteiristas", TextUtils.join(", ", richDetails.writers));
+                sections++;
             }
+            if (richDetails != null && richDetails.producers != null && !richDetails.producers.isEmpty()) {
+                addDetailBlock(col, "Produtores", TextUtils.join(", ", richDetails.producers));
+                sections++;
+            }
+
             int totalEps = 0;
             for (List<CatalogDb.Item> l : seasonMap.values()) totalEps += l.size();
             if (!seasonNumbers.isEmpty()) {
                 addDetailBlock(col, "Disponível no catálogo",
                         seasonNumbers.size() + (seasonNumbers.size() == 1 ? " temporada" : " temporadas")
                                 + " • " + totalEps + " episódios");
+                sections++;
+            }
+            if (sections == 0) {
+                addDetailBlock(col, "Detalhes", "Informações técnicas indisponíveis para este título.");
             }
         }
     }
