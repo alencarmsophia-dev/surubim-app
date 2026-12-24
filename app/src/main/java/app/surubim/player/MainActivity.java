@@ -85,6 +85,8 @@ import java.util.regex.Pattern;
  */
 public class MainActivity extends AppCompatActivity implements DownloadManagerHelper.Listener {
     private static boolean expiryRemindedThisSession = false;
+    private boolean showingExpiryNotice = false;
+    private long lastVersionCheckMs = 0L;
     private static final int PAGE_SIZE = 60;
     private static final int ALL_CAP = 120;
     private static final Pattern LEAD_DOTS = Pattern.compile("^[\\s•·∙●○▪▫◆◇★☆.\\-|►▸»]+");
@@ -538,7 +540,9 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.postDelayed(noticePollTick, 600000);
         if (activeTab == 4) refreshDownloads();
         refreshTopProfileAvatars();
-        maybeShowExpiryReminder();
+        if (System.currentTimeMillis() - lastVersionCheckMs > 30000L) {
+            checkVersionAsync();
+        }
         handler.removeCallbacks(whatsNewTick);
         handler.postDelayed(whatsNewTick, 1400L);
     }
@@ -4347,6 +4351,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     // ==================== VERSÃO E ATUALIZAÇÃO ====================
     private void checkVersionAsync() {
+        lastVersionCheckMs = System.currentTimeMillis();
         AppExecutors.io(() -> {
             try {
                 SharedPreferences sp = ApiClient.prefs(this);
@@ -4368,12 +4373,17 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                             });
                         }
                     }
-                    final String expAt = r.json.optString("expires_at", "");
-                    if (!expAt.isEmpty() && !"null".equals(expAt)) {
-                        sp.edit().putString("expires_at", expAt).apply();
+                    if (r.json.has("expires_at")) {
+                        final String expAt = r.json.isNull("expires_at") ? "" : r.json.optString("expires_at", "").trim();
+                        if (!expAt.isEmpty() && !"null".equalsIgnoreCase(expAt)) {
+                            sp.edit().putString("expires_at", expAt).apply();
+                        } else {
+                            sp.edit().remove("expires_at").apply();
+                        }
                         runOnUiThread(() -> {
                             if (isFinishing() || isDestroyed()) return;
                             checkExpiryWarning();
+                            maybeShowExpiryReminder();
                         });
                     }
                     final String noticeText = r.json.optString("notice", "").trim();
@@ -4970,11 +4980,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     }
 
 
-    // 4A. Número gigante vazado com contorno (estilo cinema Prime Video) para o Top 10
+    // 4A. Número gigante vazado com contorno (estilo cinema Prime Video) + efeito 3D encaixado no 10
     private static class OutlinedRankView extends View {
         private final android.graphics.Paint fillPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Paint strokePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint backFillPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint backStrokePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint shadowPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private String rankText = "1";
+        private int rankNum = 1;
+        private float cachedDigitOneWidth = 0f;
         private final float density;
 
         OutlinedRankView(Context ctx, boolean kidsMode) {
@@ -4994,14 +5009,39 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             strokePaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
             strokePaint.setColor(kidsMode ? Color.parseColor("#38BDF8") : Color.parseColor("#EEF1F7"));
             strokePaint.setTextAlign(android.graphics.Paint.Align.LEFT);
+
+            backFillPaint.setTypeface(tf);
+            backFillPaint.setStyle(android.graphics.Paint.Style.FILL);
+            backFillPaint.setColor(Color.parseColor("#0B0E16"));
+            backFillPaint.setTextAlign(android.graphics.Paint.Align.LEFT);
+
+            backStrokePaint.setTypeface(tf);
+            backStrokePaint.setStyle(android.graphics.Paint.Style.STROKE);
+            backStrokePaint.setStrokeWidth(2.2f * density);
+            backStrokePaint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            backStrokePaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            backStrokePaint.setColor(kidsMode ? Color.parseColor("#2A9FD6") : Color.parseColor("#B6C0D0"));
+            backStrokePaint.setTextAlign(android.graphics.Paint.Align.LEFT);
+
+            shadowPaint.setTypeface(tf);
+            shadowPaint.setStyle(android.graphics.Paint.Style.FILL_AND_STROKE);
+            shadowPaint.setStrokeWidth(3.2f * density);
+            shadowPaint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            shadowPaint.setColor(Color.parseColor("#D9030407"));
+            shadowPaint.setTextAlign(android.graphics.Paint.Align.LEFT);
         }
 
         void setRank(int rank) {
+            this.rankNum = rank;
             this.rankText = String.valueOf(rank);
-            float spSize = (rank >= 10) ? 76f : 96f;
+            float spSize = (rank >= 10) ? 80f : 96f;
             float px = spSize * density;
             fillPaint.setTextSize(px);
             strokePaint.setTextSize(px);
+            backFillPaint.setTextSize(px);
+            backStrokePaint.setTextSize(px);
+            shadowPaint.setTextSize(px);
+            cachedDigitOneWidth = (rank >= 10) ? fillPaint.measureText("1") : 0f;
             invalidate();
         }
 
@@ -5009,10 +5049,30 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         protected void onDraw(android.graphics.Canvas canvas) {
             super.onDraw(canvas);
             if (rankText == null || rankText.isEmpty()) return;
-            android.graphics.Rect bounds = new android.graphics.Rect();
-            strokePaint.getTextBounds(rankText, 0, rankText.length(), bounds);
-            float x = 3f * density;
             float y = getHeight() - (6f * density);
+
+            if (rankNum >= 10 && rankText.length() == 2) {
+                String d1 = rankText.substring(0, 1);
+                String d2 = rankText.substring(1, 2);
+                float x1 = 1f * density;
+                float x2 = x1 + (cachedDigitOneWidth * 0.56f);
+                float y2 = y - (1.5f * density);
+
+                // 1) "0" com profundidade 3D atrás do "1"
+                canvas.drawText(d2, x2 + (2.2f * density), y2 + (2.2f * density), shadowPaint);
+                canvas.drawText(d2, x2, y2, backStrokePaint);
+                canvas.drawText(d2, x2, y2, backFillPaint);
+
+                // 2) Sombra projetada do "1" sobre o "0"
+                canvas.drawText(d1, x1 + (4.2f * density), y + (1.2f * density), shadowPaint);
+
+                // 3) "1" em primeiro plano, afastado à esquerda
+                canvas.drawText(d1, x1, y, strokePaint);
+                canvas.drawText(d1, x1, y, fillPaint);
+                return;
+            }
+
+            float x = 3f * density;
             canvas.drawText(rankText, x, y, strokePaint);
             canvas.drawText(rankText, x, y, fillPaint);
         }
@@ -5037,14 +5097,16 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
         class VH extends RecyclerView.ViewHolder {
             OutlinedRankView rankView;
+            LinearLayout colBox;
             ImageView ivBackdrop, ivLogo;
             TextView tvTitleFallback, tvPillType, tvPillRating, tvMeta;
             String bindKey;
 
-            VH(View v, OutlinedRankView rankView, ImageView ivBackdrop, ImageView ivLogo,
+            VH(View v, OutlinedRankView rankView, LinearLayout colBox, ImageView ivBackdrop, ImageView ivLogo,
                TextView tvTitleFallback, TextView tvPillType, TextView tvPillRating, TextView tvMeta) {
                 super(v);
                 this.rankView = rankView;
+                this.colBox = colBox;
                 this.ivBackdrop = ivBackdrop;
                 this.ivLogo = ivLogo;
                 this.tvTitleFallback = tvTitleFallback;
@@ -5067,7 +5129,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
             // Camada 1 (trás/esquerda): Número gigante vazado parcialmente atrás do card 16:9
             OutlinedRankView rankView = new OutlinedRankView(MainActivity.this, kidsMode);
-            FrameLayout.LayoutParams numLp = new FrameLayout.LayoutParams(dp(74), dp(112), Gravity.TOP | Gravity.START);
+            FrameLayout.LayoutParams numLp = new FrameLayout.LayoutParams(dp(104), dp(112), Gravity.TOP | Gravity.START);
             numLp.topMargin = Math.max(0, cardH - dp(108));
             numLp.leftMargin = 0;
             root.addView(rankView, numLp);
@@ -5187,7 +5249,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 return false;
             });
 
-            return new VH(root, rankView, ivBackdrop, ivLogo, tvTitleFallback, tvPillType, tvPillRating, tvMeta);
+            return new VH(root, rankView, col, ivBackdrop, ivLogo, tvTitleFallback, tvPillType, tvPillRating, tvMeta);
         }
 
         private void applyMetaRow(VH h, CatalogDb.Item it, CatalogDb.TmdbEntry entry) {
@@ -5225,7 +5287,21 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             final CatalogDb.Item it = data.get(pos);
             final String key = it.type + ":" + it.name + ":" + pos;
             h.bindKey = key;
-            h.rankView.setRank(pos + 1);
+            final int rank = pos + 1;
+            h.rankView.setRank(rank);
+            final int peek = (rank >= 10) ? (rankPeek + dp(12)) : rankPeek;
+            ViewGroup.LayoutParams rlpCur = h.itemView.getLayoutParams();
+            if (rlpCur != null && rlpCur.width != cardW + peek) {
+                rlpCur.width = cardW + peek;
+                h.itemView.setLayoutParams(rlpCur);
+            }
+            if (h.colBox != null && h.colBox.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams clp = (FrameLayout.LayoutParams) h.colBox.getLayoutParams();
+                if (clp.leftMargin != peek) {
+                    clp.leftMargin = peek;
+                    h.colBox.setLayoutParams(clp);
+                }
+            }
 
             final String displayTitle = cleanDisplayTitle(it.name);
             h.tvTitleFallback.setText(displayTitle);
@@ -5816,16 +5892,32 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         try {
             SharedPreferences sp = ApiClient.prefs(this);
             String raw = sp.getString("expires_at", "").trim();
-            if (raw.isEmpty() || "null".equalsIgnoreCase(raw)) return;
-            long expMs = parseIsoUtc(raw);
-            if (expMs <= 0) return;
-            long diffMs = expMs - System.currentTimeMillis();
-            if (diffMs <= 0 || diffMs > 3L * 24L * 3600L * 1000L) return;
-            int days = (int) Math.max(1, Math.ceil(diffMs / (24.0 * 3600.0 * 1000.0)));
+            boolean shouldShow = false;
+            int days = 0;
+            if (!raw.isEmpty() && !"null".equalsIgnoreCase(raw)) {
+                long expMs = parseIsoUtc(raw);
+                if (expMs > 0) {
+                    long diffMs = expMs - System.currentTimeMillis();
+                    if (diffMs > 0 && diffMs <= 3L * 24L * 3600L * 1000L) {
+                        shouldShow = true;
+                        days = (int) Math.max(1, Math.ceil(diffMs / (24.0 * 3600.0 * 1000.0)));
+                    }
+                }
+            }
+            if (!shouldShow) {
+                if (showingExpiryNotice && !showingSyncNotice && tvHomeNotice != null) {
+                    tvHomeNotice.setVisibility(View.GONE);
+                    tvHomeNotice.setOnClickListener(null);
+                }
+                showingExpiryNotice = false;
+                return;
+            }
+            if (tvHomeNotice == null) return;
             final String uname = sp.getString("username", "");
             final String msg = (days == 1)
                     ? "Seu acesso vence amanhã — toque aqui para renovar no WhatsApp"
                     : ("Seu acesso vence em " + days + " dias — toque aqui para renovar no WhatsApp");
+            showingExpiryNotice = true;
             tvHomeNotice.setText(msg);
             tvHomeNotice.setVisibility(View.VISIBLE);
             tvHomeNotice.setOnClickListener(v -> {
