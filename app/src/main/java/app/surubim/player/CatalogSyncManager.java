@@ -267,16 +267,21 @@ public final class CatalogSyncManager {
                 }
             });
 
-            sp.edit()
+            SharedPreferences.Editor ed = sp.edit()
                     .putBoolean("catalog_ready", true)
                     .putBoolean("loaded_0", true)
                     .putBoolean("loaded_1", true)
                     .putBoolean("loaded_2", true)
                     .putInt("version", remoteVer > 0 ? remoteVer : (localVer + 1))
                     .putLong("cat_last_sync_ms", System.currentTimeMillis())
-                    .putLong("cat_silent_chk", System.currentTimeMillis())
-                    .apply();
+                    .putLong("cat_silent_chk", System.currentTimeMillis());
+            org.json.JSONArray tk = res.json.optJSONArray("tmdb_keys");
+            if (tk != null && tk.length() > 0) ed.putString("tmdb_keys", tk.toString());
+            org.json.JSONArray ok = res.json.optJSONArray("omdb_keys");
+            if (ok != null && ok.length() > 0) ed.putString("omdb_keys", ok.toString());
+            ed.apply();
 
+            TmdbClient.clearNegativeCaches();
             emitFinished(true, "Catálogo atualizado em segundo plano!");
             return SyncOutcome.UPDATED;
         } catch (Exception e) {

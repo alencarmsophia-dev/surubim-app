@@ -48,7 +48,7 @@ import java.util.regex.Pattern;
 public class TmdbClient {
     private static final String IMG_POSTER = "https://image.tmdb.org/t/p/w500";
     private static final String IMG_BACKDROP = "https://image.tmdb.org/t/p/w1280";
-    private static final String CACHE_PREFIX = "v7:";
+    private static final String CACHE_PREFIX = "v8:";
     private static final long MIN_INTERVAL_MS = 60L;
     private static final int MAX_HTTP_BYTES = 2 * 1024 * 1024;
 
@@ -125,6 +125,36 @@ public class TmdbClient {
 
     private static volatile String cachedRawTmdbKeys = null;
     private static volatile List<String> cachedTmdbKeys = new ArrayList<>();
+
+    public static void clearNegativeCaches() {
+        cachedRawTmdbKeys = null;
+        try {
+            Map<String, CatalogDb.TmdbEntry> snap = MEM_CACHE.snapshot();
+            for (Map.Entry<String, CatalogDb.TmdbEntry> e : snap.entrySet()) {
+                CatalogDb.TmdbEntry v = e.getValue();
+                if (v == null || ((v.poster == null || v.poster.isEmpty()) && (v.backdrop == null || v.backdrop.isEmpty()))) {
+                    MEM_CACHE.remove(e.getKey());
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Map<String, HeroArt> hsnap = HERO_ART_CACHE.snapshot();
+            for (Map.Entry<String, HeroArt> e : hsnap.entrySet()) {
+                HeroArt a = e.getValue();
+                if (a == null || ((a.artworkUrl == null || a.artworkUrl.isEmpty()) && (a.logoUrl == null || a.logoUrl.isEmpty()))) {
+                    HERO_ART_CACHE.remove(e.getKey());
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Map<String, String> lsnap = LOGO_CACHE.snapshot();
+            for (Map.Entry<String, String> e : lsnap.entrySet()) {
+                if (e.getValue() == null || e.getValue().isEmpty()) {
+                    LOGO_CACHE.remove(e.getKey());
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
 
     private static List<String> getKeys(Context ctx) {
         String raw = "";
@@ -305,11 +335,34 @@ public class TmdbClient {
         return y;
     }
 
+    private static boolean isSpecialOrDocTitle(String normTitle) {
+        if (normTitle == null || normTitle.isEmpty()) return false;
+        return normTitle.contains("anniversary") || normTitle.contains("aniversario")
+                || normTitle.contains("reunion") || normTitle.contains("reencontro")
+                || normTitle.contains("making of") || normTitle.contains("behind the scenes")
+                || normTitle.contains("bastidores") || normTitle.contains("especial")
+                || normTitle.contains("special") || normTitle.contains("documentario")
+                || normTitle.contains("documentary") || normTitle.contains("tributo")
+                || normTitle.contains("tribute") || normTitle.contains("20th")
+                || normTitle.contains("25th") || normTitle.contains("10th");
+    }
+
+    private static boolean hasDocumentaryGenre(JSONObject obj) {
+        if (obj == null) return false;
+        JSONArray g = obj.optJSONArray("genre_ids");
+        if (g == null) return false;
+        for (int i = 0; i < g.length(); i++) {
+            if (g.optInt(i, -1) == 99) return true;
+        }
+        return false;
+    }
+
     private static JSONObject pickBestTmdbResult(JSONArray results, String cleanQuery, String queryYear, boolean isTv) {
         if (results == null || results.length() == 0) return null;
         String qNorm = normTmdb(cleanQuery);
         if (qNorm.isEmpty()) return null;
         String[] qToks = qNorm.split(" ");
+        boolean queryWantsSpecial = isSpecialOrDocTitle(qNorm);
         int qYearNum = 0;
         if (queryYear != null && queryYear.length() == 4) {
             try { qYearNum = Integer.parseInt(queryYear); } catch (Exception ignored) {}
@@ -317,11 +370,16 @@ public class TmdbClient {
 
         JSONObject best = null;
         int bestScore = Integer.MIN_VALUE;
-        int limit = Math.min(results.length(), 10);
+        int limit = Math.min(results.length(), 14);
 
         for (int i = 0; i < limit; i++) {
             JSONObject obj = results.optJSONObject(i);
             if (obj == null) continue;
+            String mt = obj.optString("media_type", "");
+            if (!mt.isEmpty()) {
+                if (isTv && !"tv".equalsIgnoreCase(mt)) continue;
+                if (!isTv && !"movie".equalsIgnoreCase(mt)) continue;
+            }
             String t1 = normTmdb(isTv ? obj.optString("name", "") : obj.optString("title", ""));
             String t2 = normTmdb(isTv ? obj.optString("original_name", "") : obj.optString("original_title", ""));
             String cand = !t1.isEmpty() ? t1 : t2;
@@ -348,16 +406,25 @@ public class TmdbClient {
                 score += (ratio * 60) / 100;
             }
 
+            if (!queryWantsSpecial && (isSpecialOrDocTitle(t1) || isSpecialOrDocTitle(t2) || hasDocumentaryGenre(obj))) {
+                score -= 180;
+            }
+
             String dt = isTv ? obj.optString("first_air_date", "") : obj.optString("release_date", "");
-            if (qYearNum > 0 && dt != null && dt.length() >= 4) {
-                try {
-                    int rYear = Integer.parseInt(dt.substring(0, 4));
-                    int diff = Math.abs(rYear - qYearNum);
-                    if (diff == 0) score += 35;
-                    else if (diff == 1) score += 18;
-                    else if (diff <= 3) score += 5;
-                    else if (diff >= 6 && !exact) score -= 35;
-                } catch (Exception ignored) {}
+            int rYear = 0;
+            if (dt != null && dt.length() >= 4) {
+                try { rYear = Integer.parseInt(dt.substring(0, 4)); } catch (Exception ignored) {}
+            }
+            if (qYearNum > 0 && rYear > 0) {
+                int diff = Math.abs(rYear - qYearNum);
+                if (diff == 0) score += 35;
+                else if (diff == 1) score += 18;
+                else if (diff <= 3) score += 5;
+                else if (diff >= 6 && !exact) score -= 35;
+            } else if (exact && rYear >= 2025) {
+                score += 45;
+            } else if (exact && rYear >= 2023) {
+                score += 20;
             }
 
             String pp = obj.optString("poster_path", "");
@@ -528,12 +595,7 @@ public class TmdbClient {
                     return omdbFallback;
                 }
 
-                // Guarda miss apenas em RAM (não envenena SQLite se foi erro temporário)
-                if (results != null) {
-                    CatalogDb.TmdbEntry emptyEntry = new CatalogDb.TmdbEntry();
-                    MEM_CACHE.put(cacheKey, emptyEntry);
-                    return emptyEntry;
-                }
+                // Nunca guarda entrada vazia em RAM/SQLite para permitir recuperação imediata após atualização de catálogo
                 return null;
             } finally {
                 IN_FLIGHT_LOCKS.remove(cacheKey, lock);
@@ -834,8 +896,8 @@ public class TmdbClient {
         List<String> keys = getKeys(ctx);
         if (keys.isEmpty()) return out;
         String kind = (type == 2) ? "tv" : "movie";
-        String prefKey = "tmdb_trend_" + kind;
-        String prefTs = "tmdb_trend_ts_" + kind;
+        String prefKey = "tmdb_trend_v2_" + kind;
+        String prefTs = "tmdb_trend_v2_ts_" + kind;
         long now = System.currentTimeMillis();
         long savedTs = ApiClient.prefs(ctx).getLong(prefTs, 0);
         String savedJson = ApiClient.prefs(ctx).getString(prefKey, "");
@@ -973,8 +1035,12 @@ public class TmdbClient {
         HeroArt art = HERO_ART_CACHE.get(cacheKey);
         if (art == null) {
             art = fetchHeroArtSync(ctx.getApplicationContext(), isTv, cleaned[0], cleaned[1]);
-            HERO_ART_CACHE.put(cacheKey, art);
-            LOGO_CACHE.put(cacheKey, art.logoUrl != null ? art.logoUrl : "");
+            if (art != null && ((art.artworkUrl != null && !art.artworkUrl.isEmpty()) || (art.logoUrl != null && !art.logoUrl.isEmpty()))) {
+                HERO_ART_CACHE.put(cacheKey, art);
+                if (art.logoUrl != null && !art.logoUrl.isEmpty()) {
+                    LOGO_CACHE.put(cacheKey, art.logoUrl);
+                }
+            }
         }
         ImageLoader loader = ImageLoader.get(ctx.getApplicationContext());
         if (art.isTextless && art.artworkUrl != null && !art.artworkUrl.isEmpty()) {
@@ -1160,8 +1226,12 @@ public class TmdbClient {
         final Context appCtx = ctx.getApplicationContext();
         (isTv ? EXEC_SERIES : EXEC).execute(() -> {
             HeroArt found = fetchHeroArtSync(appCtx, isTv, query, year);
-            HERO_ART_CACHE.put(cacheKey, found);
-            LOGO_CACHE.put(cacheKey, found.logoUrl != null ? found.logoUrl : "");
+            if (found != null && ((found.artworkUrl != null && !found.artworkUrl.isEmpty()) || (found.logoUrl != null && !found.logoUrl.isEmpty()))) {
+                HERO_ART_CACHE.put(cacheKey, found);
+                if (found.logoUrl != null && !found.logoUrl.isEmpty()) {
+                    LOGO_CACHE.put(cacheKey, found.logoUrl);
+                }
+            }
             MAIN.post(() -> cb.onHeroArt(found));
         });
     }
@@ -1214,6 +1284,16 @@ public class TmdbClient {
                 if (results != null && results.length() > 0) {
                     JSONObject best = pickBestTmdbResult(results, query, year, isTv);
                     if (best != null) tmdbId = best.optInt("id", -1);
+                }
+                if (tmdbId <= 0 && year != null && !year.isEmpty()) {
+                    JSONArray rNoYr = searchTmdbRaw(keys, isTv, endpoint, "pt-BR", query, "");
+                    JSONObject best2 = pickBestTmdbResult(rNoYr, query, "", isTv);
+                    if (best2 != null) tmdbId = best2.optInt("id", -1);
+                }
+                if (tmdbId <= 0) {
+                    JSONArray rEn = searchTmdbRaw(keys, isTv, endpoint, "en-US", query, "");
+                    JSONObject best3 = pickBestTmdbResult(rEn, query, year, isTv);
+                    if (best3 != null) tmdbId = best3.optInt("id", -1);
                 }
                 break;
             } catch (Exception ignored) {

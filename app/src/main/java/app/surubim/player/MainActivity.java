@@ -112,6 +112,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private LinearLayout homeUpdateCard;
     private TextView tvUpdateVerTag;
     private boolean showingSyncNotice = false;
+    private volatile boolean pendingPostSyncWarmup = false;
     private final CatalogSyncManager.Listener catalogSyncListener = new CatalogSyncManager.Listener() {
         @Override
         public void onCatalogSyncProgress(int percent, String stage) {
@@ -133,6 +134,8 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 showingSyncNotice = false;
             }
             if (updated) {
+                TmdbClient.clearNegativeCaches();
+                pendingPostSyncWarmup = true;
                 if (moviesExplore != null) moviesExplore.invalidate();
                 if (seriesExplore != null) seriesExplore.invalidate();
                 if (maxSearchCtrl != null) maxSearchCtrl.onCatalogUpdated();
@@ -1202,9 +1205,11 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             collectPrewarmSplit(series, 4, priorityCards, deferredCards);
             collectPrewarmSplit(favs, 0, priorityCards, deferredCards);
 
-            // Pré-aquecimento estratégico na entrada (banners HD do Hero + capas visíveis + Top 10 16:9 com logo TMDB)
-            TmdbClient.prewarmHomeSync(this, heroes, priorityCards, deferredCards, startupCurtainDismissed ? 1200L : 5500L);
-            TmdbClient.prewarmTop10Sync(this, top10Movies, top10Series, 3, startupCurtainDismissed ? 800L : 2400L);
+            // Pré-aquecimento estratégico na entrada e após atualização automática (garante banners TMDB 100% preenchidos)
+            boolean fullWarm = !startupCurtainDismissed || pendingPostSyncWarmup;
+            pendingPostSyncWarmup = false;
+            TmdbClient.prewarmHomeSync(this, heroes, priorityCards, deferredCards, fullWarm ? 4500L : 1800L);
+            TmdbClient.prewarmTop10Sync(this, top10Movies, top10Series, 3, fullWarm ? 2400L : 1200L);
             TmdbClient.prewarmTop10RemainingAsync(this, top10Movies, top10Series, 3);
 
             final List<CatalogDb.Item> finalMovies = movies;
@@ -4358,6 +4363,10 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
                 int cur = sp.getInt("version", 0);
                 ApiClient.ApiResult r = ApiClient.checkVersion(this, sp.getString("token", ""));
                 if (r.code == 200 && r.json != null) {
+                    org.json.JSONArray tkVer = r.json.optJSONArray("tmdb_keys");
+                    if (tkVer != null && tkVer.length() > 0) sp.edit().putString("tmdb_keys", tkVer.toString()).apply();
+                    org.json.JSONArray okVer = r.json.optJSONArray("omdb_keys");
+                    if (okVer != null && okVer.length() > 0) sp.edit().putString("omdb_keys", okVer.toString()).apply();
                     int latest = r.json.optInt("version", cur);
                     if (latest > cur && cur > 0) {
                         if (CatalogSyncManager.isOnWifi(this)) {
