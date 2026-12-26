@@ -49,7 +49,7 @@ public class TmdbClient {
     private static final String IMG_POSTER = "https://image.tmdb.org/t/p/w500";
     private static final String IMG_BACKDROP = "https://image.tmdb.org/t/p/w1280";
     private static final String CACHE_PREFIX = "v8:";
-    private static final long MIN_INTERVAL_MS = 60L;
+    private static final long MIN_INTERVAL_MS = 20L;
     private static final int MAX_HTTP_BYTES = 2 * 1024 * 1024;
 
     private static final Pattern YEAR_RE = Pattern.compile("\\b(19\\d{2}|20\\d{2})\\b");
@@ -71,9 +71,10 @@ public class TmdbClient {
         return exec;
     }
 
-    private static final ExecutorService EXEC = newBoundedPool(3, "SurubimTmdbMov", Thread.NORM_PRIORITY - 1);
-    private static final ExecutorService EXEC_SERIES = newBoundedPool(2, "SurubimTmdbSer", Thread.NORM_PRIORITY - 1);
-    private static final ExecutorService PREWARM_EXEC = newBoundedPool(2, "SurubimTmdbWarm", Thread.MIN_PRIORITY + 1);
+    private static final ExecutorService EXEC_PRIORITY = newBoundedPool(4, "SurubimTmdbPrio", Thread.NORM_PRIORITY);
+    private static final ExecutorService EXEC = newBoundedPool(5, "SurubimTmdbMov", Thread.NORM_PRIORITY - 1);
+    private static final ExecutorService EXEC_SERIES = newBoundedPool(4, "SurubimTmdbSer", Thread.NORM_PRIORITY - 1);
+    private static final ExecutorService PREWARM_EXEC = newBoundedPool(4, "SurubimTmdbWarm", Thread.MIN_PRIORITY + 1);
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Object RATE_LOCK = new Object();
@@ -197,6 +198,7 @@ public class TmdbClient {
     }
 
     private static void waitRateSlot(boolean isSeries) {
+        if ("SurubimTmdbPrio".equals(Thread.currentThread().getName())) return;
         long circuitWait = circuitOpenUntilMs - System.currentTimeMillis();
         if (circuitWait > 0) {
             try {
@@ -460,8 +462,8 @@ public class TmdbClient {
                     urlStr.append("tv".equals(endpoint) ? "&first_air_date_year=" : "&year=").append(year);
                 }
                 conn = (HttpURLConnection) new URL(urlStr.toString()).openConnection();
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(7500);
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(5200);
                 int code = conn.getResponseCode();
                 if (code == 429 || code >= 500) {
                     applyBackoff(code, attempt, conn);
@@ -615,8 +617,8 @@ public class TmdbClient {
                         .append("&type=").append(isSeries ? "series" : "movie");
                 if (year != null && !year.isEmpty()) u.append("&y=").append(year);
                 conn = (HttpURLConnection) new URL(u.toString()).openConnection();
-                conn.setConnectTimeout(4500);
-                conn.setReadTimeout(5500);
+                conn.setConnectTimeout(3500);
+                conn.setReadTimeout(4500);
                 if (conn.getResponseCode() != 200) continue;
                 String body;
                 try (InputStream in = conn.getInputStream()) {
@@ -871,11 +873,33 @@ public class TmdbClient {
 
     public static void fetchDetails(final Context ctx, final int type, final String title, final String groupHint, final DetailsCallback cb) {
         if (ctx == null || cb == null) return;
+        if (title != null && !title.trim().isEmpty()) {
+            String[] ty = cleanTitleAndYear(title);
+            String clean = ty[0];
+            String year = ty[1];
+            if (clean.length() >= 2) {
+                String ck = CACHE_PREFIX + (type == 2 ? "tv:" : "movie:") + clean.toLowerCase(Locale.ROOT) + (year.isEmpty() ? "" : (":" + year));
+                CatalogDb.TmdbEntry hit = MEM_CACHE.get(ck);
+                if (hit != null && ((hit.poster != null && !hit.poster.isEmpty()) || (hit.backdrop != null && !hit.backdrop.isEmpty()))) {
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        cb.onResult(hit);
+                    } else {
+                        MAIN.post(() -> cb.onResult(hit));
+                    }
+                    return;
+                }
+            }
+        }
         final Context app = ctx.getApplicationContext();
-        (type == 2 ? EXEC_SERIES : EXEC).execute(() -> {
+        EXEC_PRIORITY.execute(() -> {
             CatalogDb.TmdbEntry entry = queryTmdbSync(app, type, title, groupHint);
             if (entry == null) entry = new CatalogDb.TmdbEntry();
-            enrichWithOmdbSync(app, type, title, groupHint, entry);
+            boolean hasCore = (entry.poster != null && !entry.poster.isEmpty())
+                    || (entry.backdrop != null && !entry.backdrop.isEmpty())
+                    || (entry.overview != null && !entry.overview.isEmpty());
+            if (!hasCore) {
+                enrichWithOmdbSync(app, type, title, groupHint, entry);
+            }
             final CatalogDb.TmdbEntry fin = entry;
             MAIN.post(() -> cb.onResult(fin));
         });
@@ -916,8 +940,8 @@ public class TmdbClient {
             try {
                 String u = "https://api.themoviedb.org/3/trending/" + kind + "/week?api_key=" + apiKey + "&language=pt-BR";
                 conn = (HttpURLConnection) new URL(u).openConnection();
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(7500);
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(5200);
                 int code = conn.getResponseCode();
                 if (code == 429 || code >= 500) {
                     applyBackoff(code, attempt, conn);
@@ -1224,7 +1248,7 @@ public class TmdbClient {
             return;
         }
         final Context appCtx = ctx.getApplicationContext();
-        (isTv ? EXEC_SERIES : EXEC).execute(() -> {
+        EXEC_PRIORITY.execute(() -> {
             HeroArt found = fetchHeroArtSync(appCtx, isTv, query, year);
             if (found != null && ((found.artworkUrl != null && !found.artworkUrl.isEmpty()) || (found.logoUrl != null && !found.logoUrl.isEmpty()))) {
                 HERO_ART_CACHE.put(cacheKey, found);
@@ -1269,7 +1293,7 @@ public class TmdbClient {
                     u.append(isTv ? "&first_air_date_year=" : "&year=").append(year);
                 }
                 conn = (HttpURLConnection) new URL(u.toString()).openConnection();
-                conn.setConnectTimeout(6000);
+                conn.setConnectTimeout(4000);
                 conn.setReadTimeout(7000);
                 int code = conn.getResponseCode();
                 if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
@@ -1312,7 +1336,7 @@ public class TmdbClient {
                 String urlStr = "https://api.themoviedb.org/3/" + endpoint + "/" + tmdbId
                         + "/images?api_key=" + key + "&include_image_language=null,pt,en";
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                conn.setConnectTimeout(6000);
+                conn.setConnectTimeout(4000);
                 conn.setReadTimeout(7000);
                 int code = conn.getResponseCode();
                 if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
@@ -1548,7 +1572,7 @@ public class TmdbClient {
             return;
         }
         final Context appCtx = ctx.getApplicationContext();
-        (isTv ? EXEC_SERIES : EXEC).execute(() -> {
+        EXEC_PRIORITY.execute(() -> {
             RichDetails res = fetchRichDetailsSync(appCtx, isTv, query, year, cacheKey);
             if (res != null) {
                 RICH_CACHE.put(cacheKey, res);
@@ -1572,7 +1596,7 @@ public class TmdbClient {
             }
         }
         final Context appCtx = ctx.getApplicationContext();
-        EXEC_SERIES.execute(() -> {
+        EXEC_PRIORITY.execute(() -> {
             int tmdbId = tmdbIdHint;
             if (tmdbId <= 0 && rawTitle != null && !rawTitle.trim().isEmpty()) {
                 String[] cleaned = cleanTitleAndYear(rawTitle);
@@ -1623,7 +1647,7 @@ public class TmdbClient {
                     u.append(isTv ? "&first_air_date_year=" : "&year=").append(year);
                 }
                 conn = (HttpURLConnection) new URL(u.toString()).openConnection();
-                conn.setConnectTimeout(6000);
+                conn.setConnectTimeout(4000);
                 conn.setReadTimeout(7000);
                 int code = conn.getResponseCode();
                 if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
@@ -1695,7 +1719,7 @@ public class TmdbClient {
                         + "?api_key=" + key + "&language=pt-BR&append_to_response=" + append
                         + "&include_video_language=pt,en,null";
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                conn.setConnectTimeout(6000);
+                conn.setConnectTimeout(4000);
                 conn.setReadTimeout(8000);
                 int code = conn.getResponseCode();
                 if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
@@ -1908,7 +1932,7 @@ public class TmdbClient {
                 String urlStr = "https://api.themoviedb.org/3/tv/" + tmdbId + "/season/" + seasonNumber
                         + "?api_key=" + key + "&language=pt-BR";
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                conn.setConnectTimeout(6000);
+                conn.setConnectTimeout(4000);
                 conn.setReadTimeout(8000);
                 int code = conn.getResponseCode();
                 if (code == 429 || code >= 500) { applyBackoff(code, attempt, conn); continue; }
