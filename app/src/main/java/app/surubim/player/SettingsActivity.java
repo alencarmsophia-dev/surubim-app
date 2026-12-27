@@ -253,7 +253,7 @@ public class SettingsActivity extends AppCompatActivity {
         });
         profActions.addView(btnEditNow);
 
-        if (ProfileManager.hasDualProfiles(this)) {
+        if (!ProfileManager.getDisplayProfiles(this).isEmpty()) {
             TextView btnManage = new TextView(this);
             btnManage.setText("Gerenciar perfis");
             btnManage.setTextColor(Color.WHITE);
@@ -329,8 +329,8 @@ public class SettingsActivity extends AppCompatActivity {
     private void renderHubProfiles() {
         if (hubProfilesRow == null) return;
         hubProfilesRow.removeAllViews();
-        List<ProfileManager.Profile> profiles = ProfileManager.getProfiles(this);
-        String activeId = ProfileManager.getActiveProfileId(this);
+        List<ProfileManager.Profile> profiles = ProfileManager.getDisplayProfiles(this);
+        String activeId = ProfileManager.hasDualProfiles(this) ? ProfileManager.getActiveProfileId(this) : "p1";
 
         for (int i = 0; i < profiles.size(); i++) {
             final ProfileManager.Profile pr = profiles.get(i);

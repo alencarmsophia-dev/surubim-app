@@ -462,7 +462,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             profilePickedThisSession = savedInstanceState.getBoolean("profile_picked", false);
         }
         buildUi();
-        if (ProfileManager.hasDualProfiles(this)) {
+        if (!ProfileManager.getDisplayProfiles(this).isEmpty()) {
             ProfilePickerHelper.warmupBanners(this);
         }
         checkExpiryWarning();
@@ -479,7 +479,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
             if (isFinishing() || isDestroyed()) return;
             loadHomeContent();
             if (startupCurtainDismissed) maybeShowProfilePicker();
-            else if (ProfileManager.hasDualProfiles(this)) ProfilePickerHelper.warmupBanners(this);
+            else if (!ProfileManager.getDisplayProfiles(this).isEmpty()) ProfilePickerHelper.warmupBanners(this);
         }));
         int startTab = getIntent() != null ? getIntent().getIntExtra("open_tab", 0) : 0;
         selectTab(startTab >= 0 && startTab <= 4 ? startTab : 0);
@@ -2521,7 +2521,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private void dismissStartupCurtain() {
         if (startupCurtainDismissed || startupCurtain == null) return;
         startupCurtainDismissed = true;
-        if (!profilePickedThisSession && ProfileManager.hasDualProfiles(this)) {
+        if (!profilePickedThisSession && !ProfileManager.getDisplayProfiles(this).isEmpty()) {
             // Aguarda suavemente na própria vinheta oficial (até +3.5s se necessário) até o 1º banner estar pronto em RAM
             ProfilePickerHelper.waitUntilBannerReady(this, 3500L, () -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -5959,7 +5959,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     private void maybeShowProfilePicker() {
         if (profilePickedThisSession || isFinishing() || isDestroyed()) return;
-        if (!ProfileManager.hasDualProfiles(this)) return;
+        if (ProfileManager.getDisplayProfiles(this).isEmpty()) return;
         profilePickedThisSession = true;
         ProfilePickerHelper.showPickerDialog(this, this::loadHomeContent);
     }
