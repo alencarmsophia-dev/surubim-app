@@ -87,6 +87,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     private static boolean expiryRemindedThisSession = false;
     private boolean showingExpiryNotice = false;
     private long lastVersionCheckMs = 0L;
+    private boolean sessionEnding = false;
     private static final int PAGE_SIZE = 60;
     private static final int ALL_CAP = 120;
     private static final Pattern LEAD_DOTS = Pattern.compile("^[\\s•·∙●○▪▫◆◇★☆.\\-|►▸»]+");
@@ -524,6 +525,15 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
     @Override
     protected void onResume() {
         super.onResume();
+        if (sessionEnding) return;
+        if (ApiClient.prefs(this).getString("token", "").isEmpty()) {
+            Intent i = new Intent(this, LoginActivity.class);
+            i.putExtra("force_login", true);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(i);
+            finish();
+            return;
+        }
         String curPid = ProfileManager.getActiveProfileId(this);
         if (lastActiveProfileId == null) {
             lastActiveProfileId = curPid;
@@ -543,7 +553,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         handler.postDelayed(noticePollTick, 600000);
         if (activeTab == 4) refreshDownloads();
         refreshTopProfileAvatars();
-        if (System.currentTimeMillis() - lastVersionCheckMs > 30000L) {
+        if (System.currentTimeMillis() - lastVersionCheckMs > 15000L) {
             checkVersionAsync();
         }
         handler.removeCallbacks(whatsNewTick);
@@ -570,6 +580,7 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
 
     @Override
     public void onBackPressed() {
+        if (sessionEnding) return;
         if (activeTab == 5) {
             if (maxSearchCtrl != null && maxSearchCtrl.handleBackPress()) return;
             closeSearchOverlay();
@@ -4354,14 +4365,140 @@ public class MainActivity extends AppCompatActivity implements DownloadManagerHe
         }
     }
 
+    // ==================== SESSÃO ENCERRADA ====================
+    private void triggerSessionEndedOverlay(final String rawReason) {
+        if (sessionEnding || isFinishing() || isDestroyed()) return;
+        sessionEnding = true;
+        handler.removeCallbacks(heroTick);
+        handler.removeCallbacks(noticePollTick);
+        handler.removeCallbacks(whatsNewTick);
+
+        final String reason = (rawReason != null && !rawReason.trim().isEmpty())
+                ? rawReason.trim()
+                : "Seu acesso foi encerrado ou desativado.";
+
+        final android.content.Context appCtx = getApplicationContext();
+        ApiClient.prefs(appCtx).edit()
+                .remove("token")
+                .putBoolean("catalog_ready", false)
+                .remove("expires_at")
+                .remove("notice_seen_id")
+                .apply();
+        ProfileManager.clear(appCtx);
+
+        final FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(Color.parseColor("#F505070C"));
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        overlay.setAlpha(0f);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#0D1320"));
+        cardBg.setCornerRadius(dp(22));
+        cardBg.setStroke(dp(1), Color.parseColor("#66E5B85C"));
+        card.setBackground(cardBg);
+        card.setPadding(dp(28), dp(28), dp(28), dp(28));
+        card.setScaleX(0.94f);
+        card.setScaleY(0.94f);
+        card.setTranslationY(dp(14));
+
+        FrameLayout spinnerWrap = new FrameLayout(this);
+        GradientDrawable ringBg = new GradientDrawable();
+        ringBg.setShape(GradientDrawable.OVAL);
+        ringBg.setColor(Color.parseColor("#18E5B85C"));
+        ringBg.setStroke(dp(1), Color.parseColor("#44E5B85C"));
+        spinnerWrap.setBackground(ringBg);
+        android.widget.ProgressBar pb = new android.widget.ProgressBar(this);
+        pb.setIndeterminate(true);
+        if (Build.VERSION.SDK_INT >= 21) {
+            pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E5B85C")));
+        }
+        FrameLayout.LayoutParams pblp = new FrameLayout.LayoutParams(dp(32), dp(32));
+        pblp.gravity = Gravity.CENTER;
+        spinnerWrap.addView(pb, pblp);
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(dp(60), dp(60));
+        swlp.bottomMargin = dp(18);
+        card.addView(spinnerWrap, swlp);
+
+        TextView tvEyebrow = new TextView(this);
+        tvEyebrow.setText("SESSÃO ENCERRADA");
+        tvEyebrow.setTextColor(Color.parseColor("#E5B85C"));
+        tvEyebrow.setTextSize(10.5f);
+        tvEyebrow.setLetterSpacing(0.18f);
+        tvEyebrow.setTypeface(Typeface.DEFAULT_BOLD);
+        tvEyebrow.setGravity(Gravity.CENTER);
+        card.addView(tvEyebrow);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("Encerrando sua sessão...");
+        tvTitle.setTextColor(Color.parseColor("#FAF4E8"));
+        tvTitle.setTextSize(20f);
+        tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvTitle.setGravity(Gravity.CENTER);
+        tvTitle.setPadding(0, dp(10), 0, dp(8));
+        card.addView(tvTitle);
+
+        TextView tvMsg = new TextView(this);
+        tvMsg.setText(reason + "\nRedirecionando para a tela de login...");
+        tvMsg.setTextColor(Color.parseColor("#A8B3C5"));
+        tvMsg.setTextSize(13.5f);
+        tvMsg.setLineSpacing(dp(3), 1.0f);
+        tvMsg.setGravity(Gravity.CENTER);
+        card.addView(tvMsg);
+
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.gravity = Gravity.CENTER;
+        clp.leftMargin = dp(28);
+        clp.rightMargin = dp(28);
+        overlay.addView(card, clp);
+
+        View decor = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decor instanceof ViewGroup) {
+            ((ViewGroup) decor).addView(overlay, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            overlay.animate().alpha(1f).setDuration(260).start();
+            card.animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(320).start();
+        }
+
+        final long shownAt = System.currentTimeMillis();
+        AppExecutors.io(() -> {
+            try { CatalogDb.get(appCtx).clearAll(); } catch (Exception ignored) {}
+            long elapsed = System.currentTimeMillis() - shownAt;
+            long waitMs = Math.max(0L, 1650L - elapsed);
+            handler.postDelayed(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Runnable goLogin = () -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Intent i = new Intent(MainActivity.this, LoginActivity.class);
+                    i.putExtra("force_login", true);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    startActivity(i);
+                    overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+                    finish();
+                };
+                overlay.animate().alpha(0f).setDuration(220).withEndAction(goLogin).start();
+            }, waitMs);
+        });
+    }
+
     // ==================== VERSÃO E ATUALIZAÇÃO ====================
     private void checkVersionAsync() {
+        if (sessionEnding) return;
         lastVersionCheckMs = System.currentTimeMillis();
         AppExecutors.io(() -> {
             try {
                 SharedPreferences sp = ApiClient.prefs(this);
+                String tok = sp.getString("token", "");
+                if (tok.isEmpty()) return;
                 int cur = sp.getInt("version", 0);
-                ApiClient.ApiResult r = ApiClient.checkVersion(this, sp.getString("token", ""));
+                ApiClient.ApiResult r = ApiClient.checkVersion(this, tok);
+                if (r.code == 401 || r.code == 403) {
+                    runOnUiThread(() -> triggerSessionEndedOverlay(r.error));
+                    return;
+                }
                 if (r.code == 200 && r.json != null) {
                     org.json.JSONArray tkVer = r.json.optJSONArray("tmdb_keys");
                     if (tkVer != null && tkVer.length() > 0) sp.edit().putString("tmdb_keys", tkVer.toString()).apply();
